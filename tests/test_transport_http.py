@@ -426,6 +426,7 @@ async def test_native_tuwen_card_is_sent_and_invalid_bodies_stay_offline(config)
             await http.close()
 
 
+@pytest.mark.filterwarnings("error::ResourceWarning")
 async def test_direct_media_upload_allows_base64_payload_within_limit(config):
     payload = bytes(range(256)) * 20480
     uploaded = []
@@ -435,6 +436,7 @@ async def test_direct_media_upload_allows_base64_payload_within_limit(config):
             return web.json_response(
                 {"access_token": "fixture-token", "expires_in": 7200}
             )
+        assert request.content_type == "application/json"
         body = await request.json()
         assert body["file_type"] == 4
         assert body["file_name"] == "fixture.bin"

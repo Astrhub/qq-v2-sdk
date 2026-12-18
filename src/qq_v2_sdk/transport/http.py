@@ -1,6 +1,7 @@
 """Send QQ API requests and share Access Token refreshes across callers."""
 
 import asyncio
+import io
 import json
 import logging
 import math
@@ -188,7 +189,11 @@ class HTTPTransport:
             "headers": {"Accept-Encoding": "identity", **(headers or {})},
             "allow_redirects": False,
         }
-        if json_body is not None:
+        if isinstance(json_body, _DirectFileBody):
+            encoded = json.dumps(json_body, allow_nan=False).encode()
+            kwargs["data"] = io.BytesIO(encoded)
+            kwargs["headers"]["Content-Type"] = "application/json"
+        elif json_body is not None:
             kwargs["json"] = json_body
         if multipart is not None:
             form = aiohttp.FormData()
