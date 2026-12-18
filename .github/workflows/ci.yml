@@ -39,3 +39,5 @@ jobs:
       - run: pytest -q
       - run: ruff check
       - run: ruff format --check
+      - if: matrix.python == '3.10'
+        run: python tools/check_pyright.py
