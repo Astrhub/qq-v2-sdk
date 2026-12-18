@@ -16,6 +16,10 @@ def segment(value: str) -> str:
     return quote(text_id(value), safe="")
 
 
+def _valid_cursor(value: object) -> bool:
+    return isinstance(value, str) and len(value) <= 4096
+
+
 class GroupReads:
     """Fetch individual group members or traverse the roster."""
 
@@ -64,7 +68,7 @@ class GroupReads:
         Pass `next_cursor` unchanged to fetch the next page.
         """
         group = segment(group_openid)
-        if not isinstance(cursor, str) or len(cursor) > 4096:
+        if not _valid_cursor(cursor):
             raise ValidationError("invalid_cursor", "Expected a bounded cursor string.")
         spec = self.request_spec(
             self.identity.robot.environment,
@@ -80,12 +84,13 @@ class GroupReads:
             not isinstance(data, dict)
             or not isinstance(data.get("members"), list)
             or len(data["members"]) > 30
-            or not isinstance(data.get("next_cursor"), str)
+            or not _valid_cursor(data.get("next_cursor"))
         ):
             raise APIError(
                 "invalid_management_response",
                 "QQ returned an incomplete member page.",
                 status=502,
+                phase="response_received",
             )
         return data
 
@@ -114,7 +119,14 @@ class GroupReads:
                 for member in page["members"]:
                     count += 1
                     yield member
-                cursor = page["next_cursor"]
+                cursor = page.get("next_cursor")
+                if not _valid_cursor(cursor):
+                    raise APIError(
+                        "invalid_management_response",
+                        "QQ returned an invalid member cursor.",
+                        status=502,
+                        phase="response_received",
+                    )
                 if not cursor:
                     return
                 if cursor in visited:

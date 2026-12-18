@@ -85,7 +85,7 @@ except V2Error as exc:
     print(exc.code, exc.phase, exc.operation_id)
 ```
 
-Token error 100001 is treated as a rate limit, and 100007 and 100016 as authentication failures that you must resolve.
+Token error 100001 raises `RateLimitError`. If the initial token request returns HTTP 200 with this code, `http_status` is 200 while the legacy fields remain `code="qq_api_error"` and `status=502`. A failed refresh after HTTP 401 keeps `code="token_refresh_failed"`. Codes 100007 and 100016 indicate authentication failures.
 
 ## Errors and idempotency
 

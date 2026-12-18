@@ -374,6 +374,7 @@ def decode_response(
             and path.startswith("/v2/users/")
             and path.endswith("/stream_messages")
         )
+        # Keep legacy error fields independent of the exception class for Token code 100001.
         legacy_rate = (
             status == 429 or code in RATE_LIMIT_CODES or (code == 50002 and is_stream)
         )

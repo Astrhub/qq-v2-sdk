@@ -37,7 +37,7 @@ Pass only fields QQ has opened for that endpoint; call `request()` for endpoints
 
 ## Errors
 
-`V2Error` and its subclasses are importable from `qq_v2_sdk`: `APIError`, `AuthError`, `ForbiddenError`, `NotFoundError`, `BadRequestError`, `RateLimitError`, `PassiveReplyError`, `ServerError`, `NetworkError` and `ValidationError`. Code that already catches `V2Error` also catches these subclasses. Token errors keep their dedicated codes. See [Concepts](concepts.md) for the category table. `retry_after_seconds` is a read-only property returning the `Retry-After` delay or HTTP date as seconds, or `None` when the header is missing or unparseable, while `retry_after` keeps the raw header value.
+`V2Error` and its subclasses are importable from `qq_v2_sdk`: `APIError`, `AuthError`, `ForbiddenError`, `NotFoundError`, `BadRequestError`, `RateLimitError`, `PassiveReplyError`, `ServerError`, `NetworkError` and `ValidationError`. Code that already catches `V2Error` also catches these subclasses. Token error subclasses do not rewrite the legacy `code` and `status`. See [Concepts](concepts.md) for the category table. `retry_after_seconds` is a read-only property returning the `Retry-After` delay or HTTP date as seconds, or `None` when the header is missing or unparseable, while `retry_after` keeps the raw header value.
 
 ## QQAPI
 

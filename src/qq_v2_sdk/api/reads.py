@@ -30,6 +30,19 @@ def page_limit(value: int, maximum: int) -> int:
     return value
 
 
+def _response_id(value) -> str:
+    """Validate a server-returned identifier in a paged response."""
+    try:
+        return text_id(value)
+    except ValidationError as exc:
+        raise APIError(
+            exc.code,
+            str(exc),
+            status=502,
+            phase="response_received",
+        ) from None
+
+
 def pagination_error(message: str) -> V2Error:
     """Report an incomplete traversal."""
     return V2Error("pagination_incomplete", message, status=502)
@@ -537,7 +550,7 @@ class NativeReadMixin:
                         raise pagination_error(
                             "Guild member has no cursor-bearing user."
                         )
-                    user_id = text_id(row["user"].get("id"))
+                    user_id = _response_id(row["user"].get("id"))
                     total += 1
                     yield row
                 if user_id in seen:
@@ -566,7 +579,7 @@ class NativeReadMixin:
                 for row in rows:
                     if not isinstance(row, dict):
                         raise pagination_error("Guild page contains an invalid record.")
-                    guild_id = text_id(row.get("id"))
+                    guild_id = _response_id(row.get("id"))
                     total += 1
                     yield row
                 if guild_id in seen:

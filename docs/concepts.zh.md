@@ -87,7 +87,7 @@ except V2Error as exc:
     print(exc.code, exc.phase, exc.operation_id)
 ```
 
-Token 错误 100001 按限流处理，100007 和 100016 是鉴权失败，需要应用自行处理。
+Token 接口返回业务码 100001 时，SDK 抛出 `RateLimitError`。如果首次获取令牌时收到 HTTP 200 和这个业务码，`http_status` 为 200，旧字段仍为 `code="qq_api_error"` 和 `status=502`。收到 HTTP 401 后刷新令牌失败时，SDK 保留 `code="token_refresh_failed"`。业务码 100007 和 100016 表示鉴权失败。
 
 ## 错误与幂等
 

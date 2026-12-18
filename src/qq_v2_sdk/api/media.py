@@ -43,6 +43,16 @@ def filename(value: str) -> str:
     return value
 
 
+def _invalid_upload_response(parent_id: str, exc: ValidationError) -> APIError:
+    return APIError(
+        exc.code,
+        str(exc),
+        status=502,
+        phase="result_unknown",
+        operation_id=child_operation_id(parent_id, "prepare"),
+    )
+
+
 class NativeUploadHandle:
     """Manage a multipart upload from the first PUT through the final merge.
 
@@ -61,7 +71,10 @@ class NativeUploadHandle:
         """Validate the server's part list against the local file size."""
         self.view, self.scene, self.target = view, scene, target
         self.file, self.parent_id = file, parent_id
-        self.upload_id = text_id(response.get("upload_id"))
+        try:
+            self.upload_id = text_id(response.get("upload_id"))
+        except ValidationError as exc:
+            raise _invalid_upload_response(self.parent_id, exc) from None
         block = response.get("block_size")
         if (
             not isinstance(block, str)
@@ -106,7 +119,10 @@ class NativeUploadHandle:
                     phase="result_unknown",
                     status=502,
                 )
-            media_url(part.get("presigned_url"), upload=True)
+            try:
+                media_url(part.get("presigned_url"), upload=True)
+            except ValidationError as exc:
+                raise _invalid_upload_response(self.parent_id, exc) from None
         self.parts = tuple(part["presigned_url"] for part in parts)
         self.index_base = base
         self.put_done, self.finish_done = set(), set()

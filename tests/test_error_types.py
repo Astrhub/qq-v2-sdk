@@ -125,3 +125,81 @@ async def test_invalid_path_rejected_before_session_creation(config):
         assert http.session is None
     finally:
         await http.close()
+
+
+@pytest.mark.parametrize(
+    "status,legacy_status",
+    [(200, 502), (400, 400), (429, 429)],
+)
+def test_token_rate_limit_categories(status, legacy_status):
+    error = _decode_error(status, 100001, "/app/getAppAccessToken")
+    assert type(error) is RateLimitError
+    assert error.business_code == 100001 and error.http_status == status
+    assert (error.code, error.status) == (
+        "qq_rate_limited" if status == 429 else "qq_api_error",
+        legacy_status,
+    )
+
+
+def test_ordinary_endpoint_token_error_code():
+    error = _decode_error(200, 100001)
+    assert type(error) is APIError
+    assert (error.code, error.status) == ("qq_api_error", 502)
+
+
+async def test_invalid_upload_and_pagination_responses_are_api_errors(config):
+    long_id = "x" * 513
+    replies = {
+        "/users/@me/guilds": [{"id": long_id}],
+        "/guilds/g/members": [{"user": {"id": long_id}}],
+        "/v2/groups/g/members": {"members": [], "next_cursor": "c" * 4097},
+    }
+
+    async def handler(request):
+        if request.path == "/app/getAppAccessToken":
+            return web.json_response({"access_token": "fixture", "expires_in": 7200})
+        if request.path.endswith("/upload_prepare"):
+            group = request.path == "/v2/groups/g/upload_prepare"
+            url = (
+                "https://upload.example/item" if group else "http://upload.example/item"
+            )
+            part = {"index": 1, "block_size": "1", "presigned_url": url}
+            return web.json_response(
+                {
+                    "upload_id": long_id if group else "ok",
+                    "block_size": "1",
+                    "parts": [part],
+                }
+            )
+        return web.json_response(replies[request.path])
+
+    async with upstream(handler) as base:
+        http = HTTPTransport(
+            config["identity"],
+            config["secret"],
+            session_factory=lambda: MappedSession(base),
+        )
+        try:
+            api = QQAPI(http)
+            with pytest.raises(ValidationError):
+                await api.me_guilds(guild_id=long_id)
+            assert http.session is None
+            for scene, code in (("group", "invalid_id"), ("c2c", "invalid_media_url")):
+                with pytest.raises(APIError) as exc:
+                    await api.begin_upload(scene, "g", b"x", operation_id="job")
+                error = exc.value
+                assert (error.code, error.status) == (code, 502)
+                assert (error.phase, error.operation_id) == (
+                    "result_unknown",
+                    "job:prepare",
+                )
+            for pages, code in (
+                (api.iter_me_guilds(), "invalid_id"),
+                (api.iter_guild_members("g"), "invalid_id"),
+                (api.iter_group_members("g"), "invalid_management_response"),
+            ):
+                with pytest.raises(APIError) as exc:
+                    await anext(pages)
+                assert (exc.value.code, exc.value.phase) == (code, "response_received")
+        finally:
+            await http.close()
