@@ -2,6 +2,18 @@
 
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- Add an immutable `TransportConfig` for HTTP connection pooling, concurrency limits and timeouts; `Client`, `HTTPTransport` and `Webhook` accept it as `transport_config`. Its optional `proxy` field routes the Token, OpenAPI, WebSocket and presigned upload connections the SDK creates through an HTTP(S) proxy.
+
+### Fixed
+
+- Allow validated `file_data` uploads up to 5 MiB to pass the JSON request size check and encode the body once per request, reusing it across the Access Token retry.
+- Coalesce concurrent Webhook retries with the same signature into one handler call. Closing the Webhook cancels slow body reads, and a successful delivery keeps the Webhook online after all waiters cancel.
+- Describe unsupported capabilities without prototype wording and clarify the sandbox rejection message; accept `unittest.mock.create_autospec` async callbacks on Python 3.10 through 3.12 while retaining deprecation-warning-free coroutine checks on Python 3.13 and later.
+
 ## 0.1.0 - 2026-12-18
 
 ### Added

@@ -2,6 +2,18 @@
 
 本项目采用 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式和[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 未发布
+
+### 新增
+
+- 新增不可变的 `TransportConfig`，用于配置 HTTP 连接池、并发上限和超时；`Client`、`HTTPTransport` 和 `Webhook` 可以通过 `transport_config` 传入。其可选字段 `proxy` 让 SDK 自建的 Token、OpenAPI、WebSocket 和预签名上传连接经由 HTTP(S) 代理。
+
+### 修复
+
+- 允许已校验且不超过 5 MiB 的 `file_data` 上传通过请求 JSON 大小检查；直传请求体每次请求只编码一次，Token 刷新重试复用同一份字节。
+- Webhook 同签名的并发重试只调用一次事件回调。关闭 Webhook 时会取消慢读体请求，成功投递后即使所有等待者已取消，Webhook 仍保持在线。
+- 不支持能力的提示文案去掉原型字样，沙箱拒绝提示说明当前 SDK 不支持沙箱；在 Python 3.10 至 3.12 上接受 `unittest.mock.create_autospec` 包装的异步回调，在 Python 3.13 及更高版本上避免协程检查的弃用警告。
+
 ## 0.1.0 - 2026-12-18
 
 ### 新增

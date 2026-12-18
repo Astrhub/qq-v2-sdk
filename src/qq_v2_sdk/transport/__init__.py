@@ -1,5 +1,6 @@
 """Connect to the QQ Bot API v2 over HTTP, WebSocket or Webhook."""
 
+from .config import TransportConfig
 from .http import HTTPResult, HTTPTransport
 from .shards import MAX_AUTO_SHARDS, GatewayGroup, IdentifyBudget, ShardIngress
 from .webhook import Webhook
@@ -14,5 +15,6 @@ __all__ = (
     "HTTPTransport",
     "IdentifyBudget",
     "ShardIngress",
+    "TransportConfig",
     "Webhook",
 )

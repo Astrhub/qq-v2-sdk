@@ -224,6 +224,7 @@ class GatewayGroup:
             cookie_jar=aiohttp.DummyCookieJar(),
             timeout=aiohttp.ClientTimeout(total=None, sock_connect=10),
             trust_env=False,
+            proxy=self.http.transport_config.proxy,
         )
 
     @property

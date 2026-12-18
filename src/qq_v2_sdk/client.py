@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import ssl
 from collections.abc import Awaitable, Callable
 from types import TracebackType
@@ -11,6 +10,7 @@ from typing import Literal, TypeVar
 
 from .api import QQAPI
 from .catalog import EVENT_NAMES
+from .events import _is_async_callback
 from .intents import Intents
 from .protocol import RawEnvelope, RobotKey, TransportIdentity
 from .transport import (
@@ -18,6 +18,7 @@ from .transport import (
     GatewayGroup,
     HTTPTransport,
     IdentifyBudget,
+    TransportConfig,
     Webhook,
 )
 
@@ -36,6 +37,7 @@ class Client:
         max_auto_shards: Refuse the entire group if QQ recommends more shards.
         ssl_context: Share TLS settings between HTTP and WebSocket connections.
         environment: Use `production`; the SDK rejects sandbox requests.
+        transport_config: Share concurrency and timeout limits with the HTTP and Webhook transports.
     """
 
     def __init__(
@@ -49,13 +51,19 @@ class Client:
         max_auto_shards: int = MAX_AUTO_SHARDS,
         ssl_context: ssl.SSLContext | None = None,
         environment: Literal["production", "sandbox"] = "production",
+        transport_config: TransportConfig | None = None,
     ) -> None:
         mask = Intents.default() if intents is None else intents
         identity = TransportIdentity(
             RobotKey(app_id, environment), int(mask), shard, shard_mode
         )
         self._secret = app_secret
-        self._http = HTTPTransport(identity, app_secret, ssl_context=ssl_context)
+        self._http = HTTPTransport(
+            identity,
+            app_secret,
+            ssl_context=ssl_context,
+            transport_config=transport_config,
+        )
         self._api = QQAPI(self._http)
         self._gateway = GatewayGroup(
             self._http,
@@ -85,7 +93,7 @@ class Client:
         Name the handler after the event, such as `on_ready` for `READY`.
         It receives one `RawEnvelope` and overrides the matching method on this instance.
         """
-        if not inspect.iscoroutinefunction(handler):
+        if not _is_async_callback(handler):
             raise TypeError("Event handlers must be async functions")
         if handler.__name__ not in _HANDLERS.values():
             raise ValueError(f"Unknown QQ event handler: {handler.__name__}")
@@ -121,7 +129,12 @@ class Client:
         """Return the shared Webhook without opening a WebSocket connection."""
         self._check_open()
         if self._webhook is None:
-            self._webhook = Webhook(self._http.identity.robot.appid, self._secret, self)
+            self._webhook = Webhook(
+                self._http.identity.robot.appid,
+                self._secret,
+                self,
+                transport_config=self._http.transport_config,
+            )
         return self._webhook
 
     async def __aenter__(self: _ClientT) -> _ClientT:

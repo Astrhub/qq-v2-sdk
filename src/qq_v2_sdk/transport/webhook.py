@@ -2,9 +2,10 @@
 
 import asyncio
 import hashlib
+import logging
 import time
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, field, replace
 
 from aiohttp.web import Request
 from cryptography.exceptions import InvalidSignature
@@ -14,6 +15,16 @@ from .._timeout import timeout
 from ..errors import V2Error
 from ..ports import EventReceiver, StreamingRequest
 from ..protocol import ExpiringSet, RawEnvelope
+from .config import TransportConfig
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(slots=True)
+class _Flight:
+    task: asyncio.Task
+    waiter_tasks: set[asyncio.Task] = field(default_factory=set)
+    observed: bool = False
 
 
 def signing_key(secret: str) -> Ed25519PrivateKey:
@@ -27,9 +38,11 @@ def signing_key(secret: str) -> Ed25519PrivateKey:
 
 
 async def bounded_body(
-    request: Request | StreamingRequest, limit: int = 1024 * 1024
+    request: Request | StreamingRequest,
+    limit: int = 1024 * 1024,
+    timeout_seconds: float = 5.0,
 ) -> bytes:
-    """Read the raw Webhook body within the byte limit and a five-second deadline."""
+    """Read the raw Webhook body within the byte limit and the configured deadline."""
     try:
         length = request.headers.get("content-length")
         if length is not None and (int(length) < 0 or int(length) > limit):
@@ -43,7 +56,7 @@ async def bounded_body(
     else:
         chunks = request.content.iter_chunked(65536)
     body = bytearray()
-    async with timeout(5):
+    async with timeout(timeout_seconds):
         async for chunk in chunks:
             if len(body) + len(chunk) > limit:
                 raise V2Error(
@@ -64,6 +77,7 @@ class Webhook:
         *,
         guard: Callable[[], None] = lambda: None,
         clock: Callable[[], float] = time.time,
+        transport_config: TransportConfig | None = None,
     ) -> None:
         """Bind the Webhook to one application and its event receiver."""
         self.appid, self.ingress, self.guard, self.clock = appid, ingress, guard, clock
@@ -71,9 +85,11 @@ class Webhook:
         self.replays = ExpiringSet(capacity=4096, ttl=300, clock=clock)
         self.last_authenticated = None
         self.challenge_answered = False
+        self.transport_config = transport_config or TransportConfig()
         self.active = 0
         self.stopped = False
         self.tasks = set()
+        self.in_flight = {}
 
     @property
     def online(self) -> bool:
@@ -113,7 +129,7 @@ class Webhook:
         """
         if self.stopped:
             return {"code": "service_stopped"}, 503
-        if self.active >= 16:
+        if self.active >= self.transport_config.webhook_max_concurrency:
             return {"code": "callback_capacity"}, 503
         self.active += 1
         task = asyncio.current_task()
@@ -130,7 +146,9 @@ class Webhook:
                     "Callback AppID does not match this instance.",
                     status=401,
                 )
-            body = await bounded_body(request)
+            body = await bounded_body(
+                request, timeout_seconds=self.transport_config.body_timeout
+            )
             self.guard()
             if self.stopped:
                 raise V2Error("service_stopped", "Webhook is stopped.", status=503)
@@ -189,12 +207,10 @@ class Webhook:
                     "Only dispatch and validation callbacks are supported.",
                 )
             replay = hashlib.sha256(timestamp.encode() + body).digest()
-            if not self.replays.contains(replay):
-                async with timeout(5):
-                    await self.ingress.accept(replace(envelope, transport="webhook"))
-                self.guard()
-                self.replays.add(replay)
-            self.last_authenticated = self.clock()
+            if self.replays.contains(replay):
+                self.last_authenticated = self.clock()
+            else:
+                await self._deliver(replay, replace(envelope, transport="webhook"))
             # QQ requires a separate response for interactions.
             return {"op": 12}, 200
         except asyncio.CancelledError:
@@ -211,17 +227,91 @@ class Webhook:
             self.active -= 1
             self.tasks.discard(task)
 
+    async def _deliver(self, key: bytes, envelope: RawEnvelope) -> None:
+        flight = self.in_flight.get(key)
+        if flight is None:
+            if len(self.in_flight) >= self.transport_config.webhook_max_concurrency:
+                raise V2Error(
+                    "callback_capacity",
+                    "Too many callbacks are in flight.",
+                    status=503,
+                )
+            task = asyncio.create_task(self._receive(key, envelope))
+            flight = self.in_flight[key] = _Flight(task)
+            task.add_done_callback(
+                lambda done, flight=flight: self._task_done(key, flight)
+            )
+        waiter = asyncio.current_task()
+        assert waiter is not None
+        flight.waiter_tasks.add(waiter)
+        try:
+            # asyncio.wait isolates waiter cancellation and avoids duplicate shield reports on Python 3.14.
+            await asyncio.wait({flight.task})
+            flight.observed = True
+            flight.task.result()
+        finally:
+            flight.waiter_tasks.discard(waiter)
+            self._report_unhandled(flight)
+
+    async def _receive(self, key: bytes, envelope: RawEnvelope) -> None:
+        try:
+            async with timeout(self.transport_config.handler_timeout):
+                await self.ingress.accept(envelope)
+            self.guard()
+            if self.stopped:
+                raise V2Error("service_stopped", "Webhook is stopped.", status=503)
+            self.replays.add(key)
+            self.last_authenticated = self.clock()
+        finally:
+            flight = self.in_flight.get(key)
+            if flight is not None and flight.task is asyncio.current_task():
+                del self.in_flight[key]
+
+    def _task_done(self, key: bytes, flight: _Flight) -> None:
+        task = flight.task
+        if self.in_flight.get(key) is flight:
+            del self.in_flight[key]
+        if not task.cancelled():
+            task.exception()
+        self._report_unhandled(flight)
+
+    def _report_unhandled(self, flight: _Flight) -> None:
+        task = flight.task
+        if (
+            task.done()
+            and not task.cancelled()
+            and not flight.waiter_tasks
+            and not flight.observed
+        ):
+            exc = task.exception()
+            if exc is not None:
+                flight.observed = True
+                code = exc.code if isinstance(exc, V2Error) else type(exc).__name__
+                logger.warning("Webhook delivery failed with no waiter: %s", code)
+
+    def _other_tasks(self) -> set:
+        current = asyncio.current_task()
+        tasks = self.tasks | {flight.task for flight in self.in_flight.values()}
+        tasks.discard(current)
+        for flight in self.in_flight.values():
+            if flight.task is current:
+                tasks.difference_update(flight.waiter_tasks)
+                break
+        return tasks
+
     def close(self) -> None:
         """Reject new callbacks and cancel other running handlers."""
+        if self.stopped:
+            return
         self.stopped = True
         self._key = None
         self.replays.items.clear()
-        for task in self.tasks - {asyncio.current_task()}:
+        for task in self._other_tasks():
             task.cancel()
 
     async def aclose(self) -> None:
         """Stop the Webhook and wait for cancelled callbacks to exit."""
         self.close()
-        tasks = self.tasks - {asyncio.current_task()}
+        tasks = self._other_tasks()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)

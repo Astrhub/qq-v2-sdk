@@ -1,6 +1,7 @@
 """Send QQ API requests and share Access Token refreshes across callers."""
 
 import asyncio
+import io
 import json
 import logging
 import math
@@ -14,7 +15,7 @@ import aiohttp
 
 from .._timeout import timeout
 from ..errors import V2Error
-from ..media_types import FilePart
+from ..media_types import MAX_DIRECT_FILE_BYTES, FilePart, _DirectFileBody
 from ..protocol import (
     ONCE_RETRY_CODES,
     RequestSpec,
@@ -24,6 +25,7 @@ from ..protocol import (
     openapi_base,
     validate_openapi_url,
 )
+from .config import TransportConfig
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +105,7 @@ class HTTPTransport:
         max_attempts: int = 3,
         token_provider: Callable[..., Awaitable[str]] | None = None,
         ssl_context: ssl.SSLContext | None = None,
+        transport_config: TransportConfig | None = None,
     ) -> None:
         """Configure the HTTP pool and authentication policy.
 
@@ -112,20 +115,24 @@ class HTTPTransport:
             max_attempts: Limit attempts for reads and Access Token requests.
             token_provider: Accept `rejected` as a keyword and return a valid Access Token.
             ssl_context: Configure TLS when using the default session factory.
+            transport_config: Set pool, concurrency and timeout limits for this instance.
         """
         self.ssl_context = ssl_context
+        self.transport_config = transport_config or TransportConfig()
         self.identity, self._secret, self.guard = identity, secret, guard
         self.token_provider = token_provider
         self.clock, self.sleep = clock, sleep
         self.timeout, self.max_attempts = timeout, max_attempts
         self._factory = session_factory or self._make_session
         self.session = None
+        self._upload_session = None
         self._token = ""
         self._expires = 0
         self._refresh = None
         self._active = set()
+        self._upload_tasks = set()
         # Reserve pool capacity for WebSocket traffic and Access Token refreshes.
-        self._slots = asyncio.Semaphore(6)
+        self._slots = asyncio.Semaphore(self.transport_config.max_concurrency)
         self.closed = False
         self._closing = None
         self.last_outcome = "not_sent"
@@ -134,12 +141,54 @@ class HTTPTransport:
         return aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=self.timeout),
             connector=aiohttp.TCPConnector(
-                ssl=resolve_ssl_context(self.ssl_context), limit=8
+                ssl=resolve_ssl_context(self.ssl_context),
+                limit=self.transport_config.connector_limit,
             ),
             trust_env=False,
             cookie_jar=aiohttp.DummyCookieJar(),
             auto_decompress=False,
+            proxy=self.transport_config.proxy,
         )
+
+    def _get_upload_session(self) -> aiohttp.ClientSession:
+        self.check()
+        if self._upload_session is None:
+            self._upload_session = aiohttp.ClientSession(
+                connector=aiohttp.TCPConnector(
+                    ssl=resolve_ssl_context(self.ssl_context),
+                    limit=self.transport_config.connector_limit,
+                ),
+                cookie_jar=aiohttp.DummyCookieJar(),
+                trust_env=False,
+                timeout=aiohttp.ClientTimeout(total=30),
+                proxy=self.transport_config.proxy,
+            )
+        return self._upload_session
+
+    async def _put_upload_part(self, url: str, data: memoryview) -> None:
+        """Upload one presigned part outside the shared request limits."""
+        session = self._get_upload_session()
+        task = asyncio.current_task()
+        self._upload_tasks.add(task)
+        try:
+            async with session.put(url, data=data, allow_redirects=False) as response:
+                if not 200 <= response.status < 300:
+                    raise V2Error(
+                        "upload_failed",
+                        "Part upload failed.",
+                        phase="result_unknown",
+                        status=502,
+                        http_status=response.status,
+                    )
+        except (asyncio.TimeoutError, aiohttp.ClientError, OSError):
+            raise V2Error(
+                "upload_failed",
+                "Part upload was interrupted.",
+                phase="result_unknown",
+                status=502,
+            ) from None
+        finally:
+            self._upload_tasks.discard(task)
 
     def check(self) -> None:
         """Reject requests after shutdown or when the environment is unsupported."""
@@ -157,7 +206,14 @@ class HTTPTransport:
             self.session = self._factory()
 
     async def _exchange(
-        self, method, url, *, headers=None, json_body=None, multipart=None
+        self,
+        method,
+        url,
+        *,
+        headers=None,
+        json_body=None,
+        multipart=None,
+        direct_body: bytes | None = None,
     ):
         validate_openapi_url(url, self.identity.robot.environment)
         self.start()
@@ -166,7 +222,10 @@ class HTTPTransport:
             "headers": {"Accept-Encoding": "identity", **(headers or {})},
             "allow_redirects": False,
         }
-        if json_body is not None:
+        if direct_body is not None:
+            kwargs["data"] = io.BytesIO(direct_body)
+            kwargs["headers"]["Content-Type"] = "application/json"
+        elif json_body is not None:
             kwargs["json"] = json_body
         if multipart is not None:
             form = aiohttp.FormData()
@@ -383,18 +442,17 @@ class HTTPTransport:
             )
         url = spec.url
         validate_openapi_url(url, self.identity.robot.environment)
-        if spec.json_body is not None:
+        direct_upload = isinstance(spec.json_body, _DirectFileBody)
+        if spec.json_body is not None and not direct_upload:
             try:
-                if (
-                    len(json.dumps(spec.json_body, allow_nan=False).encode())
-                    > 1024 * 1024
-                ):
+                if len(json.dumps(spec.json_body, allow_nan=False)) > 1024 * 1024:
                     raise ValueError
             except (TypeError, ValueError):
                 raise V2Error(
-                    "invalid_request", "JSON must be finite and no larger than 1 MiB."
+                    "invalid_request",
+                    "JSON must be finite and no larger than 1 MiB.",
                 ) from None
-        if len(self._active) >= 32:
+        if len(self._active) >= self.transport_config.max_pending:
             raise V2Error(
                 "request_capacity", "Too many outstanding QQ requests.", status=429
             )
@@ -403,6 +461,20 @@ class HTTPTransport:
         request_phase = "not_sent"
         try:
             async with timeout(self.timeout * 5), self._slots:
+                direct_body = None
+                if direct_upload:
+                    limit = 1024 * 1024 + 4 * ((MAX_DIRECT_FILE_BYTES + 2) // 3)
+                    try:
+                        direct_body = json.dumps(
+                            spec.json_body, allow_nan=False
+                        ).encode()
+                        if len(direct_body) > limit:
+                            raise ValueError
+                    except (TypeError, ValueError):
+                        raise V2Error(
+                            "invalid_request",
+                            "Direct file upload JSON exceeds its size limit.",
+                        ) from None
                 try:
                     token = await self.token()
                 except V2Error as exc:
@@ -432,8 +504,9 @@ class HTTPTransport:
                                 "Authorization": f"QQBot {token}",
                                 "X-Union-Appid": self.identity.robot.appid,
                             },
-                            json_body=spec.json_body,
+                            json_body=None if direct_upload else spec.json_body,
                             multipart=spec.multipart,
+                            direct_body=direct_body,
                         )
                         safe = self._safe_headers(headers)
                         # Retrying on error text alone could duplicate a successful write.
@@ -545,7 +618,7 @@ class HTTPTransport:
         await asyncio.shield(self._closing)
 
     async def _close_owned(self, caller):
-        tasks = set(self._active)
+        tasks = self._active | self._upload_tasks
         if self._refresh is not None:
             tasks.add(self._refresh)
         tasks.discard(caller)
@@ -562,19 +635,28 @@ class HTTPTransport:
             self._token = self._secret = ""
             self._expires = 0
             self._refresh = None
-            if self.session is not None:
-                try:
-                    async with timeout(1):
-                        await self.session.close()
-                except asyncio.TimeoutError:
-                    raise V2Error(
-                        "http_cleanup_timeout",
-                        "HTTP session close deadline exceeded.",
-                        status=503,
-                    ) from None
+            try:
+                await self._close_session(self.session)
+            finally:
+                await self._close_session(self._upload_session)
         if any(not task.done() for task in pending):
             raise V2Error(
                 "http_cleanup_incomplete",
                 "Some HTTP callers did not stop within the deadline.",
                 status=503,
             )
+
+    @staticmethod
+    async def _close_session(session: aiohttp.ClientSession | None) -> None:
+        """Close one session within the cleanup deadline."""
+        if session is None or session.closed:
+            return
+        try:
+            async with timeout(1):
+                await session.close()
+        except asyncio.TimeoutError:
+            raise V2Error(
+                "http_cleanup_timeout",
+                "HTTP session close deadline exceeded.",
+                status=503,
+            ) from None

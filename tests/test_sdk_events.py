@@ -4,6 +4,7 @@ import asyncio
 import os
 import subprocess
 import sys
+from unittest.mock import create_autospec
 
 import pytest
 
@@ -167,3 +168,20 @@ async def test_callback_timeout_isolated_and_close_is_idempotent():
     with pytest.raises(V2Error) as exc:
         bus.subscribe({"GROUP_MEMBER_ADD"}, owner=object())
     assert exc.value.code == "service_stopped"
+
+
+async def test_autospec_async_callback_delivers_and_rejects_sync():
+    async def callback(_event):
+        pass
+
+    mock = create_autospec(callback)
+    bus = EventBus()
+    sub = bus.subscribe({"GROUP_MEMBER_ADD"}, owner=object(), callback=mock)
+    bus.publish(event())
+    await asyncio.wait_for(sub.queue.join(), 1)
+    mock.assert_awaited_once()
+    with pytest.raises(V2Error):
+        bus.subscribe(
+            {"GROUP_MEMBER_ADD"}, owner=object(), callback=lambda _event: None
+        )
+    await bus.close()

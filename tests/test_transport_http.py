@@ -1,4 +1,5 @@
 import asyncio
+import base64
 from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 
@@ -8,6 +9,7 @@ from aiohttp import web
 
 from qq_v2_sdk import QQAPI, V2Error
 from qq_v2_sdk.protocol import RequestSpec
+from qq_v2_sdk.transport.config import TransportConfig
 from qq_v2_sdk.transport.http import HTTPTransport
 
 
@@ -422,3 +424,366 @@ async def test_native_tuwen_card_is_sent_and_invalid_bodies_stay_offline(config)
             assert len(calls) == 2
         finally:
             await http.close()
+
+
+@pytest.mark.filterwarnings("error::ResourceWarning")
+async def test_direct_upload_encodes_once_within_slot_and_pending_limit(
+    config, monkeypatch
+):
+    import json as json_module
+
+    from qq_v2_sdk.media_types import _DirectFileBody
+
+    original = json_module.dumps
+    dumps = []
+
+    def counting_dumps(value, *args, **kwargs):
+        if isinstance(value, _DirectFileBody):
+            dumps.append(True)
+        return original(value, *args, **kwargs)
+
+    monkeypatch.setattr(json_module, "dumps", counting_dumps)
+    entered, release = asyncio.Event(), asyncio.Event()
+    auth, bodies = [], []
+    tokens = 0
+
+    async def handler(request):
+        nonlocal tokens
+        if request.path == "/app/getAppAccessToken":
+            tokens += 1
+            return web.json_response(
+                {"access_token": f"token-{tokens}", "expires_in": 7200}
+            )
+        auth.append(request.headers["Authorization"])
+        if request.path == "/items":
+            entered.set()
+            await release.wait()
+            return web.json_response({"ok": True})
+        bodies.append(await request.read())
+        if len(bodies) == 1:
+            return web.json_response({"message": "unauthorized"}, status=401)
+        return web.json_response({"file_info": "fixture-file", "ttl": 0})
+
+    async with upstream(handler) as base:
+        http = HTTPTransport(
+            config["identity"],
+            config["secret"],
+            session_factory=lambda: MappedSession(base),
+            transport_config=TransportConfig(
+                max_concurrency=1, connector_limit=2, max_pending=2
+            ),
+        )
+        api = QQAPI(http)
+        try:
+            assert (await http.token()) == "token-1"
+            get_task = asyncio.create_task(http.request(spec(config)))
+            await asyncio.wait_for(entered.wait(), 5)
+            upload = asyncio.create_task(
+                api.post_group_file(
+                    "g", 4, file_name="big.bin", file_data=b"x" * (5 * 1024 * 1024)
+                )
+            )
+            await asyncio.sleep(0)
+            with pytest.raises(V2Error) as capacity:
+                await api.post_c2c_file("u", 4, file_name="s.bin", file_data=b"s")
+            assert capacity.value.code == "request_capacity"
+            assert dumps == []
+            release.set()
+            assert (await asyncio.wait_for(get_task, 5)).data == {"ok": True}
+            assert await asyncio.wait_for(upload, 10) == {
+                "file_info": "fixture-file",
+                "ttl": 0,
+            }
+            assert auth == ["QQBot token-1", "QQBot token-1", "QQBot token-2"]
+            assert len(bodies) == 2 and bodies[0] == bodies[1]
+            assert len(dumps) == 1
+        finally:
+            release.set()
+            await http.close()
+
+
+@pytest.mark.filterwarnings("error::ResourceWarning")
+async def test_direct_media_upload_allows_base64_payload_within_limit(config):
+    payload = bytes(range(256)) * 20480
+    uploaded = []
+
+    async def handler(request):
+        if request.path == "/app/getAppAccessToken":
+            return web.json_response(
+                {"access_token": "fixture-token", "expires_in": 7200}
+            )
+        assert request.content_type == "application/json"
+        body = await request.json()
+        assert body["file_type"] == 4
+        assert body["file_name"] == "fixture.bin"
+        assert body["srv_send_msg"] is False
+        assert base64.b64decode(body["file_data"]) == payload
+        uploaded.append(request.path)
+        return web.json_response({"file_info": "fixture-file", "ttl": 0})
+
+    async with upstream(handler) as base:
+        http = HTTPTransport(
+            config["identity"],
+            config["secret"],
+            session_factory=lambda: MappedSession(base),
+        )
+        api = QQAPI(http)
+        try:
+            group = await api.post_group_file(
+                "g", 4, file_name="fixture.bin", file_data=payload
+            )
+            c2c = await api.post_c2c_file(
+                "u", 4, file_name="fixture.bin", file_data=payload
+            )
+            assert uploaded == ["/v2/groups/g/files", "/v2/users/u/files"]
+            assert group == c2c == {"file_info": "fixture-file", "ttl": 0}
+            assert len(http.session.calls) == 3 and len(uploaded) == 2
+        finally:
+            await http.close()
+
+
+async def test_oversized_json_rejected_before_token_or_request(config):
+
+    def forbidden_session():
+        raise AssertionError("oversized JSON must be rejected before opening a session")
+
+    http = HTTPTransport(
+        config["identity"],
+        config["secret"],
+        session_factory=forbidden_session,
+    )
+    cases = [
+        ("/items", {"blob": "x" * (1024 * 1024 + 1)}),
+        ("/v2/groups/g/files", {"file_data": "A" * (2 * 1024 * 1024)}),
+        (
+            "/v2/users/u/files",
+            {
+                "file_type": 4,
+                "srv_send_msg": False,
+                "file_name": "big.bin",
+                "file_data": "A" * (7 * 1024 * 1024),
+            },
+        ),
+    ]
+    try:
+        for path, body in cases:
+            with pytest.raises(V2Error) as exc:
+                await http.request(spec(config, "POST", path, json_body=body))
+            assert exc.value.code == "invalid_request"
+            assert exc.value.phase == "not_sent"
+        api = QQAPI(http)
+        oversized = b"x" * (5 * 1024 * 1024 + 1)
+        for upload, target in (
+            (api.post_group_file, "g"),
+            (api.post_c2c_file, "u"),
+        ):
+            with pytest.raises(V2Error) as exc:
+                await upload(target, 4, file_name="big.bin", file_data=oversized)
+            assert exc.value.code == "invalid_media_input"
+        assert http.session is None and http._refresh is None
+    finally:
+        await http.close()
+
+
+def test_transport_config_rejects_invalid_values():
+    with pytest.raises(ValueError):
+        TransportConfig(max_concurrency=True)
+    with pytest.raises(ValueError):
+        TransportConfig(connector_limit=6)
+    with pytest.raises(ValueError):
+        TransportConfig(max_concurrency=4, max_pending=2)
+    with pytest.raises(ValueError):
+        TransportConfig(body_timeout=float("nan"))
+    with pytest.raises(ValueError):
+        TransportConfig(handler_timeout=-1)
+    assert TransportConfig().max_pending == 32
+
+
+async def test_http_transport_applies_configured_concurrency(config):
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    running, peak = 0, 0
+
+    async def handler(request):
+        nonlocal running, peak
+        if request.path == "/app/getAppAccessToken":
+            return web.json_response({"access_token": "t", "expires_in": 7200})
+        running += 1
+        peak = max(peak, running)
+        entered.set()
+        await release.wait()
+        running -= 1
+        return web.json_response({"id": "ok"})
+
+    async with upstream(handler) as base:
+        http = HTTPTransport(
+            config["identity"],
+            config["secret"],
+            session_factory=lambda: MappedSession(base),
+            transport_config=TransportConfig(
+                max_concurrency=1, connector_limit=2, max_pending=2
+            ),
+        )
+        try:
+            tasks = [
+                asyncio.create_task(http.request(spec(config, "GET", "/items")))
+                for _ in range(2)
+            ]
+            await asyncio.wait_for(entered.wait(), 1)
+            with pytest.raises(V2Error) as error:
+                await http.request(spec(config, "GET", "/items"))
+            assert error.value.code == "request_capacity"
+            release.set()
+            await asyncio.gather(*tasks)
+            assert peak == 1
+        finally:
+            release.set()
+            await http.close()
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["socks5://127.0.0.1:1080", "http://", "http://127.0.0.1:65536"],
+)
+def test_transport_config_rejects_invalid_proxy(value):
+    with pytest.raises(ValueError):
+        TransportConfig(proxy=value)
+
+
+def test_transport_config_hides_proxy_from_repr():
+    config = TransportConfig(proxy="http://127.0.0.1:8080")
+    assert config.proxy == "http://127.0.0.1:8080"
+    assert TransportConfig().proxy is None
+    assert "proxy" not in repr(config)
+
+
+@pytest.fixture
+async def refused_proxy():
+    seen = []
+
+    async def reject(reader, writer):
+        try:
+            seen.append(await reader.readuntil(b"\r\n\r\n"))
+            writer.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+            await writer.drain()
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    server = await asyncio.start_server(reject, "127.0.0.1", 0)
+    try:
+        yield f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}", seen
+    finally:
+        server.close()
+        await server.wait_closed()
+
+
+async def test_proxy_used_by_http_and_upload_sessions(config, refused_proxy):
+    proxy, seen = refused_proxy
+    http = HTTPTransport(
+        config["identity"],
+        config["secret"],
+        transport_config=TransportConfig(proxy=proxy),
+        timeout=2,
+    )
+    http.start()
+    main = http.session
+    upload = http._get_upload_session()
+    try:
+        for session in (main, upload):
+            with pytest.raises(aiohttp.ClientHttpProxyError):
+                await asyncio.wait_for(session.get("https://127.0.0.1:1/"), 5)
+        assert len(seen) == 2
+        assert all(line.startswith(b"CONNECT 127.0.0.1:1 ") for line in seen)
+        assert upload is not main
+    finally:
+        await http.close()
+    assert main.closed and upload.closed
+
+
+async def test_close_closes_upload_session_when_main_close_raises(config):
+    class FailingClose(MappedSession):
+        async def close(self):
+            raise RuntimeError("main close failed")
+
+    def build_session():
+        return FailingClose("http://127.0.0.1:1")
+
+    http = HTTPTransport(
+        config["identity"],
+        config["secret"],
+        session_factory=build_session,
+    )
+    http.start()
+    main = http.session
+    upload = http._get_upload_session()
+    try:
+        with pytest.raises(RuntimeError, match="main close failed"):
+            await http.close()
+        assert upload.closed
+        assert not main.closed
+    finally:
+        await main.inner.close()
+
+
+async def test_close_cancels_presigned_part_upload(config):
+    entered = asyncio.Event()
+    finished = asyncio.Event()
+
+    async def proxy(reader, writer):
+        try:
+            header = await reader.readuntil(b"\r\n\r\n")
+            assert header.startswith(b"CONNECT ")
+            entered.set()
+            await reader.read()
+        finally:
+            writer.close()
+            await writer.wait_closed()
+            finished.set()
+
+    server = await asyncio.start_server(proxy, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+
+    async def handler(request):
+        if request.path == "/app/getAppAccessToken":
+            return web.json_response({"access_token": "t", "expires_in": 7200})
+        return web.json_response(
+            {
+                "upload_id": "up",
+                "block_size": "4",
+                "parts": [
+                    {
+                        "index": 1,
+                        "block_size": "4",
+                        "presigned_url": f"https://127.0.0.1:{port}/part",
+                    }
+                ],
+            }
+        )
+
+    async with upstream(handler) as base:
+        http = HTTPTransport(
+            config["identity"],
+            config["secret"],
+            session_factory=lambda: MappedSession(base),
+            transport_config=TransportConfig(proxy=f"http://127.0.0.1:{port}"),
+        )
+        try:
+            handle = await QQAPI(http).begin_upload("group", "g", b"data")
+            part = asyncio.create_task(handle.put_part(1))
+            await asyncio.wait_for(entered.wait(), 5)
+            await http.close()
+            assert part.cancelled()
+            await asyncio.wait_for(finished.wait(), 2)
+            with pytest.raises(asyncio.CancelledError):
+                await part
+            assert (
+                handle.closed
+                and not handle.put_done
+                and not http._upload_tasks
+                and not http._active
+            )
+        finally:
+            await http.close()
+            server.close()
+            await server.wait_closed()

@@ -7,12 +7,15 @@ import math
 from typing import TypeVar
 from uuid import uuid4
 
-import aiohttp
-
 from ..errors import V2Error
 from ..identifiers import child_operation_id, text_id
-from ..media_types import MediaInput, media_url
-from ..transport.http import resolve_ssl_context
+from ..media_types import (
+    MAX_DIRECT_FILE_BYTES,
+    MediaInput,
+    _DirectFileBody,
+    media_url,
+)
+from ..transport.http import HTTPTransport
 from .messages import fields, segment
 
 FILE_TYPES = {"image": 1, "video": 2, "record": 3, "file": 4}
@@ -138,35 +141,8 @@ class NativeUploadHandle:
                 )
             url = self.parts[index - self.index_base]
             try:
-                async with (
-                    aiohttp.ClientSession(
-                        cookie_jar=aiohttp.DummyCookieJar(),
-                        timeout=aiohttp.ClientTimeout(total=30),
-                    ) as session,
-                    session.put(
-                        url,
-                        data=data,
-                        allow_redirects=False,
-                        ssl=resolve_ssl_context(self.view.http.ssl_context),
-                    ) as response,
-                ):
-                    if not 200 <= response.status < 300:
-                        raise V2Error(
-                            "upload_failed",
-                            "Part upload failed.",
-                            phase="result_unknown",
-                            status=502,
-                            http_status=response.status,
-                        )
+                await self.view.http._put_upload_part(url, data)
                 self.put_done.add(index)
-            except (aiohttp.ClientError, OSError, asyncio.TimeoutError):
-                self.close()
-                raise V2Error(
-                    "upload_failed",
-                    "Part upload was interrupted.",
-                    phase="result_unknown",
-                    status=502,
-                ) from None
             except BaseException:
                 self.close()
                 raise
@@ -249,6 +225,8 @@ class NativeMediaMixin:
     upload for files larger than 5 MiB.
     """
 
+    http: HTTPTransport
+
     async def _native_file(
         self,
         scene,
@@ -278,7 +256,7 @@ class NativeMediaMixin:
         if file_data is not None:
             if (
                 type(file_data) is not bytes
-                or not 1 <= len(file_data) <= 5 * 1024 * 1024
+                or not 1 <= len(file_data) <= MAX_DIRECT_FILE_BYTES
             ):
                 raise V2Error(
                     "invalid_media_input", "file_data must be 1..5242880 bytes."
@@ -301,6 +279,8 @@ class NativeMediaMixin:
             upload_id=upload_id,
             file_data=file_data,
         )
+        if file_data is not None:
+            body = _DirectFileBody(body)
         return await self._native_write(
             "POST", path, body, kind="upload_files", operation_id=operation_id
         )

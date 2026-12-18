@@ -52,7 +52,7 @@ class V2Error(RuntimeError):
         }
 
 
-def unsupported(message="This capability is not implemented in the prototype."):
+def unsupported(message="This capability is not supported."):
     """Report a capability the SDK does not implement."""
     return V2Error("unsupported", message, retcode=1404, status=501)
 
