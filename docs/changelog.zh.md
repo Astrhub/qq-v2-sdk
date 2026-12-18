@@ -1,0 +1,12 @@
+# 更新记录
+
+本项目采用 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式和[语义化版本](https://semver.org/lang/zh-CN/)。
+
+## 0.1.0 - 尚未发布
+
+### 新增
+
+- 支持 QQ 机器人 API v2 的异步 HTTP、WebSocket 和 Webhook 传输，覆盖 102 个 HTTP 接口和 62 种事件。
+- 提供 `Client` 事件回调和 `Intents` 订阅配置。应用和框架适配器也可以直接调用 `QQAPI`。
+- 支持群聊和单聊回复、媒体上传、图文卡片，以及带类型标注的事件视图。
+- 提供适用于 Python 3.10 及以上版本的可运行示例、双语入门指南和接口参考。

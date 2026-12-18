@@ -28,7 +28,10 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "pytest-asyncio>=0.24", "ruff>=0.8"]
-docs = ["mkdocs-material>=9.5", "mkdocstrings[python]>=0.27"]
+docs = [
+    "mkdocs-material>=9.5", "mkdocs-static-i18n>=1.3,<2", "mkdocstrings[python]>=0.27",
+    "jieba>=0.42.1",
+]
 
 [project.urls]
 Homepage = "https://github.com/Astrhub/qq-v2-sdk"
@@ -42,7 +45,7 @@ packages = ["src/qq_v2_sdk"]
 
 [tool.hatch.build.targets.sdist]
 include = [
-    "/src/qq_v2_sdk", "/tests", "/examples", "/docs", "/mkdocs.yml",
+    "/src/qq_v2_sdk", "/tests", "/examples", "/docs", "/overrides", "/mkdocs.yml",
     "/README.md", "/README.zh-CN.md", "/CHANGELOG.md", "/CONTRIBUTING.md", "/SECURITY.md",
     "/LICENSE", "/NOTICE", "/pyproject.toml",
 ]

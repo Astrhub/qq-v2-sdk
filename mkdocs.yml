@@ -1,26 +1,46 @@
 site_name: qq-v2-sdk
-site_description: Async QQ Bot API v2 for Python · QQ 机器人异步开发指南
+site_description: Async QQ Bot API v2 for Python
 site_url: https://astrhub.github.io/qq-v2-sdk/
 repo_url: https://github.com/Astrhub/qq-v2-sdk
 repo_name: Astrhub/qq-v2-sdk
 
 theme:
   name: material
+  custom_dir: overrides
   language: en
   features:
     - content.code.copy
     - navigation.sections
 
 nav:
-  - Home · 首页: index.md
-  - Quickstart · 快速开始: quickstart.md
-  - Concepts · 核心概念: concepts.md
-  - API reference · 接口参考: api.md
-  - Changelog · 更新记录: changelog.md
+  - Home: index.md
+  - Quickstart: quickstart.md
+  - Concepts: concepts.md
+  - API reference: api.md
+  - Changelog: changelog.md
 
 plugins:
+  - i18n:
+      docs_structure: suffix
+      fallback_to_default: false
+      languages:
+        - locale: en
+          default: true
+          name: English
+          build: true
+        - locale: zh
+          name: 简体中文
+          build: true
+          site_description: QQ 机器人 API v2 的 Python 异步开发指南
+          nav_translations:
+            Home: 首页
+            Quickstart: 快速开始
+            Concepts: 核心概念
+            API reference: 接口参考
+            Changelog: 更新记录
   - search:
       lang: [en, zh]
+      separator: '[\s\u200b\-]+'
   - mkdocstrings:
       handlers:
         python:

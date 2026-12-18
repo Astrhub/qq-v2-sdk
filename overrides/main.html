@@ -1,0 +1,8 @@
+{% extends "base.html" %}
+
+{% block site_meta %}
+  {# The i18n plugin supplies page links and sitemap alternates. Material treats head alternates as site roots. #}
+  {% for line in super().splitlines() if 'hreflang=' not in line %}
+    {{ line }}
+  {% endfor %}
+{% endblock %}

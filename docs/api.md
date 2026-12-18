@@ -1,24 +1,24 @@
-# API reference · 接口参考
+# API reference
 
 ::: qq_v2_sdk
     options:
       members: false
 
-## Client · 客户端
+## Client
 
 ::: qq_v2_sdk.Client
 
-## Intents · 订阅位
+## Intents
 
 ::: qq_v2_sdk.Intents
 
-## QQAPI · 原生接口
+## QQAPI
 
 ::: qq_v2_sdk.QQAPI
     options:
       inherited_members: true
 
-## Transports · 底层传输
+## Transports
 
 ::: qq_v2_sdk.transport
     options:
