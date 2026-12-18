@@ -69,6 +69,7 @@ jobs:
         run: |
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
       - name: Notify the adapter when a dispatch token is configured
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.ASTRHUB_DISPATCH_TOKEN }}
         run: |
