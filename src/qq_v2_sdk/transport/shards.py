@@ -1,4 +1,5 @@
 """Coordinate WebSocket shards under a shared QQ Identify rate limit."""
+
 import asyncio
 import logging
 import random
@@ -21,23 +22,42 @@ MAX_AUTO_SHARDS = 32
 
 def gateway_info(data: dict) -> dict:
     """Check the gateway URL, shard count and session limits returned by QQ."""
-    if not isinstance(data, dict) or not isinstance(data.get("url"), str) or not data["url"]:
+    if (
+        not isinstance(data, dict)
+        or not isinstance(data.get("url"), str)
+        or not data["url"]
+    ):
         raise V2Error("invalid_gateway", "QQ gateway response lacks a URL.", status=502)
     limits = data.get("session_start_limit")
-    if (type(data.get("shards")) is not int or not 1 <= data["shards"] <= 1024
-            or not isinstance(limits, dict) or any(type(limits.get(k)) is not int for k in
-                ("total", "remaining", "reset_after", "max_concurrency"))
-            or not 0 <= limits["remaining"] <= limits["total"]
-            or not 1 <= limits["reset_after"] <= 86400000 or limits["max_concurrency"] < 1):
-        raise V2Error("invalid_gateway", "QQ gateway shard count or session limits are invalid.", status=502)
+    if (
+        type(data.get("shards")) is not int
+        or not 1 <= data["shards"] <= 1024
+        or not isinstance(limits, dict)
+        or any(
+            type(limits.get(k)) is not int
+            for k in ("total", "remaining", "reset_after", "max_concurrency")
+        )
+        or not 0 <= limits["remaining"] <= limits["total"]
+        or not 1 <= limits["reset_after"] <= 86400000
+        or limits["max_concurrency"] < 1
+    ):
+        raise V2Error(
+            "invalid_gateway",
+            "QQ gateway shard count or session limits are invalid.",
+            status=502,
+        )
     return data
 
 
 class IdentifyBudget:
     """Share QQ session limits across WebSocket connections for one bot."""
 
-    def __init__(self, *, clock: Callable[[], float] = time.monotonic,
-                 sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> None:
+    def __init__(
+        self,
+        *,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+    ) -> None:
         """Track session resets and the five-second Identify window."""
         self.clock, self.sleep = clock, sleep
         self.lock = asyncio.Lock()
@@ -50,14 +70,18 @@ class IdentifyBudget:
 
     async def _discover(self, http, *, refresh=False):
         if refresh or self.info is None or self.clock() >= self.reset_at:
-            response = await http.request(RequestSpec(http.identity.robot.environment, "GET", "/gateway/bot"))
+            response = await http.request(
+                RequestSpec(http.identity.robot.environment, "GET", "/gateway/bot")
+            )
             data = gateway_info(response.data)
             remaining = data["session_start_limit"]["remaining"]
             if refresh and self.info is not None and self.clock() < self.reset_at:
                 remaining = min(self.remaining, remaining)
             self.info = data
             self.remaining = remaining
-            self.reset_at = self.clock() + data["session_start_limit"]["reset_after"] / 1000
+            self.reset_at = (
+                self.clock() + data["session_start_limit"]["reset_after"] / 1000
+            )
             self.last_refresh_at = self.clock()
             self.refresh_not_before = 0
         return self.info
@@ -68,8 +92,9 @@ class IdentifyBudget:
         async with self.lock:
             if refresh and self.info is not None:
                 now = self.clock()
-                if ((self.last_refresh_at is not None and now - self.last_refresh_at < 60)
-                        or now < self.refresh_not_before):
+                if (
+                    self.last_refresh_at is not None and now - self.last_refresh_at < 60
+                ) or now < self.refresh_not_before:
                     return self.info
                 self.last_refresh_at = now
                 try:
@@ -77,7 +102,9 @@ class IdentifyBudget:
                 except V2Error as exc:
                     delay = retry_after_seconds(exc.retry_after)
                     if delay is not None:
-                        self.refresh_not_before = max(self.refresh_not_before, self.clock() + delay)
+                        self.refresh_not_before = max(
+                            self.refresh_not_before, self.clock() + delay
+                        )
                     raise
             return await self._discover(http, refresh=refresh)
 
@@ -87,7 +114,9 @@ class IdentifyBudget:
             return data
 
     @asynccontextmanager
-    async def session_start(self, http: HTTPTransport, guard: Callable[[], None], *, resume: bool = False) -> AsyncIterator[dict]:
+    async def session_start(
+        self, http: HTTPTransport, guard: Callable[[], None], *, resume: bool = False
+    ) -> AsyncIterator[dict]:
         """Reserve an Identify slot for the duration of a handshake.
 
         Resume bypasses the Identify limit because it reuses an existing session.
@@ -137,7 +166,9 @@ class ShardIngress:
         """Advance the cursor only after the receiver accepts the event."""
         result = await self.ingress.accept(envelope)
         seq = envelope.payload.get("s")
-        if type(seq) is int and (self.last_sequence is None or seq > self.last_sequence):
+        if type(seq) is int and (
+            self.last_sequence is None or seq > self.last_sequence
+        ):
             self.last_sequence = seq
         return result
 
@@ -145,10 +176,19 @@ class ShardIngress:
 class GatewayGroup:
     """Manage a single manual shard or an automatically sized WebSocket group."""
 
-    def __init__(self, http: HTTPTransport, ingress: EventReceiver, budget: IdentifyBudget, *,
-                 guard: Callable[[], None] = lambda: None, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
-                 jitter: Callable[[], float] = random.random, on_fresh: Callable[[], None] = lambda: None,
-                 ssl_context: ssl.SSLContext | None = None, max_auto_shards: int = MAX_AUTO_SHARDS) -> None:
+    def __init__(
+        self,
+        http: HTTPTransport,
+        ingress: EventReceiver,
+        budget: IdentifyBudget,
+        *,
+        guard: Callable[[], None] = lambda: None,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        jitter: Callable[[], float] = random.random,
+        on_fresh: Callable[[], None] = lambda: None,
+        ssl_context: ssl.SSLContext | None = None,
+        max_auto_shards: int = MAX_AUTO_SHARDS,
+    ) -> None:
         """Configure gateway discovery and shard connections.
 
         Args:
@@ -177,14 +217,23 @@ class GatewayGroup:
         self.stopped = False
 
     def _make_session(self):
-        return aiohttp.ClientSession(connector=aiohttp.TCPConnector(limit=self.max_auto_shards,
-            ssl=resolve_ssl_context(self.ssl_context)), cookie_jar=aiohttp.DummyCookieJar(),
-            timeout=aiohttp.ClientTimeout(total=None, sock_connect=10), trust_env=False)
+        return aiohttp.ClientSession(
+            connector=aiohttp.TCPConnector(
+                limit=self.max_auto_shards, ssl=resolve_ssl_context(self.ssl_context)
+            ),
+            cookie_jar=aiohttp.DummyCookieJar(),
+            timeout=aiohttp.ClientTimeout(total=None, sock_connect=10),
+            trust_env=False,
+        )
 
     @property
     def online(self) -> bool:
         """Check whether all configured shards are online."""
-        return not self.stopped and bool(self.gateways) and all(g.online for g in self.gateways)
+        return (
+            not self.stopped
+            and bool(self.gateways)
+            and all(g.online for g in self.gateways)
+        )
 
     @property
     def available(self) -> bool:
@@ -198,7 +247,9 @@ class GatewayGroup:
             return self._state
         if self.online:
             return "online"
-        if self.terminal_failures or any(g.online or g.state == "backoff" for g in self.gateways):
+        if self.terminal_failures or any(
+            g.online or g.state == "backoff" for g in self.gateways
+        ):
             return "degraded"
         return self._state
 
@@ -207,7 +258,10 @@ class GatewayGroup:
         """Return a recorded failure, giving terminal shard failures priority."""
         if self.terminal_failures:
             return next(reversed(self.terminal_failures.values()))
-        return next((g.last_failure for g in self.gateways if g.last_failure), self.discovery_failure)
+        return next(
+            (g.last_failure for g in self.gateways if g.last_failure),
+            self.discovery_failure,
+        )
 
     @property
     def last_error(self) -> str | None:
@@ -217,17 +271,35 @@ class GatewayGroup:
 
     def status(self) -> dict:
         """Summarize discovery, connection counts and per-shard failures."""
-        return {"mode": self.http.identity.shard_mode, "recommended": self.recommended,
-                "planned": self.planned, "connected": sum(g.online for g in self.gateways), "state": self.state,
-                "available": self.available, "discovery_failure": self.discovery_failure,
-                "next_retry_at": self.next_retry_at,
-                "shards": [{"index": g.shard[0], "count": g.shard[1],
-                            "state": "failed" if g.shard[0] in self.terminal_failures else g.state,
-                            "online": g.online, "failure": self.terminal_failures.get(g.shard[0], g.last_failure),
-                            "cleanup_failure": g.cleanup_failure, "attempts": g.attempts,
-                            "consecutive_failures": g.consecutive_failures, "next_retry_at": g.next_retry_at,
-                            "recovery": "reload_required" if g.shard[0] in self.terminal_failures else None}
-                           for g in self.gateways]}
+        return {
+            "mode": self.http.identity.shard_mode,
+            "recommended": self.recommended,
+            "planned": self.planned,
+            "connected": sum(g.online for g in self.gateways),
+            "state": self.state,
+            "available": self.available,
+            "discovery_failure": self.discovery_failure,
+            "next_retry_at": self.next_retry_at,
+            "shards": [
+                {
+                    "index": g.shard[0],
+                    "count": g.shard[1],
+                    "state": "failed"
+                    if g.shard[0] in self.terminal_failures
+                    else g.state,
+                    "online": g.online,
+                    "failure": self.terminal_failures.get(g.shard[0], g.last_failure),
+                    "cleanup_failure": g.cleanup_failure,
+                    "attempts": g.attempts,
+                    "consecutive_failures": g.consecutive_failures,
+                    "next_retry_at": g.next_retry_at,
+                    "recovery": "reload_required"
+                    if g.shard[0] in self.terminal_failures
+                    else None,
+                }
+                for g in self.gateways
+            ],
+        }
 
     async def run(self) -> None:
         """Discover the gateway and supervise the configured shards.
@@ -236,6 +308,7 @@ class GatewayGroup:
         before opening any WebSocket connections.
         """
         from .websocket import Gateway, reconnect_delay
+
         self._state = "connecting"
         try:
             failures = 0
@@ -246,38 +319,67 @@ class GatewayGroup:
                     self.next_retry_at = None
                     self._state = "connecting"
                     if failures:
-                        logger.info(f"QQ V2 gateway discovery recovered after {failures} failures")
+                        logger.info(
+                            f"QQ V2 gateway discovery recovered after {failures} failures"
+                        )
                     break
                 except V2Error as exc:
-                    if (exc.code not in {"connect_failed", "network_failure", "request_deadline", "qq_rate_limited"}
-                            and exc.http_status not in {408, 409, 429, 500, 502, 503, 504}):
+                    if exc.code not in {
+                        "connect_failed",
+                        "network_failure",
+                        "request_deadline",
+                        "qq_rate_limited",
+                    } and exc.http_status not in {408, 409, 429, 500, 502, 503, 504}:
                         raise
                     failures += 1
                     self.discovery_failure = exc.as_dict()
                     self._state = "backoff"
-                    delay = reconnect_delay(failures, exc.retry_after, jitter=self.jitter)
+                    delay = reconnect_delay(
+                        failures, exc.retry_after, jitter=self.jitter
+                    )
                     self.next_retry_at = time.time() + delay
                     if failures in {1, 3, 6} or failures % 10 == 0:
-                        logger.warning(f"QQ V2 gateway discovery retry: code={exc.code}, "
-                                       f"http={exc.http_status}, failures={failures}, delay={delay:.1f}s")
+                        logger.warning(
+                            f"QQ V2 gateway discovery retry: code={exc.code}, "
+                            f"http={exc.http_status}, failures={failures}, delay={delay:.1f}s"
+                        )
                     await self.sleep(delay)
             self.guard()
             self.recommended = data["shards"]
             if self.http.identity.shard_mode == "auto":
                 if self.recommended > self.max_auto_shards:
-                    raise V2Error("shard_capacity", f"Automatic groups support at most {self.max_auto_shards} shards; none started.", status=409)
+                    raise V2Error(
+                        "shard_capacity",
+                        f"Automatic groups support at most {self.max_auto_shards} shards; none started.",
+                        status=409,
+                    )
                 shards = [(i, self.recommended) for i in range(self.recommended)]
             else:
                 shards = [self.http.identity.shard]
             self.planned = len(shards)
             self.session = self._make_session()
-            self.gateways = [Gateway(self.http, ShardIngress(self.ingress), guard=self.guard,
-                budget=self.budget, shard=shard, ws_session=self.session, on_fresh=self.on_fresh) for shard in shards]
-            by_task = {asyncio.create_task(g.run(), name=f"qq-v2-shard-{g.shard[0]}"): g for g in self.gateways}
+            self.gateways = [
+                Gateway(
+                    self.http,
+                    ShardIngress(self.ingress),
+                    guard=self.guard,
+                    budget=self.budget,
+                    shard=shard,
+                    ws_session=self.session,
+                    on_fresh=self.on_fresh,
+                )
+                for shard in shards
+            ]
+            by_task = {
+                asyncio.create_task(g.run(), name=f"qq-v2-shard-{g.shard[0]}"): g
+                for g in self.gateways
+            }
             self.tasks = set(by_task)
             pending = set(self.tasks)
             while pending:
-                done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_COMPLETED)
+                done, pending = await asyncio.wait(
+                    pending, return_when=asyncio.FIRST_COMPLETED
+                )
                 for task in done:
                     try:
                         await task
@@ -286,12 +388,26 @@ class GatewayGroup:
                             raise
                         gateway = by_task[task]
                         # A failed shard must not interrupt delivery on healthy shards.
-                        self.terminal_failures[gateway.shard[0]] = {**exc.as_dict(), "details": {
-                            "attempts": gateway.attempts, "last_transport_failure": gateway.last_failure}}
+                        self.terminal_failures[gateway.shard[0]] = {
+                            **exc.as_dict(),
+                            "details": {
+                                "attempts": gateway.attempts,
+                                "last_transport_failure": gateway.last_failure,
+                            },
+                        }
                     else:
                         return
-            code = "reconnect_exhausted" if all(f["code"] == "reconnect_exhausted" for f in self.terminal_failures.values()) else "gateway_group_failed"
-            raise V2Error(code, "No QQ shards remain runnable; reload to retry.", status=503)
+            code = (
+                "reconnect_exhausted"
+                if all(
+                    f["code"] == "reconnect_exhausted"
+                    for f in self.terminal_failures.values()
+                )
+                else "gateway_group_failed"
+            )
+            raise V2Error(
+                code, "No QQ shards remain runnable; reload to retry.", status=503
+            )
         except asyncio.CancelledError:
             self._state = "stopped"
             raise

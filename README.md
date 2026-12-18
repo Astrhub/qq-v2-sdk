@@ -26,13 +26,17 @@ This bot replies when someone mentions it in a group. Set the `QQ_APP_ID` and `Q
 import os
 from qq_v2_sdk import Client, Intents, RawEnvelope
 
-client = Client(os.environ["QQ_APP_ID"], os.environ["QQ_APP_SECRET"], intents=Intents.default())
+client = Client(
+    os.environ["QQ_APP_ID"], os.environ["QQ_APP_SECRET"], intents=Intents.default()
+)
 
 
 @client.event
 async def on_group_at_message_create(event: RawEnvelope) -> None:
     data = event.payload["d"]
-    await client.api.post_group_message(data["group_openid"], content="Hello!", msg_id=data["id"])
+    await client.api.post_group_message(
+        data["group_openid"], content="Hello!", msg_id=data["id"]
+    )
 
 
 client.run()

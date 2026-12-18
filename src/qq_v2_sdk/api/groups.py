@@ -19,24 +19,46 @@ def segment(value: str) -> str:
 class GroupReads:
     """Fetch individual group members or traverse the roster."""
 
-    def __init__(self, identity: TransportIdentity, http: HTTPPort, request_spec: type[RequestSpec]) -> None:
+    def __init__(
+        self,
+        identity: TransportIdentity,
+        http: HTTPPort,
+        request_spec: type[RequestSpec],
+    ) -> None:
         """Use the supplied request factory and transport for group queries."""
         self.identity, self.http, self.request_spec = identity, http, request_spec
 
-    async def get_group_member_info(self, group_openid: str, member_openid: str, *,
-                                    guard: Callable[[], None] | None = None) -> dict:
+    async def get_group_member_info(
+        self,
+        group_openid: str,
+        member_openid: str,
+        *,
+        guard: Callable[[], None] | None = None,
+    ) -> dict:
         """Look up one group member by OpenID (invitation only)."""
         group, user = segment(group_openid), segment(member_openid)
-        spec = self.request_spec(self.identity.robot.environment, "GET",
-            f"/v2/groups/{group}/members/{user}")
-        response = await self.http.request(spec, **({"before_send": guard} if guard is not None else {}))
+        spec = self.request_spec(
+            self.identity.robot.environment, "GET", f"/v2/groups/{group}/members/{user}"
+        )
+        response = await self.http.request(
+            spec, **({"before_send": guard} if guard is not None else {})
+        )
         data = response.data
         if not isinstance(data, dict) or data.get("member_openid") != member_openid:
-            raise V2Error("invalid_management_response", "QQ member response does not match the requested member.", status=502)
+            raise V2Error(
+                "invalid_management_response",
+                "QQ member response does not match the requested member.",
+                status=502,
+            )
         return data
 
-    async def get_group_member_list(self, group_openid: str, cursor: str = "", *,
-                                    guard: Callable[[], None] | None = None) -> dict:
+    async def get_group_member_list(
+        self,
+        group_openid: str,
+        cursor: str = "",
+        *,
+        guard: Callable[[], None] | None = None,
+    ) -> dict:
         """Fetch a page of up to 30 group members (invitation only).
 
         Pass `next_cursor` unchanged to fetch the next page.
@@ -44,17 +66,35 @@ class GroupReads:
         group = segment(group_openid)
         if not isinstance(cursor, str) or len(cursor) > 4096:
             raise V2Error("invalid_cursor", "Expected a bounded cursor string.")
-        spec = self.request_spec(self.identity.robot.environment, "GET",
-            f"/v2/groups/{group}/members", params={"cursor": cursor})
-        response = await self.http.request(spec, **({"before_send": guard} if guard is not None else {}))
+        spec = self.request_spec(
+            self.identity.robot.environment,
+            "GET",
+            f"/v2/groups/{group}/members",
+            params={"cursor": cursor},
+        )
+        response = await self.http.request(
+            spec, **({"before_send": guard} if guard is not None else {})
+        )
         data = response.data
-        if (not isinstance(data, dict) or not isinstance(data.get("members"), list)
-                or len(data["members"]) > 30 or not isinstance(data.get("next_cursor"), str)):
-            raise V2Error("invalid_management_response", "QQ returned an incomplete member page.", status=502)
+        if (
+            not isinstance(data, dict)
+            or not isinstance(data.get("members"), list)
+            or len(data["members"]) > 30
+            or not isinstance(data.get("next_cursor"), str)
+        ):
+            raise V2Error(
+                "invalid_management_response",
+                "QQ returned an incomplete member page.",
+                status=502,
+            )
         return data
 
-    async def iter_group_members(self, group_openid: str, *,
-                                 fetch: Callable[[str, str], Awaitable[dict]] | None = None) -> AsyncIterator[dict]:
+    async def iter_group_members(
+        self,
+        group_openid: str,
+        *,
+        fetch: Callable[[str, str], Awaitable[dict]] | None = None,
+    ) -> AsyncIterator[dict]:
         """Iterate over group members across pages (invitation only).
 
         A repeated cursor or traversal limit can raise `pagination_incomplete`
@@ -66,7 +106,11 @@ class GroupReads:
                 page = await (fetch or self.get_group_member_list)(group_openid, cursor)
                 size += len(json.dumps(page, ensure_ascii=False).encode())
                 if count + len(page["members"]) > 5000 or size > 4 * 1024 * 1024:
-                    raise V2Error("pagination_incomplete", "Member list exceeds its bounded result size.", status=413)
+                    raise V2Error(
+                        "pagination_incomplete",
+                        "Member list exceeds its bounded result size.",
+                        status=413,
+                    )
                 for member in page["members"]:
                     count += 1
                     yield member
@@ -74,6 +118,12 @@ class GroupReads:
                 if not cursor:
                     return
                 if cursor in visited:
-                    raise V2Error("pagination_incomplete", "QQ repeated a member cursor.", status=502)
+                    raise V2Error(
+                        "pagination_incomplete",
+                        "QQ repeated a member cursor.",
+                        status=502,
+                    )
                 visited.add(cursor)
-        raise V2Error("pagination_incomplete", "Member list exceeded the page limit.", status=502)
+        raise V2Error(
+            "pagination_incomplete", "Member list exceeded the page limit.", status=502
+        )

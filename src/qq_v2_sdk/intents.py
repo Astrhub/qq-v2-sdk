@@ -79,7 +79,9 @@ class Intents:
     @classmethod
     def default(cls) -> Intents:
         """Subscribe to public guild messages, group and C2C events, and interactions."""
-        return cls.from_events("AT_MESSAGE_CREATE", "GROUP_AT_MESSAGE_CREATE", "INTERACTION_CREATE")
+        return cls.from_events(
+            "AT_MESSAGE_CREATE", "GROUP_AT_MESSAGE_CREATE", "INTERACTION_CREATE"
+        )
 
     @classmethod
     def all(cls) -> Intents:

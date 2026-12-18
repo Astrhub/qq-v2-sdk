@@ -16,19 +16,31 @@ from .reads import NativeReadMixin
 __all__ = ("QQAPI", "NativeUploadHandle")
 
 
-class QQAPI(NativeReadMixin, NativeMessageMixin, NativeMediaMixin, NativeMaterialMixin,
-            NativeGroupAdminMixin, NativeGuildAdminMixin, NativeMenuMixin, GroupReads):
+class QQAPI(
+    NativeReadMixin,
+    NativeMessageMixin,
+    NativeMediaMixin,
+    NativeMaterialMixin,
+    NativeGroupAdminMixin,
+    NativeGuildAdminMixin,
+    NativeMenuMixin,
+    GroupReads,
+):
     """Call QQ endpoints through a caller-managed HTTP transport.
 
     Use `operation_id` to trace write errors, not to deduplicate requests.
     """
 
-    def __init__(self, http: HTTPTransport, *, options: CallOptions | None = None) -> None:
+    def __init__(
+        self, http: HTTPTransport, *, options: CallOptions | None = None
+    ) -> None:
         """Bind default call options without taking ownership of the transport."""
         super().__init__(http.identity, http, RequestSpec)
         self.options = options if options is not None else CallOptions()
 
-    def with_options(self, *, operation_id: str | None = None, owner: object | None = None) -> "QQAPI":
+    def with_options(
+        self, *, operation_id: str | None = None, owner: object | None = None
+    ) -> "QQAPI":
         """Create an independent API view on the same connection pool.
 
         Args:

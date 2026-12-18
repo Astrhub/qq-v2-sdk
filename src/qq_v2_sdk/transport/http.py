@@ -44,7 +44,9 @@ def resolve_ssl_context(ssl_context: ssl.SSLContext | None) -> ssl.SSLContext:
     return ssl.create_default_context(cafile=certifi.where())
 
 
-def retry_after_seconds(value: str | float | None, *, wall: Callable[[], float] = time.time) -> float | None:
+def retry_after_seconds(
+    value: str | float | None, *, wall: Callable[[], float] = time.time
+) -> float | None:
     """Convert a Retry-After delay or HTTP date to nonnegative seconds."""
     if value is None or isinstance(value, bool):
         return None
@@ -68,7 +70,9 @@ class HTTPResult:
     phase: str = "response_received"
 
 
-def retry_delay(value: str | float | None, attempt: int, *, wall: Callable[[], float] = time.time) -> float | None:
+def retry_delay(
+    value: str | float | None, attempt: int, *, wall: Callable[[], float] = time.time
+) -> float | None:
     """Return the retry delay in seconds, or None if it exceeds five seconds."""
     try:
         delay = float(value)
@@ -86,11 +90,20 @@ class HTTPTransport:
     Concurrent callers share a single refresh unless a custom provider is configured.
     """
 
-    def __init__(self, identity: TransportIdentity, secret: str, *, guard: Callable[[], None] = lambda: None,
-                 session_factory: Callable[[], aiohttp.ClientSession] | None = None,
-                 clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
-                 timeout: float = 10, max_attempts: int = 3, token_provider: Callable[..., Awaitable[str]] | None = None,
-                 ssl_context: ssl.SSLContext | None = None) -> None:
+    def __init__(
+        self,
+        identity: TransportIdentity,
+        secret: str,
+        *,
+        guard: Callable[[], None] = lambda: None,
+        session_factory: Callable[[], aiohttp.ClientSession] | None = None,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+        timeout: float = 10,
+        max_attempts: int = 3,
+        token_provider: Callable[..., Awaitable[str]] | None = None,
+        ssl_context: ssl.SSLContext | None = None,
+    ) -> None:
         """Configure the HTTP pool and authentication policy.
 
         Args:
@@ -118,14 +131,22 @@ class HTTPTransport:
         self.last_outcome = "not_sent"
 
     def _make_session(self):
-        return aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=self.timeout),
-                                     connector=aiohttp.TCPConnector(ssl=resolve_ssl_context(self.ssl_context), limit=8), trust_env=False,
-                                     cookie_jar=aiohttp.DummyCookieJar(), auto_decompress=False)
+        return aiohttp.ClientSession(
+            timeout=aiohttp.ClientTimeout(total=self.timeout),
+            connector=aiohttp.TCPConnector(
+                ssl=resolve_ssl_context(self.ssl_context), limit=8
+            ),
+            trust_env=False,
+            cookie_jar=aiohttp.DummyCookieJar(),
+            auto_decompress=False,
+        )
 
     def check(self) -> None:
         """Reject requests after shutdown or when the environment is unsupported."""
         if self.closed:
-            raise V2Error("stale_generation", "Transport generation is closed.", status=409)
+            raise V2Error(
+                "stale_generation", "Transport generation is closed.", status=409
+            )
         self.guard()
         openapi_base(self.identity.robot.environment)
 
@@ -135,11 +156,16 @@ class HTTPTransport:
         if self.session is None:
             self.session = self._factory()
 
-    async def _exchange(self, method, url, *, headers=None, json_body=None, multipart=None):
+    async def _exchange(
+        self, method, url, *, headers=None, json_body=None, multipart=None
+    ):
         validate_openapi_url(url, self.identity.robot.environment)
         self.start()
         # Redirects could forward QQ credentials to a different origin.
-        kwargs = {"headers": {"Accept-Encoding": "identity", **(headers or {})}, "allow_redirects": False}
+        kwargs = {
+            "headers": {"Accept-Encoding": "identity", **(headers or {})},
+            "allow_redirects": False,
+        }
         if json_body is not None:
             kwargs["json"] = json_body
         if multipart is not None:
@@ -148,53 +174,103 @@ class HTTPTransport:
                 raise V2Error("invalid_request", "Multipart requires a finite mapping.")
             total = 0
             for key, value in multipart.items():
-                if not isinstance(key, str) or not isinstance(value, (str, bytes, FilePart)):
-                    raise V2Error("invalid_request", "Multipart fields must be text, bytes or owned media.")
+                if not isinstance(key, str) or not isinstance(
+                    value, (str, bytes, FilePart)
+                ):
+                    raise V2Error(
+                        "invalid_request",
+                        "Multipart fields must be text, bytes or owned media.",
+                    )
                 if isinstance(value, FilePart):
                     value.check()
                     if value.blob.closed:
-                        raise V2Error("invalid_media_handle", "Multipart requires an open owned media resource.")
+                        raise V2Error(
+                            "invalid_media_handle",
+                            "Multipart requires an open owned media resource.",
+                        )
                     total += value.blob.size
                     form.add_field(key, value.payload(), filename=value.name)
                 else:
                     total += len(value.encode() if isinstance(value, str) else value)
-                    form.add_field(key, value, **({"filename": key} if isinstance(value, bytes) else {}))
-            limit = 20_000_000 if any(isinstance(v, FilePart) for v in multipart.values()) else 8 * 1024 * 1024
+                    form.add_field(
+                        key,
+                        value,
+                        **({"filename": key} if isinstance(value, bytes) else {}),
+                    )
+            limit = (
+                20_000_000
+                if any(isinstance(v, FilePart) for v in multipart.values())
+                else 8 * 1024 * 1024
+            )
             if total > limit:
-                raise V2Error("request_too_large", "Multipart exceeds its bounded request size.", status=413)
+                raise V2Error(
+                    "request_too_large",
+                    "Multipart exceeds its bounded request size.",
+                    status=413,
+                )
             kwargs["data"] = form
         self.check()
         self.last_outcome = "result_unknown"
         try:
-            async with timeout(self.timeout), self.session.request(method, url, **kwargs) as response:
+            async with (
+                timeout(self.timeout),
+                self.session.request(method, url, **kwargs) as response,
+            ):
                 body = bytearray()
                 async for chunk in response.content.iter_chunked(65536):
                     body.extend(chunk)
                     if len(body) > 1024 * 1024:
                         safe = self._safe_headers(dict(response.headers))
-                        raise V2Error("response_too_large", "QQ response exceeds 1 MiB.", status=502, phase="result_unknown",
-                                      http_status=response.status, trace_id=safe.get("x-tps-trace-id"), retry_after=safe.get("retry-after"))
+                        raise V2Error(
+                            "response_too_large",
+                            "QQ response exceeds 1 MiB.",
+                            status=502,
+                            phase="result_unknown",
+                            http_status=response.status,
+                            trace_id=safe.get("x-tps-trace-id"),
+                            retry_after=safe.get("retry-after"),
+                        )
                 try:
                     self.check()
                 except V2Error as exc:
                     safe = self._safe_headers(dict(response.headers))
-                    raise V2Error(exc.code, str(exc), status=exc.status, phase="result_unknown",
-                                  http_status=response.status, trace_id=safe.get("x-tps-trace-id")) from None
+                    raise V2Error(
+                        exc.code,
+                        str(exc),
+                        status=exc.status,
+                        phase="result_unknown",
+                        http_status=response.status,
+                        trace_id=safe.get("x-tps-trace-id"),
+                    ) from None
                 return response.status, bytes(body), dict(response.headers)
         except asyncio.CancelledError:
             raise
         except aiohttp.ClientConnectorError:
             self.last_outcome = "not_sent"
-            raise V2Error("connect_failed", "QQ connection could not be established.", status=503, phase="not_sent") from None
+            raise V2Error(
+                "connect_failed",
+                "QQ connection could not be established.",
+                status=503,
+                phase="not_sent",
+            ) from None
         except (asyncio.TimeoutError, aiohttp.ClientError, OSError):
-            raise V2Error("network_failure", "QQ request interrupted; a write may have reached QQ.", status=503, phase="result_unknown") from None
+            raise V2Error(
+                "network_failure",
+                "QQ request interrupted; a write may have reached QQ.",
+                status=503,
+                phase="result_unknown",
+            ) from None
 
     def _safe_headers(self, headers):
         result = {}
         for name in ("x-tps-trace-id", "retry-after"):
             value = next((v for k, v in headers.items() if k.lower() == name), None)
-            if (isinstance(value, str) and len(value) <= 128 and all(32 <= ord(c) < 127 for c in value)
-                    and not any(s and s in value for s in (self._secret, self._token))):
+            if (
+                isinstance(value, str)
+                and len(value) <= 128
+                and all(32 <= ord(c) < 127 for c in value)
+                and not any(s and s in value for s in (self._secret, self._token))
+            ):
                 result[name] = value
         return result
 
@@ -202,13 +278,36 @@ class HTTPTransport:
         for attempt in range(self.max_attempts):
             self.check()
             try:
-                status, body, headers = await self._exchange("POST", TOKEN_URL, json_body={
-                    "appId": self.identity.robot.appid, "clientSecret": self._secret})
-                data = decode_response(status, body, self._safe_headers(headers), phase="rejected")
-                if not isinstance(data, dict) or not isinstance(data.get("access_token"), str) or not 1 <= len(data["access_token"]) <= 4096:
-                    raise V2Error("invalid_token_response", "QQ token response is incomplete.", status=502)
-                if any(not 33 <= ord(c) < 127 for c in data["access_token"]) or type(data.get("expires_in")) is bool:
-                    raise V2Error("invalid_token_response", "QQ returned an invalid token or expiry.", status=502)
+                status, body, headers = await self._exchange(
+                    "POST",
+                    TOKEN_URL,
+                    json_body={
+                        "appId": self.identity.robot.appid,
+                        "clientSecret": self._secret,
+                    },
+                )
+                data = decode_response(
+                    status, body, self._safe_headers(headers), phase="rejected"
+                )
+                if (
+                    not isinstance(data, dict)
+                    or not isinstance(data.get("access_token"), str)
+                    or not 1 <= len(data["access_token"]) <= 4096
+                ):
+                    raise V2Error(
+                        "invalid_token_response",
+                        "QQ token response is incomplete.",
+                        status=502,
+                    )
+                if (
+                    any(not 33 <= ord(c) < 127 for c in data["access_token"])
+                    or type(data.get("expires_in")) is bool
+                ):
+                    raise V2Error(
+                        "invalid_token_response",
+                        "QQ returned an invalid token or expiry.",
+                        status=502,
+                    )
                 duration = float(data.get("expires_in", 0))
                 if not math.isfinite(duration) or not 1 <= duration <= 7200:
                     raise ValueError
@@ -217,10 +316,16 @@ class HTTPTransport:
                 self._expires = self.clock() + duration - min(60, duration * 0.1)
                 return self._token
             except (ValueError, TypeError):
-                raise V2Error("invalid_token_response", "QQ token expiry is invalid.", status=502) from None
+                raise V2Error(
+                    "invalid_token_response", "QQ token expiry is invalid.", status=502
+                ) from None
             except V2Error as exc:
-                retryable = (exc.business_code == 100001 if exc.business_code is not None else
-                             exc.code in {"connect_failed", "network_failure"} or exc.status in {429, 500, 502, 503, 504})
+                retryable = (
+                    exc.business_code == 100001
+                    if exc.business_code is not None
+                    else exc.code in {"connect_failed", "network_failure"}
+                    or exc.status in {429, 500, 502, 503, 504}
+                )
                 if not retryable or attempt + 1 >= self.max_attempts:
                     raise
                 delay = retry_delay(exc.retry_after, attempt)
@@ -243,12 +348,16 @@ class HTTPTransport:
             return self._token
         if self._refresh is None or self._refresh.done():
             self._refresh = asyncio.create_task(self._fetch_token(), name="qq-v2-token")
-            self._refresh.add_done_callback(lambda task: task.exception() if not task.cancelled() else None)
+            self._refresh.add_done_callback(
+                lambda task: task.exception() if not task.cancelled() else None
+            )
         token = await asyncio.shield(self._refresh)
         self.check()
         return token
 
-    async def request(self, spec: RequestSpec, *, before_send: Callable[[], None] | None = None) -> HTTPResult:
+    async def request(
+        self, spec: RequestSpec, *, before_send: Callable[[], None] | None = None
+    ) -> HTTPResult:
         """Send a request without automatically replaying an uncertain write.
 
         An explicit HTTP 401 allows one Access Token refresh and retry, even for writes.
@@ -260,18 +369,35 @@ class HTTPTransport:
             V2Error: Inspect `phase` to distinguish rejection from an unknown outcome.
         """
         self.check()
-        if spec.environment != self.identity.robot.environment or spec.method not in {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"}:
-            raise V2Error("invalid_request", "Request must use this instance's environment and a supported method.")
+        if spec.environment != self.identity.robot.environment or spec.method not in {
+            "GET",
+            "HEAD",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE",
+        }:
+            raise V2Error(
+                "invalid_request",
+                "Request must use this instance's environment and a supported method.",
+            )
         url = spec.url
         validate_openapi_url(url, self.identity.robot.environment)
         if spec.json_body is not None:
             try:
-                if len(json.dumps(spec.json_body, allow_nan=False).encode()) > 1024 * 1024:
+                if (
+                    len(json.dumps(spec.json_body, allow_nan=False).encode())
+                    > 1024 * 1024
+                ):
                     raise ValueError
             except (TypeError, ValueError):
-                raise V2Error("invalid_request", "JSON must be finite and no larger than 1 MiB.") from None
+                raise V2Error(
+                    "invalid_request", "JSON must be finite and no larger than 1 MiB."
+                ) from None
         if len(self._active) >= 32:
-            raise V2Error("request_capacity", "Too many outstanding QQ requests.", status=429)
+            raise V2Error(
+                "request_capacity", "Too many outstanding QQ requests.", status=429
+            )
         task = asyncio.current_task()
         self._active.add(task)
         request_phase = "not_sent"
@@ -280,9 +406,17 @@ class HTTPTransport:
                 try:
                     token = await self.token()
                 except V2Error as exc:
-                    raise V2Error(exc.code, str(exc), retcode=exc.retcode, status=exc.status,
-                                  business_code=exc.business_code, trace_id=exc.trace_id,
-                                  retry_after=exc.retry_after, phase="not_sent", http_status=exc.http_status) from None
+                    raise V2Error(
+                        exc.code,
+                        str(exc),
+                        retcode=exc.retcode,
+                        status=exc.status,
+                        business_code=exc.business_code,
+                        trace_id=exc.trace_id,
+                        retry_after=exc.retry_after,
+                        phase="not_sent",
+                        http_status=exc.http_status,
+                    ) from None
                 refreshed = False
                 attempts = 0
                 while True:
@@ -291,9 +425,16 @@ class HTTPTransport:
                         if before_send is not None:
                             before_send()
                         request_phase = "result_unknown"
-                        status, body, headers = await self._exchange(spec.method, url, headers={
-                            "Authorization": f"QQBot {token}", "X-Union-Appid": self.identity.robot.appid},
-                            json_body=spec.json_body, multipart=spec.multipart)
+                        status, body, headers = await self._exchange(
+                            spec.method,
+                            url,
+                            headers={
+                                "Authorization": f"QQBot {token}",
+                                "X-Union-Appid": self.identity.robot.appid,
+                            },
+                            json_body=spec.json_body,
+                            multipart=spec.multipart,
+                        )
                         safe = self._safe_headers(headers)
                         # Retrying on error text alone could duplicate a successful write.
                         if status == 401 and not refreshed:
@@ -302,23 +443,61 @@ class HTTPTransport:
                             try:
                                 token = await self.token(rejected=token)
                             except V2Error as exc:
-                                raise V2Error("token_refresh_failed", "QQ rejected the message authentication and token refresh failed.",
-                                    status=exc.status, business_code=exc.business_code, trace_id=exc.trace_id,
-                                    retry_after=exc.retry_after, phase="rejected", http_status=exc.http_status) from None
+                                raise V2Error(
+                                    "token_refresh_failed",
+                                    "QQ rejected the message authentication and token refresh failed.",
+                                    status=exc.status,
+                                    business_code=exc.business_code,
+                                    trace_id=exc.trace_id,
+                                    retry_after=exc.retry_after,
+                                    phase="rejected",
+                                    http_status=exc.http_status,
+                                ) from None
                             continue
-                        phase = "result_unknown" if status >= 500 or status == 408 or 200 <= status < 300 else "rejected"
+                        phase = (
+                            "result_unknown"
+                            if status >= 500 or status == 408 or 200 <= status < 300
+                            else "rejected"
+                        )
                         forbidden = (self._secret, self._token)
-                        data = decode_response(status, body, safe, phase=phase, path=spec.path, forbidden=forbidden)
+                        data = decode_response(
+                            status,
+                            body,
+                            safe,
+                            phase=phase,
+                            path=spec.path,
+                            forbidden=forbidden,
+                        )
                         self.last_outcome = "response_received"
-                        return HTTPResult(data, status, extract_trace_id(safe, data, forbidden=forbidden))
+                        return HTTPResult(
+                            data,
+                            status,
+                            extract_trace_id(safe, data, forbidden=forbidden),
+                        )
                     except V2Error as exc:
                         self.last_outcome = exc.phase
                         request_phase = exc.phase
-                        once_retry = exc.business_code in ONCE_RETRY_CODES and attempts == 0
-                        retryable = once_retry or (exc.business_code is None and (exc.code in {"network_failure", "connect_failed"} or exc.status in {429, 500, 502, 503, 504}))
+                        once_retry = (
+                            exc.business_code in ONCE_RETRY_CODES and attempts == 0
+                        )
+                        retryable = once_retry or (
+                            exc.business_code is None
+                            and (
+                                exc.code in {"network_failure", "connect_failed"}
+                                or exc.status in {429, 500, 502, 503, 504}
+                            )
+                        )
                         attempts += 1
-                        if spec.method not in READ_METHODS or not retryable or attempts >= self.max_attempts:
-                            if exc.http_status is not None or exc.business_code is not None or exc.trace_id is not None:
+                        if (
+                            spec.method not in READ_METHODS
+                            or not retryable
+                            or attempts >= self.max_attempts
+                        ):
+                            if (
+                                exc.http_status is not None
+                                or exc.business_code is not None
+                                or exc.trace_id is not None
+                            ):
                                 logger.warning(
                                     f"QQ V2 OpenAPI failed: method={spec.method} path={spec.path} code={exc.code} "
                                     f"http={exc.http_status} business_code={exc.business_code} phase={exc.phase} trace_id={exc.trace_id}"
@@ -326,7 +505,11 @@ class HTTPTransport:
                             raise
                         delay = retry_delay(exc.retry_after, attempts - 1)
                         if delay is None:
-                            if exc.http_status is not None or exc.business_code is not None or exc.trace_id is not None:
+                            if (
+                                exc.http_status is not None
+                                or exc.business_code is not None
+                                or exc.trace_id is not None
+                            ):
                                 logger.warning(
                                     f"QQ V2 OpenAPI failed: method={spec.method} path={spec.path} code={exc.code} "
                                     f"http={exc.http_status} business_code={exc.business_code} phase={exc.phase} trace_id={exc.trace_id}"
@@ -337,16 +520,28 @@ class HTTPTransport:
             exc.phase = request_phase
             raise
         except asyncio.TimeoutError:
-            raise V2Error("request_deadline", "QQ request deadline exceeded.", status=504, phase=request_phase) from None
+            raise V2Error(
+                "request_deadline",
+                "QQ request deadline exceeded.",
+                status=504,
+                phase=request_phase,
+            ) from None
         finally:
             self._active.discard(task)
 
     async def close(self) -> None:
         """Cancel pending requests, clear credentials and close the HTTP pool."""
-        if self._closing is None or (self._closing.done() and (self._closing.cancelled() or self._closing.exception() is not None)):
+        if self._closing is None or (
+            self._closing.done()
+            and (self._closing.cancelled() or self._closing.exception() is not None)
+        ):
             self.closed = True
-            self._closing = asyncio.create_task(self._close_owned(asyncio.current_task()), name="qq-v2-http-close")
-            self._closing.add_done_callback(lambda task: task.exception() if not task.cancelled() else None)
+            self._closing = asyncio.create_task(
+                self._close_owned(asyncio.current_task()), name="qq-v2-http-close"
+            )
+            self._closing.add_done_callback(
+                lambda task: task.exception() if not task.cancelled() else None
+            )
         await asyncio.shield(self._closing)
 
     async def _close_owned(self, caller):
@@ -372,6 +567,14 @@ class HTTPTransport:
                     async with timeout(1):
                         await self.session.close()
                 except asyncio.TimeoutError:
-                    raise V2Error("http_cleanup_timeout", "HTTP session close deadline exceeded.", status=503) from None
+                    raise V2Error(
+                        "http_cleanup_timeout",
+                        "HTTP session close deadline exceeded.",
+                        status=503,
+                    ) from None
         if any(not task.done() for task in pending):
-            raise V2Error("http_cleanup_incomplete", "Some HTTP callers did not stop within the deadline.", status=503)
+            raise V2Error(
+                "http_cleanup_incomplete",
+                "Some HTTP callers did not stop within the deadline.",
+                status=503,
+            )

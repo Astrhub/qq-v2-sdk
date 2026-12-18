@@ -47,8 +47,18 @@ class ProfilePort(Protocol):
         """Look up a member in the specified conversation."""
         ...
 
-    def merge(self, robot: Any, scene: str, scope: str, user_id: str,
-              fields: dict, *, source: str, as_of: float | None, received: float) -> bool:
+    def merge(
+        self,
+        robot: Any,
+        scene: str,
+        scope: str,
+        user_id: str,
+        fields: dict,
+        *,
+        source: str,
+        as_of: float | None,
+        received: float,
+    ) -> bool:
         """Merge observed fields and record their source and observation time."""
         ...
 

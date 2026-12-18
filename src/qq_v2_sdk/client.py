@@ -51,12 +51,18 @@ class Client:
         environment: Literal["production", "sandbox"] = "production",
     ) -> None:
         mask = Intents.default() if intents is None else intents
-        identity = TransportIdentity(RobotKey(app_id, environment), int(mask), shard, shard_mode)
+        identity = TransportIdentity(
+            RobotKey(app_id, environment), int(mask), shard, shard_mode
+        )
         self._secret = app_secret
         self._http = HTTPTransport(identity, app_secret, ssl_context=ssl_context)
         self._api = QQAPI(self._http)
         self._gateway = GatewayGroup(
-            self._http, self, IdentifyBudget(), ssl_context=ssl_context, max_auto_shards=max_auto_shards,
+            self._http,
+            self,
+            IdentifyBudget(),
+            ssl_context=ssl_context,
+            max_auto_shards=max_auto_shards,
         )
         self._webhook: Webhook | None = None
         self._runner: asyncio.Task[None] | None = None
@@ -125,7 +131,10 @@ class Client:
         return self
 
     async def __aexit__(
-        self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None,
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
     ) -> None:
         """Close the client when the context exits."""
         await self.close()

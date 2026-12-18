@@ -60,7 +60,10 @@
 async def reply(client, event):
     data = event.payload["d"]
     return await client.api.post_group_message(
-        data["group_openid"], content="收到", msg_id=data["id"], msg_seq=1,
+        data["group_openid"],
+        content="收到",
+        msg_id=data["id"],
+        msg_seq=1,
     )
 ~~~
 

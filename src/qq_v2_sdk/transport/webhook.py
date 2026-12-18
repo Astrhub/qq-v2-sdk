@@ -21,15 +21,21 @@ def signing_key(secret: str) -> Ed25519PrivateKey:
     seed = secret.encode("utf-8")
     if not seed:
         raise V2Error("missing_credentials", "Webhook signing secret is missing.")
-    return Ed25519PrivateKey.from_private_bytes((seed * ((32 + len(seed) - 1) // len(seed)))[:32])
+    return Ed25519PrivateKey.from_private_bytes(
+        (seed * ((32 + len(seed) - 1) // len(seed)))[:32]
+    )
 
 
-async def bounded_body(request: Request | StreamingRequest, limit: int = 1024 * 1024) -> bytes:
+async def bounded_body(
+    request: Request | StreamingRequest, limit: int = 1024 * 1024
+) -> bytes:
     """Read the raw Webhook body within the byte limit and a five-second deadline."""
     try:
         length = request.headers.get("content-length")
         if length is not None and (int(length) < 0 or int(length) > limit):
-            raise V2Error("request_too_large", "Callback body exceeds the limit.", status=413)
+            raise V2Error(
+                "request_too_large", "Callback body exceeds the limit.", status=413
+            )
     except ValueError:
         raise V2Error("invalid_request", "Invalid Content-Length.") from None
     if hasattr(request, "stream"):
@@ -40,7 +46,9 @@ async def bounded_body(request: Request | StreamingRequest, limit: int = 1024 * 
     async with timeout(5):
         async for chunk in chunks:
             if len(body) + len(chunk) > limit:
-                raise V2Error("request_too_large", "Callback body exceeds the limit.", status=413)
+                raise V2Error(
+                    "request_too_large", "Callback body exceeds the limit.", status=413
+                )
             body.extend(chunk)
     return bytes(body)
 
@@ -48,8 +56,15 @@ async def bounded_body(request: Request | StreamingRequest, limit: int = 1024 * 
 class Webhook:
     """Verify QQ Webhook requests and acknowledge accepted events."""
 
-    def __init__(self, appid: str, secret: str, ingress: EventReceiver, *,
-                 guard: Callable[[], None] = lambda: None, clock: Callable[[], float] = time.time) -> None:
+    def __init__(
+        self,
+        appid: str,
+        secret: str,
+        ingress: EventReceiver,
+        *,
+        guard: Callable[[], None] = lambda: None,
+        clock: Callable[[], float] = time.time,
+    ) -> None:
         """Bind the Webhook to one application and its event receiver."""
         self.appid, self.ingress, self.guard, self.clock = appid, ingress, guard, clock
         self._key = signing_key(secret)
@@ -63,16 +78,29 @@ class Webhook:
     @property
     def online(self) -> bool:
         """Check for an authenticated dispatch in the past five minutes."""
-        return not self.stopped and self.last_authenticated is not None and self.clock() - self.last_authenticated < 300
+        return (
+            not self.stopped
+            and self.last_authenticated is not None
+            and self.clock() - self.last_authenticated < 300
+        )
 
     def _timestamp(self, value):
         try:
-            if not isinstance(value, str) or not value.isascii() or not value.isdigit() or len(value) > 12:
+            if (
+                not isinstance(value, str)
+                or not value.isascii()
+                or not value.isdigit()
+                or len(value) > 12
+            ):
                 raise ValueError
             if not self.clock() - 300 <= int(value) <= self.clock() + 60:
                 raise ValueError
         except (ValueError, TypeError):
-            raise V2Error("stale_signature", "Signature timestamp is outside the accepted window.", status=401) from None
+            raise V2Error(
+                "stale_signature",
+                "Signature timestamp is outside the accepted window.",
+                status=401,
+            ) from None
 
     async def handle(self, request: Request | StreamingRequest) -> tuple[dict, int]:
         """Answer a Webhook challenge or deliver a verified event.
@@ -93,9 +121,15 @@ class Webhook:
         try:
             self.guard()
             if request.method != "POST":
-                raise V2Error("method_not_allowed", "QQ callbacks require POST.", status=405)
+                raise V2Error(
+                    "method_not_allowed", "QQ callbacks require POST.", status=405
+                )
             if request.headers.get("X-Bot-Appid") != self.appid:
-                raise V2Error("appid_mismatch", "Callback AppID does not match this instance.", status=401)
+                raise V2Error(
+                    "appid_mismatch",
+                    "Callback AppID does not match this instance.",
+                    status=401,
+                )
             body = await bounded_body(request)
             self.guard()
             if self.stopped:
@@ -114,23 +148,46 @@ class Webhook:
                         raise ValueError
                     self._key.public_key().verify(sig, timestamp.encode() + body)
                 except (ValueError, InvalidSignature):
-                    raise V2Error("invalid_signature", "Callback signature is invalid.", status=401) from None
+                    raise V2Error(
+                        "invalid_signature",
+                        "Callback signature is invalid.",
+                        status=401,
+                    ) from None
             self.guard()
             if is_challenge:
                 # An unsigned opcode 13 challenge cannot establish Webhook reachability.
                 data = envelope.payload.get("d")
-                if not isinstance(data, dict) or not isinstance(data.get("plain_token"), str) or not 1 <= len(data["plain_token"]) <= 1024:
+                if (
+                    not isinstance(data, dict)
+                    or not isinstance(data.get("plain_token"), str)
+                    or not 1 <= len(data["plain_token"]) <= 1024
+                ):
                     raise V2Error("invalid_challenge", "Invalid validation challenge.")
                 nonce = data["plain_token"]
-                if timestamp is None and signature is None and (not nonce.isascii() or any(not (c.isalnum() or c in "_-.") for c in nonce)):
+                if (
+                    timestamp is None
+                    and signature is None
+                    and (
+                        not nonce.isascii()
+                        or any(not (c.isalnum() or c in "_-.") for c in nonce)
+                    )
+                ):
                     # Reject JSON so an unsigned challenge cannot sign a dispatch payload.
-                    raise V2Error("invalid_challenge", "Unsigned validation requires an opaque ASCII nonce.")
+                    raise V2Error(
+                        "invalid_challenge",
+                        "Unsigned validation requires an opaque ASCII nonce.",
+                    )
                 self._timestamp(data.get("event_ts"))
-                signed = self._key.sign((data["event_ts"] + data["plain_token"]).encode()).hex()
+                signed = self._key.sign(
+                    (data["event_ts"] + data["plain_token"]).encode()
+                ).hex()
                 self.challenge_answered = True
                 return {"plain_token": data["plain_token"], "signature": signed}, 200
             if envelope.payload["op"] != 0:
-                raise V2Error("unsupported_opcode", "Only dispatch and validation callbacks are supported.")
+                raise V2Error(
+                    "unsupported_opcode",
+                    "Only dispatch and validation callbacks are supported.",
+                )
             replay = hashlib.sha256(timestamp.encode() + body).digest()
             if not self.replays.contains(replay):
                 async with timeout(5):

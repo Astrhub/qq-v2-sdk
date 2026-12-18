@@ -124,18 +124,57 @@ A103 GET /v2/users/{user_openid}/info M4
 A104 GET /v2/groups/{group_openid}/announces M4
 """
 
-_PAGES = {"A004": "limit", "A027": "cursor", "A031": "cursor", "A033": "cursor", "A035": "cursor",
-          "A043": "cursor", "A056": "after", "A059": "start_index", "A086": "cookie", "A104": "cursor"}
-_INVITED = frozenset(["A026", "A027", "A029", "A030", "A031", "A032", "A033", "A034", "A035", "A036", "A037", "A038", "A039", "A040", "A104"])
+_PAGES = {
+    "A004": "limit",
+    "A027": "cursor",
+    "A031": "cursor",
+    "A033": "cursor",
+    "A035": "cursor",
+    "A043": "cursor",
+    "A056": "after",
+    "A059": "start_index",
+    "A086": "cookie",
+    "A104": "cursor",
+}
+_INVITED = frozenset(
+    [
+        "A026",
+        "A027",
+        "A029",
+        "A030",
+        "A031",
+        "A032",
+        "A033",
+        "A034",
+        "A035",
+        "A036",
+        "A037",
+        "A038",
+        "A039",
+        "A040",
+        "A104",
+    ]
+)
 
 
 def _build():
     result = {}
-    for identifier, method, path, stage in (line.split() for line in _TARGETS.strip().splitlines()):
+    for identifier, method, path, stage in (
+        line.split() for line in _TARGETS.strip().splitlines()
+    ):
         support = "excluded" if stage == "X" else "native"
-        result[identifier] = Endpoint(identifier, method, path, stage,
-                                      "read" if method == "GET" else "write", _PAGES.get(identifier), support,
-                                      "invitation_only_unverified" if identifier in _INVITED else "qq_response_required")
+        result[identifier] = Endpoint(
+            identifier,
+            method,
+            path,
+            stage,
+            "read" if method == "GET" else "write",
+            _PAGES.get(identifier),
+            support,
+            "invitation_only_unverified"
+            if identifier in _INVITED
+            else "qq_response_required",
+        )
     return result
 
 

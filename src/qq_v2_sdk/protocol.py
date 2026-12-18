@@ -38,11 +38,18 @@ class TransportIdentity:
             raise V2Error("invalid_intents", "Expected a uint32 intents mask.")
         if self.shard_mode not in ("manual", "auto"):
             raise V2Error("invalid_shard", "Shard mode must be auto or manual.")
-        if (not isinstance(self.shard, tuple) or len(self.shard) != 2
-                or any(type(n) is not int for n in self.shard)
-                or not 0 <= self.shard[0] < self.shard[1] <= 1024
-                or self.shard_mode == "auto" and self.shard != (0, 1)):
-            raise V2Error("invalid_shard", "Only manual mode accepts a shard pair with count up to 1024.")
+        if (
+            not isinstance(self.shard, tuple)
+            or len(self.shard) != 2
+            or any(type(n) is not int for n in self.shard)
+            or not 0 <= self.shard[0] < self.shard[1] <= 1024
+            or self.shard_mode == "auto"
+            and self.shard != (0, 1)
+        ):
+            raise V2Error(
+                "invalid_shard",
+                "Only manual mode accepts a shard pair with count up to 1024.",
+            )
 
 
 @dataclass(frozen=True)
@@ -87,7 +94,11 @@ class RawEnvelope:
     def message_id(self):
         """Return the message ID from the body of a recognized chat event."""
         data = self.payload.get("d")
-        return data.get("id") if isinstance(data, dict) and self.payload.get("t") in CHAT_EVENTS else None
+        return (
+            data.get("id")
+            if isinstance(data, dict) and self.payload.get("t") in CHAT_EVENTS
+            else None
+        )
 
 
 CHAT_EVENTS = {
@@ -141,7 +152,11 @@ OPENAPI_BASE = "https://api.bot.qq.com"
 def openapi_base(environment):
     """Return the QQ API origin or reject unsupported sandbox routing."""
     if environment == "sandbox":
-        raise V2Error("unsupported_environment", "Current official sandbox routing is unconfirmed; no network request is allowed.", status=501)
+        raise V2Error(
+            "unsupported_environment",
+            "Current official sandbox routing is unconfirmed; no network request is allowed.",
+            status=501,
+        )
     if environment != "production":
         raise V2Error("invalid_environment", "Unknown QQ environment.")
     return OPENAPI_BASE
@@ -152,12 +167,21 @@ def validate_openapi_url(url, environment):
     base = urlsplit(openapi_base(environment))
     try:
         target = urlsplit(url)
-        if (target.scheme != "https" or target.hostname != base.hostname or target.port not in (None, 443)
-                or target.username is not None or target.password is not None or target.fragment
-                or "\\" in url or any(ord(c) <= 32 for c in url)):
+        if (
+            target.scheme != "https"
+            or target.hostname != base.hostname
+            or target.port not in (None, 443)
+            or target.username is not None
+            or target.password is not None
+            or target.fragment
+            or "\\" in url
+            or any(ord(c) <= 32 for c in url)
+        ):
             raise ValueError
     except (ValueError, TypeError, AttributeError):
-        raise V2Error("invalid_request", "Only the documented QQ HTTPS origin is allowed.") from None
+        raise V2Error(
+            "invalid_request", "Only the documented QQ HTTPS origin is allowed."
+        ) from None
 
 
 @dataclass(frozen=True)
@@ -178,10 +202,19 @@ class RequestSpec:
     def url(self):
         """Build the request URL after validating the path and body options."""
         base = openapi_base(self.environment)
-        if not isinstance(self.path, str) or not self.path.startswith("/") or self.path.startswith("//") or any(x in self.path for x in "?#\\\r\n"):
-            raise V2Error("invalid_request", "Only instance-local QQ API paths are allowed.")
+        if (
+            not isinstance(self.path, str)
+            or not self.path.startswith("/")
+            or self.path.startswith("//")
+            or any(x in self.path for x in "?#\\\r\n")
+        ):
+            raise V2Error(
+                "invalid_request", "Only instance-local QQ API paths are allowed."
+            )
         if self.json_body is not None and self.multipart is not None:
-            raise V2Error("invalid_request", "JSON and multipart are mutually exclusive.")
+            raise V2Error(
+                "invalid_request", "JSON and multipart are mutually exclusive."
+            )
         query = urlencode(self.params or {}, doseq=True)
         url = base + self.path + ("?" + query if query else "")
         validate_openapi_url(url, self.environment)
@@ -189,8 +222,18 @@ class RequestSpec:
 
 
 RATE_LIMIT_CODES = {
-    20028, 304045, 304049, 304050, 304052, 503004,
-    610012, 610013, 620006, 1100100, 1100308, 40034100,
+    20028,
+    304045,
+    304049,
+    304050,
+    304052,
+    503004,
+    610012,
+    610013,
+    620006,
+    1100100,
+    1100308,
+    40034100,
 }
 ONCE_RETRY_CODES = {11242, 11252, 11263, 11281}
 
@@ -200,12 +243,25 @@ def extract_trace_id(headers: dict, data=None, *, forbidden=()):
     candidate = headers.get("x-tps-trace-id")
     if not candidate and isinstance(data, dict):
         raw = data.get("trace_id")
-        if isinstance(raw, str) and 1 <= len(raw) <= 128 and all(32 <= ord(c) < 127 for c in raw) and not any(s and s in raw for s in forbidden):
+        if (
+            isinstance(raw, str)
+            and 1 <= len(raw) <= 128
+            and all(32 <= ord(c) < 127 for c in raw)
+            and not any(s and s in raw for s in forbidden)
+        ):
             candidate = raw
     return candidate
 
 
-def decode_response(status: int, body: bytes, headers: dict, *, phase="response_received", path=None, forbidden=()):
+def decode_response(
+    status: int,
+    body: bytes,
+    headers: dict,
+    *,
+    phase="response_received",
+    path=None,
+    forbidden=(),
+):
     """Decode the QQ response and surface HTTP or business errors.
 
     A nonzero QQ business code signals rejection even when HTTP reports success.
@@ -216,29 +272,69 @@ def decode_response(status: int, body: bytes, headers: dict, *, phase="response_
     except (ValueError, UnicodeError, RecursionError):
         data = None
         if 200 <= status < 300:
-            raise V2Error("invalid_response", "QQ returned non-JSON content.", status=502, phase=phase,
-                          http_status=status, trace_id=headers.get("x-tps-trace-id"), retry_after=headers.get("retry-after"))
+            raise V2Error(
+                "invalid_response",
+                "QQ returned non-JSON content.",
+                status=502,
+                phase=phase,
+                http_status=status,
+                trace_id=headers.get("x-tps-trace-id"),
+                retry_after=headers.get("retry-after"),
+            )
     trace_id = extract_trace_id(headers, data, forbidden=forbidden)
-    code = (data.get("code") if "code" in data else data.get("err_code")) if isinstance(data, dict) else None
+    code = (
+        (data.get("code") if "code" in data else data.get("err_code"))
+        if isinstance(data, dict)
+        else None
+    )
     if code is not None and type(code) is not int:
-        raise V2Error("invalid_response", "QQ business code is not an integer.", status=502, phase=phase,
-                      http_status=status, trace_id=trace_id, retry_after=headers.get("retry-after"))
+        raise V2Error(
+            "invalid_response",
+            "QQ business code is not an integer.",
+            status=502,
+            phase=phase,
+            http_status=status,
+            trace_id=trace_id,
+            retry_after=headers.get("retry-after"),
+        )
     if not 200 <= status < 300 or code not in (None, 0):
         if code not in (None, 0):
             phase = "rejected"
         if code == 40034128:
-            error_code, message = "passive_quota_exhausted", "QQ rejected the passive reply time or count."
-        elif (status == 429 or code in RATE_LIMIT_CODES or
-              (code == 50002 and isinstance(path, str) and path.startswith("/v2/users/") and path.endswith("/stream_messages"))):
+            error_code, message = (
+                "passive_quota_exhausted",
+                "QQ rejected the passive reply time or count.",
+            )
+        elif (
+            status == 429
+            or code in RATE_LIMIT_CODES
+            or (
+                code == 50002
+                and isinstance(path, str)
+                and path.startswith("/v2/users/")
+                and path.endswith("/stream_messages")
+            )
+        ):
             error_code, message = "qq_rate_limited", "QQ rate limited the request."
         else:
             error_code = "qq_api_error"
             # Keep unknown QQ codes searchable without exposing the response body.
-            message = "QQ API rejected the request." if code is None else f"QQ API rejected the request (business code {code})."
+            message = (
+                "QQ API rejected the request."
+                if code is None
+                else f"QQ API rejected the request (business code {code})."
+            )
         error_status = status if status >= 400 else 502
         if error_code != "qq_api_error":
             error_status = 429
-        raise V2Error(error_code, message, status=error_status,
-                      business_code=code, trace_id=trace_id,
-                      retry_after=headers.get("retry-after"), phase=phase, http_status=status)
+        raise V2Error(
+            error_code,
+            message,
+            status=error_status,
+            business_code=code,
+            trace_id=trace_id,
+            retry_after=headers.get("retry-after"),
+            phase=phase,
+            http_status=status,
+        )
     return data

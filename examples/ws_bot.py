@@ -17,7 +17,10 @@ async def on_ready(event: RawEnvelope) -> None:
 async def on_group_at_message_create(event: RawEnvelope) -> None:
     data = event.payload["d"]
     await client.api.post_group_message(
-        data["group_openid"], content="Hello, group!", msg_id=data["id"], msg_seq=1,
+        data["group_openid"],
+        content="Hello, group!",
+        msg_id=data["id"],
+        msg_seq=1,
     )
 
 
@@ -25,7 +28,10 @@ async def on_group_at_message_create(event: RawEnvelope) -> None:
 async def on_c2c_message_create(event: RawEnvelope) -> None:
     data = event.payload["d"]
     await client.api.post_c2c_message(
-        data["author"]["user_openid"], content="Hello!", msg_id=data["id"], msg_seq=1,
+        data["author"]["user_openid"],
+        content="Hello!",
+        msg_id=data["id"],
+        msg_seq=1,
     )
 
 

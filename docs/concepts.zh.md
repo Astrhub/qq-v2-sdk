@@ -40,8 +40,12 @@ class Bot(Client):
 
 
 async def serve():
-    async with Bot(os.environ["QQ_APP_ID"], os.environ["QQ_APP_SECRET"],
-                   shard_mode="manual", shard=(0, 1)) as bot:
+    async with Bot(
+        os.environ["QQ_APP_ID"],
+        os.environ["QQ_APP_SECRET"],
+        shard_mode="manual",
+        shard=(0, 1),
+    ) as bot:
         await bot.start()
 ~~~
 

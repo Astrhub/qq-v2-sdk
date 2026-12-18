@@ -23,15 +23,21 @@ def validate_event(payload):
         value, depth = pending.pop()
         count += 1
         if depth > 32 or count > 4096:
-            raise V2Error("invalid_sdk_event", "SDK dispatch structure exceeds its bound.")
+            raise V2Error(
+                "invalid_sdk_event", "SDK dispatch structure exceeds its bound."
+            )
         if isinstance(value, dict):
             pending.extend((item, depth + 1) for item in value.values())
         elif isinstance(value, list):
             pending.extend((item, depth + 1) for item in value)
         elif type(value) is float and not math.isfinite(value):
-            raise V2Error("invalid_sdk_event", "SDK dispatch contains a non-finite number.")
+            raise V2Error(
+                "invalid_sdk_event", "SDK dispatch contains a non-finite number."
+            )
         elif type(value) not in (str, int, float, bool, type(None)):
-            raise V2Error("invalid_sdk_event", "SDK dispatch contains an unsupported value.")
+            raise V2Error(
+                "invalid_sdk_event", "SDK dispatch contains an unsupported value."
+            )
 
 
 def freeze(value):
@@ -64,7 +70,14 @@ class EventContext:
 class NativeEvent:
     """Expose a read-only event payload with routing and validation details."""
 
-    def __init__(self, payload: dict, context: EventContext, client: Any = None, reply_context: Any = None, diagnostic=None):
+    def __init__(
+        self,
+        payload: dict,
+        context: EventContext,
+        client: Any = None,
+        reply_context: Any = None,
+        diagnostic=None,
+    ):
         validate_event(payload)
         self._payload = freeze(copy.deepcopy(payload))
         self.context = context
@@ -72,8 +85,17 @@ class NativeEvent:
         self.client = client
         self.reply_context = reply_context
         self.id = payload.get("id")
-        self.key = ((context.appid, context.environment, self.id) if isinstance(self.id, str) and self.id
-                    else (context.appid, context.environment, context.platform_id, context.generation, context.receipt))
+        self.key = (
+            (context.appid, context.environment, self.id)
+            if isinstance(self.id, str) and self.id
+            else (
+                context.appid,
+                context.environment,
+                context.platform_id,
+                context.generation,
+                context.receipt,
+            )
+        )
         self.op = payload.get("op")
         self.s = payload.get("s")
         self.t = payload.get("t")
@@ -82,9 +104,16 @@ class NativeEvent:
         self.intent = EVENT_INTENTS.get(self.t) if self.op == 0 else None
 
         self.shape = SHAPES.get(self.t) if self.known else None
-        self.schema_missing = missing_fields(self.t, payload.get("d")) if self.shape else ()
-        self.schema_invalid = invalid_fields(self.t, payload.get("d")) if self.shape else ()
-        self.schema_valid = self.known and not self.schema_missing and not self.schema_invalid
+        self.schema_missing = (
+            missing_fields(self.t, payload.get("d")) if self.shape else ()
+        )
+        self.schema_invalid = (
+            invalid_fields(self.t, payload.get("d")) if self.shape else ()
+        )
+        self.schema_valid = (
+            self.known and not self.schema_missing and not self.schema_invalid
+        )
+
     @property
     def payload(self):
         """Access the original fields without copying or mutating them."""
@@ -97,7 +126,6 @@ class NativeEvent:
             return None
         payload = self.raw()
         return cast(TypedNotice, {"t": self.t, "d": payload["d"]})
-
 
     def raw(self):
         """Copy the entire payload into mutable mappings and lists."""
@@ -118,15 +146,26 @@ _STOP = object()
 class Subscription:
     """Consume matching events through a callback or an async iterator."""
 
-    def __init__(self, bus, names, callback, owner, capacity, timeout, include_recovered):
-        self.bus, self.names, self.callback, self.owner = bus, frozenset(names), callback, owner
+    def __init__(
+        self, bus, names, callback, owner, capacity, timeout, include_recovered
+    ):
+        self.bus, self.names, self.callback, self.owner = (
+            bus,
+            frozenset(names),
+            callback,
+            owner,
+        )
         self.queue = asyncio.Queue(maxsize=capacity)
         self.timeout, self.include_recovered = timeout, include_recovered
         self.closed = False
         self.gap = None
         self.failures = 0
         self.bytes = 0
-        self.task = asyncio.create_task(self._run(), name="qq-v2-sdk-observer") if callback else None
+        self.task = (
+            asyncio.create_task(self._run(), name="qq-v2-sdk-observer")
+            if callback
+            else None
+        )
 
     async def _run(self):
         while True:
@@ -175,7 +214,9 @@ class Subscription:
     async def __aiter__(self):
         """Yield queued events until the stream closes."""
         if self.callback:
-            raise V2Error("invalid_subscription", "Callback subscriptions are not event streams.")
+            raise V2Error(
+                "invalid_subscription", "Callback subscriptions are not event streams."
+            )
         try:
             while not self.closed:
                 event, size = await self.queue.get()
@@ -197,7 +238,15 @@ class EventBus:
     with `subscription_gap` instead of silently dropping an event.
     """
 
-    def __init__(self, guard=lambda: None, *, owner_guard=lambda owner: None, capacity=32, max_bytes=16 * 1024 * 1024, progress=None):
+    def __init__(
+        self,
+        guard=lambda: None,
+        *,
+        owner_guard=lambda owner: None,
+        capacity=32,
+        max_bytes=16 * 1024 * 1024,
+        progress=None,
+    ):
         self.guard, self.owner_guard, self._progress = guard, owner_guard, progress
         self.capacity, self.max_bytes = capacity, max_bytes
         self.subscriptions = set()
@@ -212,11 +261,23 @@ class EventBus:
         if self.closed:
             raise V2Error("service_stopped", "SDK observer is closed.", status=503)
         if self._progress is None:
-            raise V2Error("progress_unavailable", "No raw inbox is attached to this event bus.", status=503)
+            raise V2Error(
+                "progress_unavailable",
+                "No raw inbox is attached to this event bus.",
+                status=503,
+            )
         return self._progress(receipt)
 
-
-    def subscribe(self, names, *, callback=None, owner, capacity=64, timeout=5, include_recovered=False):
+    def subscribe(
+        self,
+        names,
+        *,
+        callback=None,
+        owner,
+        capacity=64,
+        timeout=5,
+        include_recovered=False,
+    ):
         """Subscribe to matching events for one owner.
 
         Use `*` for all live events and `include_recovered` for restored events.
@@ -226,17 +287,34 @@ class EventBus:
         self.guard()
         if self.closed:
             raise V2Error("service_stopped", "SDK observer is closed.", status=503)
-        if (not isinstance(names, (set, frozenset, list, tuple)) or not names
-                or any(not isinstance(name, str) or name not in EVENT_NAMES | {"*"} for name in names)
-                or owner is None or type(capacity) is not int or not 1 <= capacity <= 64
-                or type(timeout) not in (int, float) or not 0 < timeout <= 60
-                or type(include_recovered) is not bool
-                or callback is not None and not asyncio.iscoroutinefunction(callback)):
-            raise V2Error("invalid_subscription", "Use an owner, known event names and an async callback.")
+        if (
+            not isinstance(names, (set, frozenset, list, tuple))
+            or not names
+            or any(
+                not isinstance(name, str) or name not in EVENT_NAMES | {"*"}
+                for name in names
+            )
+            or owner is None
+            or type(capacity) is not int
+            or not 1 <= capacity <= 64
+            or type(timeout) not in (int, float)
+            or not 0 < timeout <= 60
+            or type(include_recovered) is not bool
+            or callback is not None
+            and not asyncio.iscoroutinefunction(callback)
+        ):
+            raise V2Error(
+                "invalid_subscription",
+                "Use an owner, known event names and an async callback.",
+            )
         self.owner_guard(owner)
         if len(self.subscriptions) >= self.capacity:
-            raise V2Error("subscription_capacity", "SDK subscription limit reached.", status=503)
-        sub = Subscription(self, names, callback, owner, capacity, timeout, include_recovered)
+            raise V2Error(
+                "subscription_capacity", "SDK subscription limit reached.", status=503
+            )
+        sub = Subscription(
+            self, names, callback, owner, capacity, timeout, include_recovered
+        )
         self.subscriptions.add(sub)
         return sub
 
@@ -256,9 +334,14 @@ class EventBus:
             return
         size = len(json.dumps(event.raw(), ensure_ascii=False).encode())
         for sub in tuple(self.subscriptions):
-            if (raw_only and "*" not in sub.names or
-                    event.t not in sub.names and "*" not in sub.names or
-                    event.context.recovered and not sub.include_recovered):
+            if (
+                raw_only
+                and "*" not in sub.names
+                or event.t not in sub.names
+                and "*" not in sub.names
+                or event.context.recovered
+                and not sub.include_recovered
+            ):
                 continue
             if sub.queue.full() or self.queued_bytes + size > self.max_bytes:
                 sub._stop("subscription_gap")
@@ -283,11 +366,14 @@ class EventBus:
         for sub in tuple(self.subscriptions):
             sub._stop()
 
-
     def diagnostics(self):
         """Report subscriber counts, queue usage, delivery gaps and callback failures."""
-        return {"subscriptions": len(self.subscriptions), "queued_bytes": self.queued_bytes,
-                "gaps": self.gaps, "failures": self.failures}
+        return {
+            "subscriptions": len(self.subscriptions),
+            "queued_bytes": self.queued_bytes,
+            "gaps": self.gaps,
+            "failures": self.failures,
+        }
 
     async def close(self):
         """Stop delivery and wait for active subscription workers to exit."""

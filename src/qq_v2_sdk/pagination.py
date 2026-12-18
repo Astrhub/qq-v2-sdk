@@ -14,4 +14,6 @@ async def page_deadline():
         async with timeout(120):
             yield
     except asyncio.TimeoutError:
-        raise V2Error("pagination_incomplete", "Native pagination timed out.", status=504) from None
+        raise V2Error(
+            "pagination_incomplete", "Native pagination timed out.", status=504
+        ) from None
