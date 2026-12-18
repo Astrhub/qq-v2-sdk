@@ -23,7 +23,7 @@ print(int(selected))
 
 The client passes one `RawEnvelope` to each async handler. For example, `on_ready` handles `READY`. If you register a function with `@client.event`, it takes precedence over the subclass method of the same name on that instance.
 
-The SDK waits for the handler to return successfully before it advances the shard’s sequence number or acknowledges a webhook. If you need durable delivery, save the event before returning and process it separately.
+The SDK waits for the handler to return successfully before it advances the shard’s sequence number or acknowledges a webhook. Concurrent retries with the same signature share one handler call on the same `Webhook` instance. If you need durable delivery, save the event before returning and process it separately.
 
 In automatic mode, the client uses the shard count QQ recommends. If that count exceeds `max_auto_shards` (32 by default), the client raises `shard_capacity` before opening any WebSocket connections. To run a single shard manually, set `shard=(index, count)` with a zero-based index. Each shard tracks its own sequence number, but all shards in the group share QQ’s Identify rate limit.
 

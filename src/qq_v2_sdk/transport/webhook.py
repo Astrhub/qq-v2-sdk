@@ -2,9 +2,10 @@
 
 import asyncio
 import hashlib
+import logging
 import time
 from collections.abc import Callable
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 from aiohttp.web import Request
 from cryptography.exceptions import InvalidSignature
@@ -14,6 +15,15 @@ from .._timeout import timeout
 from ..errors import V2Error
 from ..ports import EventReceiver, StreamingRequest
 from ..protocol import ExpiringSet, RawEnvelope
+
+logger = logging.getLogger(__name__)
+
+
+@dataclass(slots=True)
+class _Flight:
+    task: asyncio.Task
+    waiters: int = 0
+    observed: bool = False
 
 
 def signing_key(secret: str) -> Ed25519PrivateKey:
@@ -74,6 +84,7 @@ class Webhook:
         self.active = 0
         self.stopped = False
         self.tasks = set()
+        self.in_flight = {}
 
     @property
     def online(self) -> bool:
@@ -190,10 +201,7 @@ class Webhook:
                 )
             replay = hashlib.sha256(timestamp.encode() + body).digest()
             if not self.replays.contains(replay):
-                async with timeout(5):
-                    await self.ingress.accept(replace(envelope, transport="webhook"))
-                self.guard()
-                self.replays.add(replay)
+                await self._deliver(replay, replace(envelope, transport="webhook"))
             self.last_authenticated = self.clock()
             # QQ requires a separate response for interactions.
             return {"op": 12}, 200
@@ -211,17 +219,85 @@ class Webhook:
             self.active -= 1
             self.tasks.discard(task)
 
+    async def _deliver(self, key: bytes, envelope: RawEnvelope) -> None:
+        flight = self.in_flight.get(key)
+        if flight is None:
+            if len(self.in_flight) >= 16:
+                raise V2Error(
+                    "callback_capacity",
+                    "Too many callbacks are in flight.",
+                    status=503,
+                )
+            task = asyncio.create_task(self._receive(key, envelope))
+            flight = self.in_flight[key] = _Flight(task)
+            task.add_done_callback(
+                lambda done, flight=flight: self._task_done(key, flight)
+            )
+        flight.waiters += 1
+        try:
+            # asyncio.wait isolates waiter cancellation and avoids duplicate shield reports on Python 3.14.
+            await asyncio.wait({flight.task})
+            flight.observed = True
+            flight.task.result()
+        finally:
+            flight.waiters -= 1
+            self._report_unhandled(flight)
+
+    async def _receive(self, key: bytes, envelope: RawEnvelope) -> None:
+        try:
+            async with timeout(5):
+                await self.ingress.accept(envelope)
+            self.guard()
+            if self.stopped:
+                raise V2Error("service_stopped", "Webhook is stopped.", status=503)
+            self.replays.add(key)
+        finally:
+            flight = self.in_flight.get(key)
+            if flight is not None and flight.task is asyncio.current_task():
+                del self.in_flight[key]
+
+    def _task_done(self, key: bytes, flight: _Flight) -> None:
+        task = flight.task
+        if self.in_flight.get(key) is flight:
+            del self.in_flight[key]
+        if not task.cancelled():
+            task.exception()
+        self._report_unhandled(flight)
+
+    def _report_unhandled(self, flight: _Flight) -> None:
+        task = flight.task
+        if (
+            task.done()
+            and not task.cancelled()
+            and flight.waiters == 0
+            and not flight.observed
+        ):
+            exc = task.exception()
+            if exc is not None:
+                flight.observed = True
+                code = exc.code if isinstance(exc, V2Error) else type(exc).__name__
+                logger.warning("Webhook delivery failed with no waiter: %s", code)
+
+    def _other_tasks(self) -> set:
+        current = asyncio.current_task()
+        shared = {flight.task for flight in self.in_flight.values()}
+        if current in shared:
+            return shared - {current}
+        return (shared | self.tasks) - {current}
+
     def close(self) -> None:
         """Reject new callbacks and cancel other running handlers."""
+        if self.stopped:
+            return
         self.stopped = True
         self._key = None
         self.replays.items.clear()
-        for task in self.tasks - {asyncio.current_task()}:
+        for task in self._other_tasks():
             task.cancel()
 
     async def aclose(self) -> None:
         """Stop the Webhook and wait for cancelled callbacks to exit."""
         self.close()
-        tasks = self.tasks - {asyncio.current_task()}
+        tasks = self._other_tasks()
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)

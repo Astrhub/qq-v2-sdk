@@ -7,6 +7,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 ### Fixed
 
 - Allow validated `file_data` uploads up to 5 MiB to pass the JSON request size check.
+- Coalesce concurrent Webhook retries with the same signature into one handler call.
 
 ## 0.1.0 - 2026-12-18
 

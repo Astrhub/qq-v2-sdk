@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 from types import SimpleNamespace
 
 import aiohttp
@@ -114,6 +115,117 @@ async def test_webhook_challenge_signature_replay_and_status(receiver):
         assert (await hook.handle(signed(event(), now=1400)))[1] == 503
     finally:
         hook.close()
+
+
+class BlockingReceiver:
+    def __init__(self):
+        self.events = []
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+        self.calls = 0
+        self.fail = None
+
+    async def accept(self, envelope):
+        self.calls += 1
+        self.started.set()
+        await self.release.wait()
+        if self.fail is not None:
+            raise self.fail
+        self.events.append(envelope)
+
+
+async def test_webhook_merges_same_signature_and_survives_first_cancel():
+    receiver = BlockingReceiver()
+    hook = Webhook("app", "fixture-secret", receiver, clock=lambda: 1000)
+    try:
+        first = asyncio.create_task(hook.handle(signed(event())))
+        await asyncio.wait_for(receiver.started.wait(), 1)
+        second = asyncio.create_task(hook.handle(signed(event())))
+        await asyncio.sleep(0)
+        first.cancel()
+        await asyncio.gather(first, return_exceptions=True)
+        assert len(hook.in_flight) == 1
+        receiver.release.set()
+        assert await asyncio.wait_for(second, 1) == ({"op": 12}, 200)
+        assert receiver.calls == 1 and len(receiver.events) == 1
+        assert not hook.in_flight and len(hook.replays.items) == 1
+        assert (await hook.handle(signed(event())))[1] == 200
+        assert receiver.calls == 1
+    finally:
+        await hook.aclose()
+
+
+async def test_webhook_failure_allows_retry():
+    receiver = BlockingReceiver()
+    receiver.release.set()
+    hook = Webhook("app", "fixture-secret", receiver, clock=lambda: 1000)
+    try:
+        receiver.fail = V2Error("queue_full", "full", status=503)
+        assert (await hook.handle(signed(event())))[1] == 503
+        assert not hook.in_flight and not hook.replays.items
+        receiver.fail = None
+        assert (await hook.handle(signed(event())))[1] == 200
+        assert receiver.calls == 2 and len(hook.replays.items) == 1
+    finally:
+        await hook.aclose()
+
+
+async def test_webhook_orphan_reports_once_and_close_cancels(monkeypatch, caplog):
+    import qq_v2_sdk.transport.webhook as webhook_mod
+
+    warnings = []
+    monkeypatch.setattr(
+        webhook_mod.logger, "warning", lambda msg, *a: warnings.append(msg % a)
+    )
+    receiver = BlockingReceiver()
+    hook = Webhook("app", "fixture-secret", receiver, clock=lambda: 1000)
+    waited = asyncio.create_task(hook.handle(signed(event())))
+    await asyncio.wait_for(receiver.started.wait(), 1)
+    waited.cancel()
+    await asyncio.gather(waited, return_exceptions=True)
+    receiver.fail = V2Error("queue_full", "full", status=503)
+    receiver.release.set()
+    await asyncio.gather(
+        *(flight.task for flight in hook.in_flight.values()), return_exceptions=True
+    )
+    assert not hook.in_flight and not hook.replays.items
+    assert warnings == ["Webhook delivery failed with no waiter: queue_full"]
+    asyncio_records = [r for r in caplog.records if r.name == "asyncio"]
+    assert not any(r.levelno >= logging.ERROR for r in asyncio_records)
+
+    receiver = BlockingReceiver()
+    hook = Webhook("app", "fixture-secret", receiver, clock=lambda: 1000)
+    try:
+        pending = asyncio.create_task(hook.handle(signed(event())))
+        await asyncio.wait_for(receiver.started.wait(), 1)
+        shared = [flight.task for flight in hook.in_flight.values()]
+        await hook.aclose()
+        assert all(task.done() for task in shared) and not hook.in_flight
+        assert (await pending)[1] == 503
+        assert not hook.replays.items
+        # A waiter that outlives close cannot leave an unstarted task behind.
+        assert (await hook.handle(signed(event())))[1] == 503
+    finally:
+        await hook.aclose()
+
+
+async def test_webhook_aclose_returns_when_called_from_in_flight_task() -> None:
+    finished = asyncio.Event()
+
+    class Closer:
+        def __init__(self):
+            self.hook = None
+
+        async def accept(self, envelope):
+            await self.hook.aclose()
+            finished.set()
+
+    receiver = Closer()
+    hook = Webhook("app", "fixture-secret", receiver, clock=lambda: 1000)
+    receiver.hook = hook
+    assert (await hook.handle(signed(event())))[1] == 503
+    assert finished.is_set()
+    assert not hook.in_flight and (await hook.handle(signed(event())))[1] == 503
 
 
 @pytest.mark.parametrize(
