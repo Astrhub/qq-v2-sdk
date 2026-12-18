@@ -106,6 +106,40 @@ def test_payload_only_snapshot(tmp_path):
     assert result["intent_changes"] == []
 
 
+def test_malformed_intent_declaration_invalidates_payload_snapshot(tmp_path):
+    snapshot = write_snapshot(
+        tmp_path / "snap",
+        {
+            "dev-prepare/event-emit/payload.md": (
+                "```\nGUILDS (1 << 0)\n  - CHANNEL_CREATE\n"
+                "GUILD_MEMBERS (1 << x)\n  - GUILD_MEMBER_ADD\n```\n"
+            ),
+        },
+    )
+
+    proc = diff(str(snapshot))
+
+    assert proc.returncode == 2
+    assert proc.stdout == ""
+    assert "payload.md" in proc.stderr
+
+    write_snapshot(
+        snapshot,
+        {
+            "dev-prepare/event-emit/payload.md": (
+                "```\nGUILDS (1 << 0)\n  - CHANNEL_CREATE\n"
+                "GUILD_MEMBERS (1 << 1) // members\n  - GUILD_MEMBER_ADD\n```\n"
+            ),
+        },
+    )
+    proc = diff(str(snapshot))
+
+    assert proc.returncode == 0, proc.stderr
+    result = json.loads(proc.stdout)
+    assert result["intent_changes"] == []
+    assert "GUILD_MEMBER_ADD" not in result["undocumented_events"]
+
+
 def test_previous_snapshot_ignores_timestamps_and_reports_page_changes(tmp_path):
     legacy = {
         "openapi/keep.md": "GET /gateway/bot\n",

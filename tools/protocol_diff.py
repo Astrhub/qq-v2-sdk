@@ -17,9 +17,10 @@ _API_METHOD = re.compile(r"^\|\s*HTTP Method\s*\|(.*)\|\s*$")
 _ROUTE_LINE = re.compile(r"^`?([A-Z]+)\s+(\S+?)`?\s*$")
 _EVENT_ROW = re.compile(r"^\|\s*事件名\s*\|(.*)\|\s*$")
 _INTENT_ROW = re.compile(r"^\|\s*Intent\s*\|(.*)\|\s*$")
-_FAMILY = re.compile(r"^([A-Z0-9_]+)\s*\(\s*1\s*<<\s*(\d+)\s*\)")
-_EVENT_ITEM = re.compile(r"^\s+-\s+([A-Z0-9_]+)")
-_INTENT_BIT = re.compile(r"(?:[A-Z][A-Z0-9_]*\s*)?\(\s*1\s*<<\s*(\d+)\s*\)")
+_FAMILY = re.compile(r"^([A-Z][A-Z0-9_]*)\s*\(\s*1\s*<<\s*(\d{1,2})\s*\)$")
+_EVENT_ITEM = re.compile(r"^\s+-\s+([A-Z0-9_]+)$")
+_INTENT_BIT = re.compile(r"(?:[A-Z][A-Z0-9_]*\s*)?\(\s*1\s*<<\s*(\d{1,2})\s*\)")
+_DECLARATION = re.compile(r"[A-Z0-9_]+\s*\(")
 _EVENT_NAME = re.compile(r"[A-Z][A-Z0-9_]*")
 _LEGACY_EVENT_NAME = re.compile(r"[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+")
 _LEGACY_HEADING = re.compile(r"^#{1,6}\s+([A-Z0-9_]+)\s*$")
@@ -156,20 +157,31 @@ def _intent_block(lines: list[str], page: str, events: dict[str, int]) -> None:
     """Parse intent families and their event items from fenced blocks."""
     in_fence = False
     bit = None
-    for line in lines:
+    for lineno, line in enumerate(lines, 1):
         if line.strip().startswith("```"):
             in_fence = not in_fence
             bit = None
             continue
         if not in_fence:
             continue
-        stripped = line.strip()
-        if match := _FAMILY.match(stripped):
-            bit = int(match.group(2))
-        else:
-            event = _EVENT_ITEM.match(line)
-            if bit is not None and event:
-                _set_intent(events, event.group(1), bit, page)
+        content = line.partition("//")[0].rstrip()
+        stripped = content.strip()
+        if not stripped:
+            continue
+        if match := _FAMILY.fullmatch(stripped):
+            kind, digit = match.groups()
+            bit = int(digit)
+            if not 0 <= bit <= 31:
+                raise SnapshotError(f"{page}:{lineno}: invalid intent bit for {kind}")
+            continue
+        event = _EVENT_ITEM.fullmatch(content)
+        if event and bit is not None:
+            _set_intent(events, event.group(1), bit, f"{page}:{lineno}")
+            continue
+        if event or bit is not None or _DECLARATION.match(stripped):
+            raise SnapshotError(
+                f"{page}:{lineno}: malformed intent block line {stripped!r}"
+            )
 
 
 def collect(root: Path) -> tuple[set[str], set[str], dict[str, int], dict[str, str]]:
@@ -182,8 +194,8 @@ def collect(root: Path) -> tuple[set[str], set[str], dict[str, int], dict[str, s
         if not path.is_file():
             continue
         rel = path.relative_to(root).as_posix()
-        text = _body(_read(path))
-        pages[rel] = text
+        text = _read(path)
+        pages[rel] = _body(text)
         lines = text.splitlines()
         parent = Path(rel).parent.as_posix()
         if Path(rel).name == "index.md" and parent in (_API_DIR, _EVENT_DIR):
