@@ -1,5 +1,7 @@
 """Async Python SDK for the QQ Bot API v2."""
 
+from importlib.metadata import PackageNotFoundError, version
+
 from ._hash import digest
 from .api import QQAPI, NativeUploadHandle
 from .cards import official_tuwen_card
@@ -11,10 +13,12 @@ from .catalog import (
     HTTP_TARGETS,
     Endpoint,
 )
+from .client import Client
 from .errors import V2Error, not_ready, unsupported
 from .event_types import SHAPES, EventShape, TypedNotice
 from .events import EventBus, EventContext, NativeEvent, Subscription
 from .identifiers import text_id
+from .intents import Intents
 from .media_types import FilePart, MediaInput, media_url
 from .protocol import (
     RawEnvelope,
@@ -37,6 +41,11 @@ from .transport import (
 )
 from .types import CallOptions, ProfileResult
 
+try:
+    __version__ = version("qq-v2-sdk")
+except PackageNotFoundError:
+    __version__ = "0.1.0"
+
 __all__ = (
     "CONNECTION_EVENTS",
     "EVENT_FAMILIES",
@@ -47,6 +56,7 @@ __all__ = (
     "QQAPI",
     "SHAPES",
     "CallOptions",
+    "Client",
     "Endpoint",
     "EventBus",
     "EventContext",
@@ -58,6 +68,7 @@ __all__ = (
     "HTTPResult",
     "HTTPTransport",
     "IdentifyBudget",
+    "Intents",
     "MediaInput",
     "NativeEvent",
     "NativeUploadHandle",
@@ -71,6 +82,7 @@ __all__ = (
     "TypedNotice",
     "V2Error",
     "Webhook",
+    "__version__",
     "avatar_url",
     "decode_response",
     "digest",
