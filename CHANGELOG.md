@@ -1,0 +1,12 @@
+# Changelog
+
+This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
+
+## 0.1.0 - Unreleased
+
+### Added
+
+- Async HTTP, WebSocket and Webhook transports for QQ Bot API v2, with 102 HTTP targets and 62 event types.
+- Client event handlers, intent selection and direct QQAPI access for applications and framework adapters.
+- Group and C2C replies, media uploads, image-text cards and typed event views.
+- Runnable examples, bilingual quickstarts and an API reference for Python 3.10+.

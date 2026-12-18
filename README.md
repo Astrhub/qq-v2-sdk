@@ -1,41 +1,56 @@
 # qq-v2-sdk
 
-QQ 官方机器人 API v2 的异步 Python SDK，支持 Python 3.10 及以上版本，不依赖 AstrBot。
-协议目录覆盖 102 个 HTTP 目标（另有 2 个废弃接口标记为排除）和 62 种事件（60 种业务事件、READY、RESUMED）。实际权限以 QQ 返回为准。
+**English** | [简体中文](https://github.com/Astrhub/qq-v2-sdk/blob/main/README.zh-CN.md)
+
+An async Python SDK for the QQ Bot API v2. Use HTTP to call the API and receive events over WebSocket or Webhook. Requires Python 3.10 or later and runs without AstrBot.
+
+The SDK covers 102 HTTP endpoints and 62 event types, including `READY` and `RESUMED`. The catalog also lists two deprecated endpoints as excluded. QQ determines which endpoints your bot can use.
+
+## Installation
 
 ```bash
 pip install qq-v2-sdk
 ```
 
-## HTTP 和 WebSocket
+## Quickstart
 
-导入名为 `qq_v2_sdk`。用环境变量提供应用凭据，在 QQ 开放平台开通对应事件权限。
+[Documentation](https://astrhub.github.io/qq-v2-sdk/) · [Examples](https://github.com/Astrhub/qq-v2-sdk/tree/main/examples/)
+
+Set `QQ_APP_ID` and `QQ_APP_SECRET` in your environment. Enable group mentions in the QQ Bot developer console, then run this script and mention the bot in a group.
+
+```python
+import os
+from qq_v2_sdk import Client, Intents, RawEnvelope
+
+client = Client(os.environ["QQ_APP_ID"], os.environ["QQ_APP_SECRET"], intents=Intents.default())
+
+
+@client.event
+async def on_group_at_message_create(event: RawEnvelope) -> None:
+    data = event.payload["d"]
+    await client.api.post_group_message(data["group_openid"], content="Hello!", msg_id=data["id"])
+
+
+client.run()
+```
+
+Handlers receive a `RawEnvelope`. Use `await client.start()` instead of `client.run()` inside an event loop. See [ws_bot.py](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/ws_bot.py) for group and C2C replies.
+
+## Low-level transports for framework adapters
+
+Use `QQAPI` directly if your framework manages connections. For WebSocket events, pass the transport, an async receiver and an `IdentifyBudget` to `GatewayGroup`.
 
 ```python
 import asyncio
 import os
-
-from qq_v2_sdk import (
-    EVENT_INTENTS, GatewayGroup, HTTPTransport, IdentifyBudget,
-    QQAPI, RobotKey, TransportIdentity,
-)
-
-
-class Receiver:
-    async def accept(self, envelope):
-        print(envelope.payload.get("t"))
+from qq_v2_sdk import HTTPTransport, QQAPI, RobotKey, TransportIdentity
 
 
 async def main():
-    identity = TransportIdentity(
-        RobotKey(os.environ["QQ_APP_ID"]),
-        intents=EVENT_INTENTS["GROUP_AT_MESSAGE_CREATE"],
-        shard_mode="auto",
-    )
+    identity = TransportIdentity(RobotKey(os.environ["QQ_APP_ID"]))
     http = HTTPTransport(identity, os.environ["QQ_APP_SECRET"])
     try:
         print(await QQAPI(http).me())
-        await GatewayGroup(http, Receiver(), IdentifyBudget()).run()
     finally:
         await http.close()
 
@@ -43,37 +58,23 @@ async def main():
 asyncio.run(main())
 ```
 
-自动分片默认最多 32 个，可通过 `GatewayGroup(max_auto_shards=...)` 调整。HTTP 和分片连接都可传入 `ssl_context`。默认优先使用已安装的 certifi，否则使用系统 CA。
-
 ## Webhook
 
-也可以用 Webhook 接收事件。沿用上面的 `Receiver`，在 QQ 开放平台配置指向此路由的 HTTPS 回调地址。
+Reuse the client and handlers above **without** calling `client.run()`. Register this route as an HTTPS POST endpoint and close the client on shutdown. See [webhook_aiohttp.py](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/webhook_aiohttp.py).
 
 ```python
-import os
 from aiohttp import web
-from qq_v2_sdk import Webhook
 
-hook = Webhook(os.environ["QQ_APP_ID"], os.environ["QQ_APP_SECRET"], Receiver())
+hook = client.create_webhook()
 
 
 async def callback(request):
     body, status = await hook.handle(request)
     return web.json_response(body, status=status)
-
-
-async def cleanup(app):
-    await hook.aclose()
-
-
-app = web.Application()
-app.router.add_post("/qq", callback)
-app.on_cleanup.append(cleanup)
-web.run_app(app)
 ```
 
-`accept` 成功返回后，SDK 才推进分片序号或确认回调。需要持久化时，请在返回前保存事件。应用自行管理去重和发送账本；`operation_id` 用于关联错误，遇到 `result_unknown` 不要自动重发。
+The SDK waits for the handler before acknowledging an event. Persist it before returning if needed. The application owns deduplication: `operation_id` correlates errors, and a write with an unknown outcome must not be replayed automatically.
 
-## 许可
+## License
 
-采用 [Apache-2.0](LICENSE) 许可。商标使用说明见 [NOTICE](NOTICE)。
+Licensed under [Apache-2.0](https://github.com/Astrhub/qq-v2-sdk/blob/main/LICENSE). See [NOTICE](https://github.com/Astrhub/qq-v2-sdk/blob/main/NOTICE) for trademark terms.
