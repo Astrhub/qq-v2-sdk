@@ -29,6 +29,8 @@ Pass only fields QQ has opened for that endpoint; call `request()` for endpoints
 
 ## Intents
 
+`Intents.from_raw(mask)` builds an `Intents` from an explicit integer in `0..2**32-1`; `|` and `&` combine the whole 32-bit mask, including unknown bits, while `~` flips only known bits and leaves explicitly set unknown bits unchanged. Other constructors keep rejecting unknown bits.
+
 ::: qq_v2_sdk.Intents
 
 ## QQAPI

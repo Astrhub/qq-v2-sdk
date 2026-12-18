@@ -9,6 +9,11 @@ client = Client(os.environ["QQ_APP_ID"], os.environ["QQ_APP_SECRET"], intents=in
 
 
 @client.event
+async def on_raw_event(event: RawEnvelope) -> None:
+    print("Received event", event.payload.get("t"))
+
+
+@client.event
 async def on_ready(event: RawEnvelope) -> None:
     print("Connected to QQ on shard", event.shard)
 

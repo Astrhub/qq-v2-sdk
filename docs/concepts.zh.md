@@ -4,7 +4,7 @@
 
 WebSocket 按事件族订阅。比如，群聊和单聊共用一个订阅位，所以即使只指定 `C2C_MESSAGE_CREATE`，也会同时订阅群聊事件。`Intents.default()` 包含公开频道消息、群聊和单聊事件，以及互动事件。`READY` 和 `RESUMED` 属于连接事件，无需订阅。
 
-你可以设置 `intents.interaction` 这样的布尔属性来选择事件族，也可以把事件名传给 `Intents.from_events()`。请在创建客户端之前选好要订阅的事件，因为客户端会复制当时的订阅掩码。`Intents.all()` 会选中所有事件族，但不会授予额外权限。
+你可以设置 `intents.interaction` 这样的布尔属性来选择事件族，也可以把事件名传给 `Intents.from_events()`。请在创建客户端之前选好要订阅的事件，因为客户端会复制当时的订阅掩码。`Intents.all()` 会选中所有事件族，但不会授予额外权限。`Intents.from_raw(mask)` 接受 `0..2**32-1` 范围内的整数，用于 SDK 未列出的订阅位；订阅这些位对应的事件仍需要机器人具备 QQ 相应权限。`|` 和 `&` 按整个 32 位掩码做并集或交集，其中也包括未知位；`~` 只翻转已知位，显式设置的未知位保持不变。
 
 如果使用 Webhook，请在 QQ 开放平台配置事件订阅。
 
@@ -23,6 +23,8 @@ print(int(selected))
 
 客户端根据事件名调用对应的异步处理函数，并传入一个 `RawEnvelope`。例如，收到 `READY` 时，客户端会调用 `on_ready`。如果你还用 `@client.event` 注册了同名函数，当前实例就会调用这个函数，代替子类中的同名方法。
 
+如果要查看每个 `op=0` 分发事件（包括 `READY`、`RESUMED` 以及未来新增的未知事件），可以用 `@client.event` 注册异步函数，或在子类中定义同名方法 `on_raw_event(envelope)`。SDK 会先等待它完成，再调用专用回调；它收到独立的 `payload` 深拷贝，修改不会影响后续回调、会话状态或确认序号。它抛出异常或被取消时，异常和取消会向上传递，分片序号不会推进，Webhook 也不会确认收到。
+
 只有当回调成功返回后，SDK 才会更新分片序号或确认收到 Webhook 事件；同一 `Webhook` 实例上同签名的并发重试共用一次回调。如果需要持久化事件，可以在回调返回前保存数据，把耗时的处理留到回调之外。
 
 自动分片时，客户端会采用 QQ 建议的分片数。如果建议值超过 `max_auto_shards`（默认为 32），客户端会抛出 `shard_capacity` 错误，不会打开 WebSocket 连接。
@@ -35,6 +37,9 @@ from qq_v2_sdk import Client, RawEnvelope
 
 
 class Bot(Client):
+    async def on_raw_event(self, event: RawEnvelope) -> None:
+        print(event.payload.get("t"))
+
     async def on_ready(self, event: RawEnvelope) -> None:
         print(event.shard)
 

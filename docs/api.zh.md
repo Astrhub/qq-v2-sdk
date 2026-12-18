@@ -46,6 +46,8 @@
 | `audio_or_live_channel_member`、`audio_action` | 成员进出音视频频道、音频控制和麦克风事件 |
 | `message_audit` | 消息审核结果 |
 
+`Intents.from_raw(mask)` 可以用 `0..2**32-1` 范围内的整数显式构造订阅掩码；`|` 和 `&` 按整个 32 位掩码做并集或交集，其中也包括未知位；`~` 只翻转已知位，显式设置的未知位保持不变。其他构造函数仍会拒绝未知位。
+
 ::: qq_v2_sdk.Intents
     options:
       show_docstring_description: false

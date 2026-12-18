@@ -4,7 +4,7 @@
 
 WebSocket subscriptions apply to entire event families. For example, selecting `C2C_MESSAGE_CREATE` also subscribes you to group events because they share the same intent bit. `Intents.default()` includes public guild messages, group and C2C events, and interactions. Connection events (`READY` and `RESUMED`) need no subscription.
 
-Choose event families by setting flags such as `intents.interaction`, or pass event names to `Intents.from_events()`. Set the flags before creating the client, which takes a copy of the mask. `Intents.all()` selects every family but doesn’t grant additional permissions.
+Choose event families by setting flags such as `intents.interaction`, or pass event names to `Intents.from_events()`. Set the flags before creating the client, which takes a copy of the mask. `Intents.all()` selects every family but doesn’t grant additional permissions. `Intents.from_raw(mask)` accepts an explicit integer in `0..2**32-1` for bits the SDK does not expose; your bot still needs QQ permission for the events those bits subscribe to. `|` and `&` apply union and intersection across the whole 32-bit mask, including unknown bits, while `~` flips only known bits and leaves explicitly set unknown bits unchanged.
 
 For Webhooks, configure subscriptions in the QQ Bot developer console instead.
 
@@ -23,6 +23,8 @@ print(int(selected))
 
 The client passes one `RawEnvelope` to each async handler. For example, `on_ready` handles `READY`. If you register a function with `@client.event`, it takes precedence over the subclass method of the same name on that instance.
 
+To observe every `op=0` dispatch, including `READY`, `RESUMED` and unknown future events, register an async `on_raw_event(envelope)` with `@client.event` or as a subclass method. The SDK awaits it before the dedicated handler; it receives a deep copy of the payload, so changes do not affect later handlers, session state or acknowledgements. Exceptions and cancellation propagate and stop the shard sequence from advancing or the webhook from acknowledging.
+
 The SDK waits for the handler to return successfully before it advances the shard’s sequence number or acknowledges a webhook. Concurrent retries with the same signature share one handler call on the same `Webhook` instance. If you need durable delivery, save the event before returning and process it separately.
 
 In automatic mode, the client uses the shard count QQ recommends. If that count exceeds `max_auto_shards` (32 by default), the client raises `shard_capacity` before opening any WebSocket connections. To run a single shard manually, set `shard=(index, count)` with a zero-based index. Each shard tracks its own sequence number, but all shards in the group share QQ’s Identify rate limit.
@@ -33,6 +35,9 @@ from qq_v2_sdk import Client, RawEnvelope
 
 
 class Bot(Client):
+    async def on_raw_event(self, event: RawEnvelope) -> None:
+        print(event.payload.get("t"))
+
     async def on_ready(self, event: RawEnvelope) -> None:
         print(event.shard)
 

@@ -44,7 +44,7 @@ async def on_group_at_message_create(event: RawEnvelope) -> None:
 client.run()
 ```
 
-Each handler receives a `RawEnvelope` containing the original event. If your application already has an event loop, use `await client.start()` instead of `client.run()`. For a bot that also replies to direct messages, see [ws_bot.py](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/ws_bot.py).
+Each handler receives a `RawEnvelope` containing the original event. If your application already has an event loop, use `await client.start()` instead of `client.run()`. Use `on_raw_event` to inspect every dispatch before event-specific handlers, and `Intents.from_raw()` for an explicit 32-bit mask. For a bot that also replies to direct messages, see [ws_bot.py](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/ws_bot.py).
 
 ## Low-level transports for framework adapters
 
