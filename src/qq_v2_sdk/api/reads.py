@@ -8,6 +8,7 @@ from ..errors import V2Error
 from ..identifiers import text_id
 from ..pagination import page_deadline
 from ..protocol import RequestSpec
+from ._extensions import merge_extra
 
 
 def segment(value: str) -> str:
@@ -56,6 +57,15 @@ def native_user_info(data: dict) -> dict:
             status=502,
         )
     return data
+
+
+_ANNOUNCE_QUERY_FIELDS = frozenset(
+    {
+        "cursor",
+        "limit",
+        "group_openid",
+    }
+)
 
 
 class NativeReadMixin:
@@ -165,7 +175,12 @@ class NativeReadMixin:
         )
 
     async def get_group_announces(
-        self, group_openid: str, cursor: str | None = None, limit: int | None = None
+        self,
+        group_openid: str,
+        cursor: str | None = None,
+        limit: int | None = None,
+        *,
+        extra_query: dict[str, object] | None = None,
     ) -> dict:
         """List up to 50 group announcements with QQ approval."""
         params = {}
@@ -173,6 +188,7 @@ class NativeReadMixin:
             params["cursor"] = page_cursor(cursor)
         if limit is not None:
             params["limit"] = page_limit(limit, 50)
+        params = merge_extra(params, extra_query, _ANNOUNCE_QUERY_FIELDS)
         return await self._native_read(
             f"/v2/groups/{segment(group_openid)}/announces", params=params
         )

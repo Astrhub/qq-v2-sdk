@@ -8,6 +8,25 @@
 
 ::: qq_v2_sdk.Client
 
+## Raw API access
+
+`QQAPI` covers the endpoints and fields the SDK ships typed methods for. For any other QQ OpenAPI endpoint, call `QQAPI.request(method, path, *, params=None, json_body=None, multipart=None, operation_id=None)`. `method` is an uppercase HTTP method such as `GET` or `POST`, and `path` must be a QQ OpenAPI relative path starting with `/`. The call uses the same authentication, concurrency limits, timeouts and write semantics as the typed methods, and returns an `HTTPResult` with `data`, `status` and `trace_id`.
+
+```python
+from urllib.parse import quote
+
+result = await client.api.request(
+    "GET",
+    f"/v2/groups/{quote(group_openid, safe='')}/announces",
+    params={"limit": 10},
+)
+print(result.data, result.status, result.trace_id)
+```
+
+Some typed methods accept additional QQ fields through keyword arguments: `post_group_message`, `post_c2c_message`, `post_c2c_stream_message`, `post_message`, `post_dms` and `post_keyboard_message` take `extra_body` for the request body, and `get_group_announces` takes `extra_query` for query parameters.
+
+Pass only fields QQ has opened for that endpoint; call `request()` for endpoints and fields without typed support. An extension key that collides with any standard parameter of the method, including one left at its default, raises `V2Error` with code `invalid_request` before the request is sent. The same happens for a key that overrides authentication, identity, reply source or a validated field.
+
 ## Intents
 
 ::: qq_v2_sdk.Intents

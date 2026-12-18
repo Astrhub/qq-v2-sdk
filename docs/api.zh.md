@@ -70,6 +70,23 @@ async def reply(client, event):
 
 上例用 `msg_id` 指定要回复的消息。如果要发送多条回复，请为每条回复指定不同的 `msg_seq`。`operation_id` 仅用于追踪写入错误，应用仍需自行去重。上传媒体和发送图文卡片的示例见[快速开始](quickstart.md)。
 
+尚未封装成方法的 QQ OpenAPI 接口可以用 `QQAPI.request(method, path, *, params=None, json_body=None, multipart=None, operation_id=None)` 调用。`method` 使用大写的 HTTP 方法，`path` 必须以 `/` 开头，表示相对 QQ OpenAPI 的路径。调用时的鉴权、并发限制、超时和写入语义与其他方法一致，返回 `HTTPResult`。
+
+```python
+from urllib.parse import quote
+
+result = await client.api.request(
+    "GET",
+    f"/v2/groups/{quote(group_openid, safe='')}/announces",
+    params={"limit": 10},
+)
+print(result.data, result.status, result.trace_id)
+```
+
+`post_group_message`、`post_c2c_message`、`post_c2c_stream_message`、`post_message`、`post_dms` 和 `post_keyboard_message` 可以用 `extra_body` 补充请求体字段，`get_group_announces` 可以用 `extra_query` 补充查询参数。
+
+只传入 QQ 已经为该接口开放的字段；其他接口和字段改用 `request()`。扩展键如果与方法的任一标准参数同名（包括未传入、仍取默认值的参数），会在发送前抛出 `V2Error`，错误码为 `invalid_request`。覆盖鉴权、身份、回复来源或受校验字段的扩展键同样会被拒绝。
+
 ::: qq_v2_sdk.QQAPI
     options:
       inherited_members: true

@@ -1,8 +1,9 @@
 """Call QQ Bot API v2 endpoints over a shared HTTP transport."""
 
+from ..errors import V2Error
 from ..identifiers import text_id
 from ..protocol import RequestSpec
-from ..transport import HTTPTransport
+from ..transport import HTTPResult, HTTPTransport
 from ..types import CallOptions
 from .group_admin import NativeGroupAdminMixin
 from .groups import GroupReads
@@ -48,6 +49,32 @@ class QQAPI(
             owner: Associate the view with the calling subscriber.
         """
         return QQAPI(self.http, options=CallOptions(operation_id, owner))
+
+    async def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict | None = None,
+        json_body: object = None,
+        multipart: dict | None = None,
+        operation_id: str | None = None,
+    ) -> HTTPResult:
+        """Call any relative QQ API path with the shared transport safeguards."""
+        operation_id = self._operation_id(operation_id)
+        spec = RequestSpec(
+            self.identity.robot.environment,
+            method,
+            path,
+            params=params,
+            json_body=json_body,
+            multipart=multipart,
+        )
+        try:
+            return await self.http.request(spec)
+        except V2Error as exc:
+            exc.operation_id = operation_id
+            raise
 
     def _operation_id(self, value):
         value = self.options.operation_id if value is None else value
