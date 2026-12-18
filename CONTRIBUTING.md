@@ -19,3 +19,13 @@ To run file checks and Ruff on staged files, install [pre-commit](https://pre-co
 Use local fixtures for protocol tests. Never commit credentials or contact real bots in tests. Preserve string IDs, callback acknowledgement order and the prohibition on automatic retries of ambiguous writes.
 
 For API changes, include a focused regression test, update both READMEs and the relevant examples or reference docs, and describe the behavior change in CHANGELOG.md.
+
+## Protocol diff
+
+~~~bash
+python tools/protocol_diff.py path/to/api-v2 --previous path/to/old-api-v2
+~~~
+
+Point the tool at a local Markdown snapshot of the QQ Bot API v2 docs. It reads the tables in `autogen/api` and `autogen/event`, route declarations in `openapi/` and `server-inter/`, event lists and headings in `server-inter/channel/`, and subscription bits in `dev-prepare/event-emit/payload.md`.
+
+The JSON report lists SDK entries missing from the snapshot under `undocumented_http` and `undocumented_events`. Absence does not imply removal. `intent_changes` compares only explicitly documented bits. Use `--previous` to list added, removed and changed pages, then review fields, permissions and error codes manually. The command exits with 0 even if it finds differences, or 2 for invalid input.

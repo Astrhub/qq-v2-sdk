@@ -43,6 +43,8 @@ Pass only fields QQ has opened for that endpoint; call `request()` for endpoints
     options:
       inherited_members: true
 
+In `HTTP_TARGETS`, each `Endpoint.source` holds the QQ documentation or official botpy URL, `Endpoint.since` is the SDK version that introduced the endpoint, and `Endpoint.deprecated` marks endpoints QQ has deprecated; these fields are independent of the permission and measured support state.
+
 ## Transport configuration
 
 `Client`, `HTTPTransport` and `Webhook` accept an immutable `TransportConfig` as `transport_config`. Validation errors are raised when the configuration is created. A `Client` passes its own configuration to the HTTP transport and Webhook it creates, so both share the same configuration. The connection pool serves outbound HTTP only, and inbound Webhooks use their own concurrency limit.

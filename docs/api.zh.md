@@ -101,6 +101,8 @@ print(result.data, result.status, result.trace_id)
       show_docstring_returns: false
       show_docstring_yields: false
 
+`HTTP_TARGETS` 中每个 `Endpoint.source` 是 QQ 文档或官方 botpy 的 URL，`Endpoint.since` 是 SDK 引入该接口的版本，`Endpoint.deprecated` 表示 QQ 已废弃该接口；这些字段与权限和实测状态相互独立。
+
 ## 底层传输
 
 - `HTTPTransport` 管理 Access Token 和 HTTP 连接池。调用 `request()` 后，可以从返回的 `HTTPResult` 中读取响应数据、HTTP 状态码和跟踪号。如果自行创建了 `HTTPTransport`，请在使用完毕后调用 `await http.close()`。
