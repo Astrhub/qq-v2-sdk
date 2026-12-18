@@ -56,3 +56,7 @@ testpaths = ["tests"]
 
 [tool.ruff.lint]
 typing-extensions = false
+
+[tool.ruff.format]
+# Ruff parses MkDocs snippet directives inside Python fences as expressions.
+exclude = ["docs/quickstart.md", "docs/quickstart.zh.md"]

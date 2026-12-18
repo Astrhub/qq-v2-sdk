@@ -6,9 +6,12 @@ Use Python 3.10 or later. In a virtual environment, run:
 python -m pip install -e ".[dev,docs]" build
 pytest -q
 ruff check
+ruff format --check
 mkdocs build --strict
 python -m build
 ~~~
+
+To run file checks and Ruff on staged files, install [pre-commit](https://pre-commit.com/) and run `pre-commit install` in this checkout.
 
 Use local fixtures for protocol tests. Never commit credentials or contact real bots in tests. Preserve string IDs, callback acknowledgement order and the prohibition on automatic retries of ambiguous writes.
 

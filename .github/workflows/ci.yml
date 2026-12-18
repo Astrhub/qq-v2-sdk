@@ -1,9 +1,26 @@
 name: CI
 
-on: [push, pull_request]
+"on":
+  push:
+    branches: [main]
+    paths-ignore: &ignored-paths
+      - docs/**
+      - overrides/**
+      - mkdocs.yml
+      - "*.md"
+      - LICENSE
+      - NOTICE
+      - .pre-commit-config.yaml
+      - .github/workflows/docs.yml
+  pull_request:
+    paths-ignore: *ignored-paths
 
 permissions:
   contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   test:
@@ -21,3 +38,4 @@ jobs:
       - run: python -m pip install -e ".[dev]"
       - run: pytest -q
       - run: ruff check
+      - run: ruff format --check

@@ -44,9 +44,12 @@ Follow **Google-style docstrings** for structure and **Cloudflare-style restrain
 
 - **Minimal, high-signal tests**: Prefer concise regression assertions in existing test files over bloated test matrices.
 - **Git boundaries**: Make local commits only in the active workspace. **Never** run `git push`, create tags, open PRs, or publish packages unless explicitly requested.
+- **Local hooks**: If the pre-commit hook is missing, ask once per session whether to install it in this checkout. Run `pre-commit install` only with approval. If the user declines or skips the prompt, continue without installing it.
 - **Pre-commit verification**: Run the project's test suite, linter, strict docs build (if configured), and package build before completing a task:
   ```bash
   pytest -q
   ruff check
+  ruff format --check
   mkdocs build --strict   # if docs are present
   python -m build         # when packaging/metadata changes
+  ```
