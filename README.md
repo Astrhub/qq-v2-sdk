@@ -2,9 +2,13 @@
 
 **English** | [简体中文](https://github.com/Astrhub/qq-v2-sdk/blob/main/README.zh-CN.md)
 
-An async Python SDK for the QQ Bot API v2. Use HTTP to call the API and receive events over WebSocket or Webhook. Requires Python 3.10 or later and runs without AstrBot.
+`qq-v2-sdk` is an asyncio library for building QQ bots with Python 3.10 or later.
 
-The SDK covers 102 HTTP endpoints and 62 event types, including `READY` and `RESUMED`. The catalog also lists two deprecated endpoints as excluded. QQ determines which endpoints your bot can use.
+- 102 HTTP endpoints and 62 event types from the QQ Bot API v2.
+- Fully asynchronous HTTP requests and automatic sharding for WebSocket connections.
+- Ed25519 signature verification for incoming webhooks.
+- A high-level `Client` for event handlers and direct access to `QQAPI` and `HTTPTransport` for framework integrations.
+- Inline type hints and a `py.typed` marker for type checkers.
 
 ## Installation
 
@@ -16,7 +20,7 @@ pip install qq-v2-sdk
 
 [Documentation](https://qq-v2-sdk.astrhub.org/) · [Examples](https://github.com/Astrhub/qq-v2-sdk/tree/main/examples/)
 
-Set `QQ_APP_ID` and `QQ_APP_SECRET` in your environment. Enable group mentions in the QQ Bot developer console, then run this script and mention the bot in a group.
+This bot replies when someone mentions it in a group. Set the `QQ_APP_ID` and `QQ_APP_SECRET` environment variables and enable group mentions in the QQ Bot developer console before running the script.
 
 ```python
 import os
@@ -34,11 +38,11 @@ async def on_group_at_message_create(event: RawEnvelope) -> None:
 client.run()
 ```
 
-Handlers receive a `RawEnvelope`. Use `await client.start()` instead of `client.run()` inside an event loop. See [ws_bot.py](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/ws_bot.py) for group and C2C replies.
+Each handler receives a `RawEnvelope` containing the original event. If your application already has an event loop, use `await client.start()` instead of `client.run()`. For a bot that also replies to direct messages, see [ws_bot.py](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/ws_bot.py).
 
 ## Low-level transports for framework adapters
 
-Use `QQAPI` directly if your framework manages connections. For WebSocket events, pass the transport, an async receiver and an `IdentifyBudget` to `GatewayGroup`.
+If your framework manages its own connections, pass an `HTTPTransport` to `QQAPI` to call endpoints directly. The example below fetches the bot’s profile. To receive WebSocket events as well, pass the same transport, an async event receiver and an `IdentifyBudget` to `GatewayGroup`.
 
 ```python
 import asyncio
@@ -60,7 +64,7 @@ asyncio.run(main())
 
 ## Webhook
 
-Reuse the client and handlers above **without** calling `client.run()`. Register this route as an HTTPS POST endpoint and close the client on shutdown. See [webhook_aiohttp.py](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/webhook_aiohttp.py).
+To receive events over HTTPS instead of WebSocket, reuse the `Client` and handlers from the quickstart but omit `client.run()`. Register the callback below as a POST route and close the client when the server shuts down. See [webhook_aiohttp.py](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/webhook_aiohttp.py) for a complete aiohttp application.
 
 ```python
 from aiohttp import web
@@ -73,7 +77,9 @@ async def callback(request):
     return web.json_response(body, status=status)
 ```
 
-The SDK waits for the handler before acknowledging an event. Persist it before returning if needed. The application owns deduplication: `operation_id` correlates errors, and a write with an unknown outcome must not be replayed automatically.
+See [Concepts](https://qq-v2-sdk.astrhub.org/concepts/) for details on event delivery, error handling and retries.
+
+Maintained by the Astrhub community, `qq-v2-sdk` works with any asyncio application and requires no bot framework.
 
 ## License
 

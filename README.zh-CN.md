@@ -1,9 +1,14 @@
 # qq-v2-sdk
 
-[English](README.md) | **简体中文**
+[English](https://github.com/Astrhub/qq-v2-sdk/blob/main/README.md) | **简体中文**
 
-QQ 官方机器人 API v2 的异步 Python SDK，支持 Python 3.10 及以上版本，不依赖 AstrBot。
-协议目录覆盖 102 个 HTTP 目标（另有 2 个废弃接口标记为排除）和 62 种事件（60 种业务事件、READY、RESUMED）。实际权限以 QQ 返回为准。
+`qq-v2-sdk` 是一个基于 asyncio 的 QQ 机器人开发库，适用于 Python 3.10 及以上版本。
+
+- 覆盖 QQ 官方机器人 API v2 的 102 个 HTTP 接口和 62 种事件。
+- HTTP 请求全程异步，WebSocket 连接支持自动分片。
+- 使用 Ed25519 验证 Webhook 回调签名。
+- 可以用 `Client` 注册事件回调，也可以在框架中直接使用 `QQAPI` 和 `HTTPTransport`。
+- 源码自带类型标注，包内包含供类型检查器识别的 `py.typed` 标记。
 
 ## 安装
 
@@ -13,9 +18,9 @@ pip install qq-v2-sdk
 
 ## 快速开始
 
-[文档站](https://qq-v2-sdk.astrhub.org/zh/) · [示例](examples/)
+[文档站](https://qq-v2-sdk.astrhub.org/zh/) · [示例](https://github.com/Astrhub/qq-v2-sdk/tree/main/examples/)
 
-设置环境变量 `QQ_APP_ID` 和 `QQ_APP_SECRET`，在 QQ 开放平台开通群聊 @ 事件。运行下面的脚本，然后在群里 @ 机器人。
+下面的机器人会在群里有人 @ 它时回复消息。运行脚本前，请设置环境变量 `QQ_APP_ID` 和 `QQ_APP_SECRET`，并在 QQ 开放平台开通群聊 @ 事件。
 
 ```python
 import os
@@ -33,11 +38,11 @@ async def on_group_at_message_create(event: RawEnvelope) -> None:
 client.run()
 ```
 
-回调接收 `RawEnvelope`。如果已有事件循环，请用 `await client.start()` 代替 `client.run()`。群聊与单聊回复见 [ws_bot.py](examples/ws_bot.py)。
+每个回调都会收到一个包含原始事件的 `RawEnvelope`。如果应用已经有事件循环，请用 `await client.start()` 代替 `client.run()`。同时回复群聊和单聊消息的示例见 [ws_bot.py](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/ws_bot.py)。
 
 ## 底层传输直连（适合框架适配器）
 
-如果框架自行管理连接，可以直接使用 `QQAPI`。接收 WebSocket 事件时，把传输实例、异步接收器和 `IdentifyBudget` 传给 `GatewayGroup`。
+如果框架自行管理连接，可以像下面这样把 `HTTPTransport` 实例传给 `QQAPI`，直接获取机器人的资料。要同时接收 WebSocket 事件，请把同一个传输实例、异步事件接收器和 `IdentifyBudget` 传给 `GatewayGroup`。
 
 ```python
 import asyncio
@@ -59,7 +64,7 @@ asyncio.run(main())
 
 ## Webhook 接入
 
-复用上面的客户端和回调，去掉 `client.run()`。把此路由注册为 HTTPS POST 回调，退出时关闭客户端。完整示例见 [webhook_aiohttp.py](examples/webhook_aiohttp.py)。
+如果希望通过 HTTPS 回调接收事件，可以沿用快速开始中的 `Client` 和事件处理函数，去掉 `client.run()`。把下面的回调注册为 POST 路由，并在服务器退出时关闭客户端。完整的 aiohttp 示例见 [webhook_aiohttp.py](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/webhook_aiohttp.py)。
 
 ```python
 from aiohttp import web
@@ -72,8 +77,10 @@ async def callback(request):
     return web.json_response(body, status=status)
 ```
 
-SDK 等回调成功返回后才确认事件。需要持久化时，请在返回前保存事件。应用自行管理去重和发送账本；`operation_id` 用于关联错误，遇到 `result_unknown` 不要自动重发。
+关于事件确认、错误处理和重试时机，请参阅[核心概念](https://qq-v2-sdk.astrhub.org/zh/concepts/)。
+
+`qq-v2-sdk` 由 Astrhub 社区维护，不绑定特定框架，可用于任何基于 asyncio 的 Python 项目。
 
 ## 许可
 
-采用 [Apache-2.0](LICENSE) 许可。商标使用说明见 [NOTICE](NOTICE)。
+本项目采用 [Apache-2.0](https://github.com/Astrhub/qq-v2-sdk/blob/main/LICENSE) 许可。商标使用说明见 [NOTICE](https://github.com/Astrhub/qq-v2-sdk/blob/main/NOTICE)。

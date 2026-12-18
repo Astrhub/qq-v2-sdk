@@ -2,9 +2,11 @@
 
 ## 事件订阅
 
-WebSocket 按事件族订阅。群聊和单聊共用一个订阅位。`Intents.default()` 默认订阅公开频道消息、群聊和单聊事件，以及互动事件。`READY` 和 `RESUMED` 不需要订阅位。`Intents.all()` 选中所有事件族，但不会授予额外的接口权限。
+WebSocket 按事件族订阅。比如，群聊和单聊共用一个订阅位，所以即使只指定 `C2C_MESSAGE_CREATE`，也会同时订阅群聊事件。`Intents.default()` 包含公开频道消息、群聊和单聊事件，以及互动事件。`READY` 和 `RESUMED` 属于连接事件，无需订阅。
 
-可以用小写事件族名设置布尔属性，也可以从事件名创建掩码。先设置订阅再构造客户端，之后修改原对象不会改变客户端。Webhook 的事件订阅由 QQ 开放平台管理。
+你可以设置 `intents.interaction` 这样的布尔属性来选择事件族，也可以把事件名传给 `Intents.from_events()`。请在创建客户端之前选好要订阅的事件，因为客户端会复制当时的订阅掩码。`Intents.all()` 会选中所有事件族，但不会授予额外权限。
+
+如果使用 Webhook，请在 QQ 开放平台配置事件订阅。
 
 ~~~python
 from qq_v2_sdk import Intents
@@ -19,11 +21,13 @@ print(int(selected))
 
 ## 事件分发与分片
 
-每个 `on_<事件名小写>` 异步回调接收一个 `RawEnvelope`。在实例上用 `@client.event` 注册回调后，该实例会优先使用注册的函数，不再调用子类的同名方法。
+客户端根据事件名调用对应的异步处理函数，并传入一个 `RawEnvelope`。例如，收到 `READY` 时，客户端会调用 `on_ready`。如果你还用 `@client.event` 注册了同名函数，当前实例就会调用这个函数，代替子类中的同名方法。
 
-SDK 等回调成功返回后才推进分片序号或确认 Webhook 事件。需要持久化时，请在回调返回前保存事件，避免在回调中执行耗时工作。
+只有当回调成功返回后，SDK 才会更新分片序号或确认收到 Webhook 事件。如果需要持久化事件，可以在回调返回前保存数据，把耗时的处理留到回调之外。
 
-自动模式按 QQ 建议的数量建连，默认上限为 32。超出上限时抛出 `shard_capacity`，不会只启动部分分片。手动模式用 `shard=(index, count)` 指定一个从 0 开始的分片。每个分片有自己的序号，同一组共享 Identify 预算。
+自动分片时，客户端会采用 QQ 建议的分片数。如果建议值超过 `max_auto_shards`（默认为 32），客户端会抛出 `shard_capacity` 错误，不会打开 WebSocket 连接。
+
+手动模式下，使用 `shard=(index, count)` 指定要运行的分片，编号从 0 开始。每个分片单独记录序号，同一组分片共用 QQ 的并发建连频控（Identify 速率限制）。
 
 ~~~python
 import os
@@ -41,15 +45,17 @@ async def serve():
         await bot.start()
 ~~~
 
-同步程序用 `run()` 启动，已有事件循环时用 `await start()`。进入异步上下文时只打开 HTTP 连接池。关闭客户端时会一并停止它的 Webhook。如果需要重新启动，请新建客户端。
+在同步程序中调用 `client.run()` 即可启动机器人。如果已有事件循环，请像上例那样使用 `await client.start()`。进入 `async with` 时，客户端只打开 HTTP 连接池，不会自动启动 WebSocket。退出时，客户端和它创建的 Webhook 都会关闭；如果要重新启动，请新建客户端。
 
 ## 错误与幂等
 
-`V2Error.code` 表示 SDK 错误。排查时请分别查看 HTTP 状态码 `http_status`、QQ 业务错误码 `business_code`、请求跟踪号 `trace_id` 和执行阶段 `phase`。明确收到 HTTP 401 时，SDK 可以刷新一次令牌。
+如果调用抛出 `V2Error`，可以用 `code` 判断 SDK 错误类型，再结合 HTTP 状态码 `http_status`、QQ 业务错误码 `business_code` 和跟踪号 `trace_id` 排查原因。收到明确的 HTTP 401 响应时，SDK 会刷新一次 Access Token 并重试。遇到其他错误时，请根据 `phase` 判断能否重试写入操作：
 
-- `not_sent`：请求尚未发出。修正参数或连接问题后再决定是否重试。
-- `rejected`：QQ 拒绝了请求。按业务错误码处理，限流时参考 `retry_after`。
-- `partial`：只有部分操作成功。先核对 `details`，不要重放整个批次。
-- `result_unknown`：发送结果不确定。先核对 QQ 端的结果，不要自动重发。
+- `not_sent`：请求还没有发出。请先检查参数和网络连接。
+- `rejected`：QQ 拒绝了请求。请根据业务错误码处理，如果触发限流，请按 `retry_after` 指定的时间等待。
+- `partial`：部分操作已经成功。请先查看 `details`，不要重试整个批次。
+- `result_unknown`：写入可能已经成功。SDK 不会自动重试，请先向 QQ 确认结果，再决定是否重新发送。
 
-`operation_id` 用于关联写入错误，不能阻止重复发送。应用需要自行保存操作标识、目标、请求摘要和结果。对同一条消息发送不同回复时，保留相同的 `msg_id`，并分别指定不同的 `msg_seq`。
+应用可以用 `operation_id` 查找写入错误对应的操作，但重复使用同一个 ID 不会阻止重复写入。如果需要保证幂等，请在应用中保存操作 ID、目标、请求内容摘要和执行结果。
+
+对同一条消息发送多条回复时，请沿用原消息的 `msg_id`，并为每条回复指定不同的 `msg_seq`。

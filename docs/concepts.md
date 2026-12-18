@@ -2,9 +2,11 @@
 
 ## Intents
 
-WebSocket subscriptions select whole families. `Intents.default()` enables public guild messages, group and C2C events, and interactions. `READY` and `RESUMED` need no bit. `Intents.all()` does not grant API permissions.
+WebSocket subscriptions apply to entire event families. For example, selecting `C2C_MESSAGE_CREATE` also subscribes you to group events because they share the same intent bit. `Intents.default()` includes public guild messages, group and C2C events, and interactions. Connection events (`READY` and `RESUMED`) need no subscription.
 
-Group and C2C events share one bit. Set lowercase family flags or select events by name before creating the client. The client copies the mask at construction. Configure Webhook subscriptions in the QQ Bot developer console.
+Choose event families by setting flags such as `intents.interaction`, or pass event names to `Intents.from_events()`. Set the flags before creating the client, which takes a copy of the mask. `Intents.all()` selects every family but doesn’t grant additional permissions.
+
+For Webhooks, configure subscriptions in the QQ Bot developer console instead.
 
 ~~~python
 from qq_v2_sdk import Intents
@@ -19,9 +21,11 @@ print(int(selected))
 
 ## Dispatch and shards
 
-Each async `on_<event_lower>` receives one `RawEnvelope`. A decorator replaces the matching subclass handler on that instance. Keep callbacks short: the SDK waits for them before advancing the sequence or acknowledging the Webhook. Store events before returning if you need durable delivery.
+The client passes one `RawEnvelope` to each async handler. For example, `on_ready` handles `READY`. If you register a function with `@client.event`, it takes precedence over the subclass method of the same name on that instance.
 
-Automatic mode follows QQ’s recommended shard count, up to 32 by default. If the count exceeds the limit, `shard_capacity` is raised before any connections open. In manual mode, pass `shard=(index, count)` with a zero-based index. Shards track separate sequences and share one Identify budget.
+The SDK waits for the handler to return successfully before it advances the shard’s sequence number or acknowledges a webhook. If you need durable delivery, save the event before returning and process it separately.
+
+In automatic mode, the client uses the shard count QQ recommends. If that count exceeds `max_auto_shards` (32 by default), the client raises `shard_capacity` before opening any WebSocket connections. To run a single shard manually, set `shard=(index, count)` with a zero-based index. Each shard tracks its own sequence number, but all shards in the group share QQ’s Identify rate limit.
 
 ~~~python
 import os
@@ -39,15 +43,17 @@ async def serve():
         await bot.start()
 ~~~
 
-Use `run()` for a synchronous entry point or `await start()` in an existing event loop. Entering the context opens HTTP only. Closing the client also stops its Webhook. Create a new client after shutdown.
+Call `client.run()` from a synchronous entry point. If an event loop is already running, use `await client.start()` as shown above. Entering `async with` opens the HTTP pool without starting the gateway. Leaving the block closes the client and its Webhook, so create a new client if you need to reconnect after shutdown.
 
 ## Errors and idempotency
 
-`V2Error.code` identifies the SDK error. Inspect `http_status`, `business_code`, `trace_id` and `phase` separately. An explicit HTTP 401 permits one token refresh. A write with an unknown outcome is not automatically replayed.
+When a call raises `V2Error`, use `code` to identify the SDK error and `http_status`, `business_code` and `trace_id` to investigate the response from QQ. An explicit HTTP 401 lets the SDK refresh the access token once and retry. For other failures, check `phase` before deciding whether to retry a write:
 
-- `not_sent`: The request was not sent. Check parameters and connectivity before retrying.
-- `rejected`: QQ rejected the request. Check the business code and respect `retry_after` for rate limits.
-- `partial`: Only some changes succeeded. Inspect `details` instead of replaying the batch.
-- `result_unknown`: Delivery is uncertain. Check the result with QQ before considering another write.
+- `not_sent`: The request never went out. Check the parameters and connection before retrying.
+- `rejected`: QQ refused the request. Check the business code and follow `retry_after` if you hit a rate limit.
+- `partial`: Some operations succeeded. Inspect `details` rather than retrying the entire batch.
+- `result_unknown`: The write may have succeeded. The SDK won’t retry it automatically. Check the outcome with QQ before sending another request.
 
-`operation_id` correlates write errors; it does not persist requests or deduplicate them. Track the target, payload and outcome in your application. For distinct replies to one message, keep the same `msg_id` and choose different `msg_seq` values.
+Use `operation_id` to match a write error to an operation in your application. Reusing the ID won’t prevent duplicate writes. If you need idempotency, keep a record of the operation ID, target, payload digest and outcome.
+
+For multiple replies to the same message, keep `msg_id` the same and use a different `msg_seq` for each reply.

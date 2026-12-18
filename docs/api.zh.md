@@ -1,6 +1,6 @@
 # 接口参考
 
-从 `qq_v2_sdk` 导入所需的类。下面的签名由 SDK 源码生成，参数名和返回类型与英文版一致。
+以下类都可以从 `qq_v2_sdk` 直接导入。接口签名由 SDK 源码生成，可用于查阅参数名、默认值和返回类型。
 
 ::: qq_v2_sdk
     options:
@@ -9,18 +9,18 @@
 
 ## 客户端
 
-`Client` 管理 HTTP 连接池、WebSocket 分片和可选的 Webhook。每个实例只绑定一个机器人。
+每个 `Client` 实例负责一个机器人的 HTTP 连接池和 WebSocket 分片，也可以为同一个机器人创建 Webhook。
 
 | 参数 | 用途 |
 | --- | --- |
-| `app_id`、`app_secret` | QQ 开放平台分配的应用 ID 和密钥。应用 ID 使用字符串。 |
-| `intents` | WebSocket 订阅掩码，省略时使用 `Intents.default()`。 |
-| `shard_mode`、`shard` | 默认自动分片。手动模式下用 `(index, count)` 指定分片编号和总数。 |
-| `max_auto_shards` | 自动分片上限，默认为 32。 |
+| `app_id`、`app_secret` | QQ 开放平台分配的应用 ID 和密钥。请将应用 ID 作为字符串传入。 |
+| `intents` | 指定要通过 WebSocket 订阅的事件，默认使用 `Intents.default()`。 |
+| `shard_mode`、`shard` | 默认自动分片。选择手动模式时，用 `(index, count)` 指定分片编号和总数。 |
+| `max_auto_shards` | 自动分片数量的上限，默认为 32。 |
 | `ssl_context` | HTTP 和 WebSocket 共用的 TLS 上下文。 |
-| `environment` | 默认为生产环境 `production`，沙箱使用 `sandbox`。 |
+| `environment` | 默认使用生产环境 `production`。当前版本不支持沙箱请求，选择 `sandbox` 后发起连接会抛出 `unsupported_environment`。 |
 
-使用 `@client.event` 注册异步回调，也可以在子类中覆写同名方法。回调接收 `RawEnvelope`，原始数据在 `event.payload` 中。启动和关闭方式见[核心概念](concepts.md)。
+你可以用 `@client.event` 注册异步回调，也可以在子类中覆写对应的 `on_*` 方法。回调接收一个 `RawEnvelope`，通过 `event.payload` 即可读取原始事件。关于客户端的启动和关闭，请参阅[核心概念](concepts.md)。
 
 ::: qq_v2_sdk.Client
     options:
@@ -30,7 +30,7 @@
 
 ## 事件订阅
 
-用 `none()`、`default()` 或 `all()` 创建订阅，也可以把 QQ 事件名传给 `from_events()`。以下属性都可以设置为 `True` 或 `False`。
+从 `Intents.none()`、`Intents.default()` 或 `Intents.all()` 开始，按需把下列属性设为 `True` 或 `False`。如果已经知道要处理的 QQ 事件名，也可以直接调用 `Intents.from_events()` 来选择对应的事件族。
 
 | 事件族属性 | 订阅内容 |
 | --- | --- |
@@ -42,7 +42,7 @@
 | `guild_messages`、`guild_message_reactions` | 频道消息与表情回应 |
 | `direct_message` | 频道私信 |
 | `open_forum_event`、`forums_event` | 论坛主题、帖子和回复 |
-| `audio_or_live_channel_member`、`audio_action` | 音视频成员进出、音频控制和麦克风事件 |
+| `audio_or_live_channel_member`、`audio_action` | 成员进出音视频频道、音频控制和麦克风事件 |
 | `message_audit` | 消息审核结果 |
 
 ::: qq_v2_sdk.Intents
@@ -54,7 +54,7 @@
 
 ## 原生接口
 
-通过 `client.api` 调用原生接口，或将已有的 `HTTPTransport` 传给 `QQAPI`。普通异步方法使用 `await`，分页迭代器使用 `async for`。
+通过 `client.api` 可以直接调用 QQ 接口。如果应用已经创建了 `HTTPTransport`，也可以把它传给 `QQAPI`。调用异步方法时用 `await` 等待结果，遍历分页结果时用 `async for`。
 
 ~~~python
 async def reply(client, event):
@@ -64,7 +64,7 @@ async def reply(client, event):
     )
 ~~~
 
-`msg_id` 是被回复的消息 ID，`msg_seq` 区分对它的多次回复。`operation_id` 用于关联错误，不能代替去重。媒体上传和图文卡片示例见[快速开始](quickstart.md)。
+上例用 `msg_id` 指定要回复的消息。如果要发送多条回复，请为每条回复指定不同的 `msg_seq`。`operation_id` 仅用于追踪写入错误，应用仍需自行去重。上传媒体和发送图文卡片的示例见[快速开始](quickstart.md)。
 
 ::: qq_v2_sdk.QQAPI
     options:
@@ -76,9 +76,9 @@ async def reply(client, event):
 
 ## 底层传输
 
-- `HTTPTransport` 管理令牌和连接池，`request()` 返回含响应数据、HTTP 状态和跟踪号的 `HTTPResult`。自行创建的传输需要调用 `await http.close()` 关闭。
-- `GatewayGroup` 管理一组 WebSocket 连接。`IdentifyBudget` 协调建连额度，`ShardIngress` 记录各分片成功处理的序号。
-- `Webhook.handle(request)` 验签并分发事件，返回响应体和 HTTP 状态码。请求体必须保留原始字节。
+- `HTTPTransport` 管理 Access Token 和 HTTP 连接池。调用 `request()` 后，可以从返回的 `HTTPResult` 中读取响应数据、HTTP 状态码和跟踪号。如果自行创建了 `HTTPTransport`，请在使用完毕后调用 `await http.close()`。
+- `GatewayGroup` 管理一组 WebSocket 连接。`IdentifyBudget` 负责并发建连频控（Identify 速率限制），`ShardIngress` 则记录各分片最近一次成功处理的事件序号。
+- `Webhook.handle(request)` 用原始请求体验签，分发事件后返回响应体和 HTTP 状态码。请将请求直接传入，不要预先读取或改写请求体。
 
 ::: qq_v2_sdk.transport
     options:
