@@ -56,6 +56,37 @@ async def serve():
 
 在同步程序中调用 `client.run()` 即可启动机器人。如果已有事件循环，请像上例那样使用 `await client.start()`。进入 `async with` 时，客户端只打开 HTTP 连接池，不会自动启动 WebSocket。退出时，客户端和它创建的 Webhook 都会关闭；如果要重新启动，请新建客户端。
 
+## 异常
+
+`V2Error` 保留 `code`、`http_status`、`business_code`、`trace_id`、`retry_after` 字段和 `as_dict()` 方法。`retry_after_seconds` 是只读属性，把 `Retry-After` 的秒数或 HTTP 日期转换为秒，响应头缺失或无法解析时返回 `None`。常见错误按类别细分为子类：
+
+| 类 | 触发条件 |
+| --- | --- |
+| `APIError` | 没有更具体类别的 QQ 业务错误。 |
+| `AuthError`、`ForbiddenError`、`NotFoundError`、`BadRequestError` | HTTP 401、403、404 和其他 4xx 响应。 |
+| `RateLimitError` | HTTP 429、已知限流错误码，以及单聊流式接口的业务码 50002。 |
+| `PassiveReplyError` | 被动回复错误，如 304027、304103，包括额度耗尽码 40034128（`code` 为 `passive_quota_exhausted`，`status` 为 429）。它优先于 `RateLimitError`。 |
+| `ServerError` | HTTP 5xx 响应。 |
+| `NetworkError`、`ValidationError` | 连接失败和发送前的参数校验失败。 |
+| `GatewayClosed` | WebSocket 关闭，关闭码保存在 `business_code` 中。 |
+
+被动回复错误（304027、304103、40034024、40034025、40034005、40034026、40034027、40034128）不属于一般限流，重发同一条回复不会恢复回复额度。请按业务码和 `phase` 处理错误，不要盲目重放写入操作。
+
+```python
+from qq_v2_sdk import PassiveReplyError, RateLimitError, V2Error
+
+try:
+    await client.api.post_group_message(group_openid, content="你好", msg_id=msg_id)
+except PassiveReplyError as exc:
+    print("回复未送达", exc.business_code, exc.phase)
+except RateLimitError as exc:
+    print("稍后重试", exc.retry_after_seconds)
+except V2Error as exc:
+    print(exc.code, exc.phase, exc.operation_id)
+```
+
+Token 错误 100001 按限流处理，100007 和 100016 是鉴权失败，需要应用自行处理。
+
 ## 错误与幂等
 
 如果调用抛出 `V2Error`，可以用 `code` 判断 SDK 错误类型，再结合 HTTP 状态码 `http_status`、QQ 业务错误码 `business_code` 和跟踪号 `trace_id` 排查原因。收到明确的 HTTP 401 响应时，SDK 会刷新一次 Access Token 并重试。遇到其他错误时，请根据 `phase` 判断能否重试写入操作：

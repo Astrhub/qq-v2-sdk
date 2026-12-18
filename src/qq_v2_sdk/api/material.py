@@ -1,6 +1,6 @@
 """Register and manage reusable QQ image assets."""
 
-from ..errors import V2Error
+from ..errors import ValidationError
 from ..identifiers import text_id
 from .media import filename
 from .messages import fields, segment
@@ -16,7 +16,7 @@ def hex_digest(value: str, name: str, width: int) -> str:
         or len(value) != width
         or any(c not in "0123456789abcdefABCDEF" for c in value)
     ):
-        raise V2Error("invalid_hash", f"Invalid {name} checksum.")
+        raise ValidationError("invalid_hash", f"Invalid {name} checksum.")
     return value
 
 
@@ -39,11 +39,11 @@ class NativeMaterialMixin:
         """
         filename(file_name)
         if type(file_size) is not int or not 1 <= file_size <= MAX_IMAGE_BYTES:
-            raise V2Error(
+            raise ValidationError(
                 "invalid_file_size", "Platform image size must be 1..10485760 bytes."
             )
         if content_type not in IMAGE_CONTENT_TYPES:
-            raise V2Error(
+            raise ValidationError(
                 "invalid_media_type",
                 "Platform images accept png, jpeg, gif or webp content types.",
             )

@@ -1,6 +1,6 @@
 """Manage guild members, channels, permissions and content."""
 
-from ..errors import V2Error
+from ..errors import APIError, ValidationError
 from ..identifiers import text_id
 from .group_admin import ids
 from .messages import segment
@@ -9,20 +9,24 @@ from .messages import segment
 def patch_fields(fields: dict, allowed: set[str]) -> dict:
     """Reject empty updates and unsupported fields."""
     if not fields or fields.keys() - allowed:
-        raise V2Error("invalid_params", "Specify supported nonempty mutation fields.")
+        raise ValidationError(
+            "invalid_params", "Specify supported nonempty mutation fields."
+        )
     return fields
 
 
 def mute_fields(end: str | None, seconds: str | None) -> dict:
     """Encode an absolute mute deadline or duration in seconds."""
     if end is None and seconds is None:
-        raise V2Error("invalid_mute", "Supply a mute end or relative seconds.")
+        raise ValidationError("invalid_mute", "Supply a mute end or relative seconds.")
     if any(
         not isinstance(value, str) or not value.isascii() or not value.isdecimal()
         for value in (end, seconds)
         if value is not None
     ):
-        raise V2Error("invalid_mute", "Mute values are decimal strings in seconds.")
+        raise ValidationError(
+            "invalid_mute", "Mute values are decimal strings in seconds."
+        )
     return {
         **({"mute_end_timestamp": end} if end is not None else {}),
         **({"mute_seconds": seconds} if seconds is not None else {}),
@@ -33,15 +37,15 @@ def role_fields(fields: dict) -> dict:
     """Validate role names, colors and display flags."""
     patch_fields(fields, {"name", "color", "hoist"})
     if "name" in fields and (not isinstance(fields["name"], str) or not fields["name"]):
-        raise V2Error("invalid_role", "A nonempty role name is required.")
+        raise ValidationError("invalid_role", "A nonempty role name is required.")
     if "color" in fields and (
         type(fields["color"]) is not int or not 0 <= fields["color"] <= 2**32 - 1
     ):
-        raise V2Error("invalid_role", "Role color must be uint32.")
+        raise ValidationError("invalid_role", "Role color must be uint32.")
     if "hoist" in fields and (
         type(fields["hoist"]) is not int or fields["hoist"] not in (0, 1)
     ):
-        raise V2Error("invalid_role", "Role hoist must be 0 or 1.")
+        raise ValidationError("invalid_role", "Role hoist must be 0 or 1.")
     return fields
 
 
@@ -50,7 +54,9 @@ def permission_fields(
 ) -> dict[str, str]:
     """Encode permission changes as decimal masks."""
     if add is None and remove is None:
-        raise V2Error("invalid_permission", "Supply at least one permission mask.")
+        raise ValidationError(
+            "invalid_permission", "Supply at least one permission mask."
+        )
     result = {}
     for name, value in (("add", add), ("remove", remove)):
         if value is not None:
@@ -61,7 +67,7 @@ def permission_fields(
                 or not value.isascii()
                 or not value.isdecimal()
             ):
-                raise V2Error(
+                raise ValidationError(
                     "invalid_permission", "Permission masks are decimal strings."
                 )
             result[name] = value
@@ -71,7 +77,7 @@ def permission_fields(
 def mute_batch_response(data: dict, requested: list[str]) -> None:
     """Report partial mute results without replaying the batch."""
     if not isinstance(data, dict) or not isinstance(data.get("user_ids"), list):
-        raise V2Error(
+        raise APIError(
             "invalid_management_response",
             "QQ did not provide batch mute outcomes.",
             phase="result_unknown",
@@ -81,14 +87,14 @@ def mute_batch_response(data: dict, requested: list[str]) -> None:
     if len(set(completed)) != len(completed) or any(
         type(value) is not str or value not in requested for value in completed
     ):
-        raise V2Error(
+        raise APIError(
             "invalid_management_response",
             "QQ batch mute included unrelated members.",
             phase="result_unknown",
             status=502,
         )
     if len(completed) != len(requested):
-        raise V2Error(
+        raise APIError(
             "partial_failure",
             "Only some guild members were changed; do not replay the batch.",
             phase="partial",
@@ -125,7 +131,7 @@ class NativeGuildAdminMixin:
             or isinstance(sub_type, bool)
             or sub_type < 0
         ):
-            raise V2Error(
+            raise ValidationError(
                 "invalid_channel", "Channel name, type and subtype are required."
             )
         if fields.keys() - {
@@ -136,7 +142,7 @@ class NativeGuildAdminMixin:
             "speak_permission",
             "application_id",
         }:
-            raise V2Error("invalid_channel", "Unknown channel creation field.")
+            raise ValidationError("invalid_channel", "Unknown channel creation field.")
         return await self._native_write(
             "POST",
             f"/guilds/{segment(guild_id)}/channels",
@@ -191,7 +197,7 @@ class NativeGuildAdminMixin:
             or type(delete_history_msg_days) is not int
             or delete_history_msg_days not in (0, -1, 3, 7, 15, 30)
         ):
-            raise V2Error(
+            raise ValidationError(
                 "invalid_member_removal",
                 "Supply a boolean and a documented history day range.",
             )
@@ -452,7 +458,7 @@ class NativeGuildAdminMixin:
             or not isinstance(desc, str)
             or not desc
         ):
-            raise V2Error(
+            raise ValidationError(
                 "invalid_permission", "API identity and nonempty purpose are required."
             )
         return await self._native_write(
@@ -499,7 +505,7 @@ class NativeGuildAdminMixin:
             or not isinstance(recommend_channels, list)
             or len(recommend_channels) > 3
         ):
-            raise V2Error(
+            raise ValidationError(
                 "invalid_announce",
                 "Use a documented announcement type and at most three channels.",
             )
@@ -561,7 +567,7 @@ class NativeGuildAdminMixin:
     ) -> dict | None:
         """Add an emoji reaction to a channel message."""
         if type(emoji_type) is not int or emoji_type not in (1, 2):
-            raise V2Error("invalid_emoji", "Emoji type must be 1 or 2.")
+            raise ValidationError("invalid_emoji", "Emoji type must be 1 or 2.")
         return await self._native_write(
             "PUT",
             f"/channels/{segment(channel_id)}/messages/{segment(message_id)}/reactions/{emoji_type}/{segment(emoji_id)}",
@@ -581,7 +587,7 @@ class NativeGuildAdminMixin:
     ) -> dict | None:
         """Remove the bot's emoji reaction from a channel message."""
         if type(emoji_type) is not int or emoji_type not in (1, 2):
-            raise V2Error("invalid_emoji", "Emoji type must be 1 or 2.")
+            raise ValidationError("invalid_emoji", "Emoji type must be 1 or 2.")
         return await self._native_write(
             "DELETE",
             f"/channels/{segment(channel_id)}/messages/{segment(message_id)}/reactions/{emoji_type}/{segment(emoji_id)}",
@@ -647,14 +653,16 @@ class NativeGuildAdminMixin:
             or type(remind) is not int
             or not 0 <= remind <= 7
         ):
-            raise V2Error("invalid_schedule", "Provide a name and reminder kind 0..7.")
+            raise ValidationError(
+                "invalid_schedule", "Provide a name and reminder kind 0..7."
+            )
         for value in (start, end):
             if (
                 not isinstance(value, str)
                 or not value.isascii()
                 or not value.isdecimal()
             ):
-                raise V2Error(
+                raise ValidationError(
                     "invalid_schedule", "Use millisecond timestamps as decimal strings."
                 )
         return {
@@ -686,7 +694,7 @@ class NativeGuildAdminMixin:
             or audio_control.keys() - {"audio_url", "text", "status"}
             or not audio_control
         ):
-            raise V2Error(
+            raise ValidationError(
                 "invalid_audio", "Use official audio_url, text and status fields."
             )
         return await self._native_write(
@@ -738,7 +746,7 @@ class NativeGuildAdminMixin:
             or type(format) is not int
             or format not in (1, 2, 3, 4)
         ):
-            raise V2Error(
+            raise ValidationError(
                 "invalid_thread", "Thread title, content and format 1..4 are required."
             )
         return await self._native_write(

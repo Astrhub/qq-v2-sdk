@@ -7,7 +7,18 @@ from collections import OrderedDict
 from dataclasses import dataclass
 from urllib.parse import quote, urlencode, urlsplit
 
-from .errors import V2Error
+from .errors import (
+    APIError,
+    AuthError,
+    BadRequestError,
+    ForbiddenError,
+    NotFoundError,
+    PassiveReplyError,
+    RateLimitError,
+    ServerError,
+    V2Error,
+    ValidationError,
+)
 from .identifiers import text_id
 
 
@@ -21,7 +32,7 @@ class RobotKey:
     def __post_init__(self):
         text_id(self.appid)
         if self.environment not in ("production", "sandbox"):
-            raise V2Error("invalid_environment", "Use production or sandbox.")
+            raise ValidationError("invalid_environment", "Use production or sandbox.")
 
 
 @dataclass(frozen=True)
@@ -35,9 +46,9 @@ class TransportIdentity:
 
     def __post_init__(self):
         if type(self.intents) is not int or not 0 <= self.intents < 2**32:
-            raise V2Error("invalid_intents", "Expected a uint32 intents mask.")
+            raise ValidationError("invalid_intents", "Expected a uint32 intents mask.")
         if self.shard_mode not in ("manual", "auto"):
-            raise V2Error("invalid_shard", "Shard mode must be auto or manual.")
+            raise ValidationError("invalid_shard", "Shard mode must be auto or manual.")
         if (
             not isinstance(self.shard, tuple)
             or len(self.shard) != 2
@@ -46,7 +57,7 @@ class TransportIdentity:
             or self.shard_mode == "auto"
             and self.shard != (0, 1)
         ):
-            raise V2Error(
+            raise ValidationError(
                 "invalid_shard",
                 "Only manual mode accepts a shard pair with count up to 1024.",
             )
@@ -142,7 +153,7 @@ def avatar_url(robot: RobotKey, openid: str, size=100):
     """Build an avatar URL for a bot-scoped OpenID at size 0, 100, 140 or 640."""
     text_id(openid)
     if type(size) is not int or size not in (0, 100, 140, 640):
-        raise V2Error("invalid_size", "Avatar size must be 0, 100, 140 or 640.")
+        raise ValidationError("invalid_size", "Avatar size must be 0, 100, 140 or 640.")
     return f"https://q.qlogo.cn/qqapp/{quote(robot.appid, safe='')}/{quote(openid, safe='')}/{size}"
 
 
@@ -158,7 +169,7 @@ def openapi_base(environment):
             status=501,
         )
     if environment != "production":
-        raise V2Error("invalid_environment", "Unknown QQ environment.")
+        raise ValidationError("invalid_environment", "Unknown QQ environment.")
     return OPENAPI_BASE
 
 
@@ -179,7 +190,7 @@ def validate_openapi_url(url, environment):
         ):
             raise ValueError
     except (ValueError, TypeError, AttributeError):
-        raise V2Error(
+        raise ValidationError(
             "invalid_request", "Only the documented QQ HTTPS origin is allowed."
         ) from None
 
@@ -208,11 +219,11 @@ class RequestSpec:
             or self.path.startswith("//")
             or any(x in self.path for x in "?#\\\r\n")
         ):
-            raise V2Error(
+            raise ValidationError(
                 "invalid_request", "Only instance-local QQ API paths are allowed."
             )
         if self.json_body is not None and self.multipart is not None:
-            raise V2Error(
+            raise ValidationError(
                 "invalid_request", "JSON and multipart are mutually exclusive."
             )
         query = urlencode(self.params or {}, doseq=True)
@@ -236,6 +247,27 @@ RATE_LIMIT_CODES = {
     40034100,
 }
 ONCE_RETRY_CODES = {11242, 11252, 11263, 11281}
+PASSIVE_REPLY_CODES = {
+    304027,
+    304103,
+    40034024,
+    40034025,
+    40034005,
+    40034026,
+    40034027,
+    40034128,
+}
+AUTH_CODES = {11241, 11243, 11251, 11261, 11275}
+PERMISSION_CODES = {
+    11253,
+    11254,
+    11264,
+    11265,
+    11274,
+    11282,
+    40034105,
+    40034127,
+}
 
 
 def extract_trace_id(headers: dict, data=None, *, forbidden=()):
@@ -251,6 +283,43 @@ def extract_trace_id(headers: dict, data=None, *, forbidden=()):
         ):
             candidate = raw
     return candidate
+
+
+def _error_class(
+    status: int,
+    code: int | None,
+    path: str | None,
+    *,
+    is_stream: bool,
+    legacy_rate: bool,
+) -> type[APIError]:
+    """Pick the exception type for an HTTP or QQ business rejection."""
+    if code in PASSIVE_REPLY_CODES:
+        return PassiveReplyError
+    token_path = path == "/app/getAppAccessToken"
+    if legacy_rate or (token_path and code == 100001):
+        return RateLimitError
+    if token_path and code in (100007, 100016):
+        return AuthError
+    if code in AUTH_CODES:
+        return AuthError
+    if code in PERMISSION_CODES:
+        return ForbiddenError
+    if code == 12002:
+        return BadRequestError
+    if code == 50001 and is_stream:
+        return ServerError
+    if status == 401:
+        return AuthError
+    if status == 403:
+        return ForbiddenError
+    if status == 404:
+        return NotFoundError
+    if 400 <= status < 500:
+        return BadRequestError
+    if 500 <= status < 600:
+        return ServerError
+    return APIError
 
 
 def decode_response(
@@ -272,7 +341,7 @@ def decode_response(
     except (ValueError, UnicodeError, RecursionError):
         data = None
         if 200 <= status < 300:
-            raise V2Error(
+            raise APIError(
                 "invalid_response",
                 "QQ returned non-JSON content.",
                 status=502,
@@ -288,7 +357,7 @@ def decode_response(
         else None
     )
     if code is not None and type(code) is not int:
-        raise V2Error(
+        raise APIError(
             "invalid_response",
             "QQ business code is not an integer.",
             status=502,
@@ -300,21 +369,23 @@ def decode_response(
     if not 200 <= status < 300 or code not in (None, 0):
         if code not in (None, 0):
             phase = "rejected"
+        is_stream = (
+            isinstance(path, str)
+            and path.startswith("/v2/users/")
+            and path.endswith("/stream_messages")
+        )
+        legacy_rate = (
+            status == 429 or code in RATE_LIMIT_CODES or (code == 50002 and is_stream)
+        )
+        error_class = _error_class(
+            status, code, path, is_stream=is_stream, legacy_rate=legacy_rate
+        )
         if code == 40034128:
             error_code, message = (
                 "passive_quota_exhausted",
                 "QQ rejected the passive reply time or count.",
             )
-        elif (
-            status == 429
-            or code in RATE_LIMIT_CODES
-            or (
-                code == 50002
-                and isinstance(path, str)
-                and path.startswith("/v2/users/")
-                and path.endswith("/stream_messages")
-            )
-        ):
+        elif legacy_rate:
             error_code, message = "qq_rate_limited", "QQ rate limited the request."
         else:
             error_code = "qq_api_error"
@@ -327,7 +398,7 @@ def decode_response(
         error_status = status if status >= 400 else 502
         if error_code != "qq_api_error":
             error_status = 429
-        raise V2Error(
+        raise error_class(
             error_code,
             message,
             status=error_status,

@@ -92,7 +92,6 @@
   "src/qq_v2_sdk/transport/http.py\nreportArgumentType\nArgument of type \"str | float | None\" cannot be assigned to parameter \"data\" of type \"str\" in function \"parsedate_to_datetime\"\ndelay = parsedate_to_datetime(value).timestamp() - wall()",
   "src/qq_v2_sdk/transport/http.py\nreportArgumentType\nArgument of type \"str | float | None\" cannot be assigned to parameter \"x\" of type \"ConvertibleToFloat\" in function \"__new__\"\ndelay = float(value)",
   "src/qq_v2_sdk/transport/http.py\nreportArgumentType\nArgument of type \"str | float | None\" cannot be assigned to parameter \"x\" of type \"ConvertibleToFloat\" in function \"__new__\"\ndelay = float(value)",
-  "src/qq_v2_sdk/transport/http.py\nreportArgumentType\nArgument of type \"str | float | int\" cannot be assigned to parameter \"data\" of type \"str\" in function \"parsedate_to_datetime\"\ndelay = parsedate_to_datetime(value).timestamp() - wall()",
   "src/qq_v2_sdk/transport/http.py\nreportAttributeAccessIssue\nCannot access attribute \"closed\" for class \"object\"\nif value.blob.closed:",
   "src/qq_v2_sdk/transport/http.py\nreportAttributeAccessIssue\nCannot access attribute \"size\" for class \"object\"\ntotal += value.blob.size",
   "src/qq_v2_sdk/transport/http.py\nreportAttributeAccessIssue\nCannot assign to attribute \"phase\" for class \"CancelledError\"\nexc.phase = request_phase",

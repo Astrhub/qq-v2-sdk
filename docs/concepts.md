@@ -54,6 +54,37 @@ async def serve():
 
 Call `client.run()` from a synchronous entry point. If an event loop is already running, use `await client.start()` as shown above. Entering `async with` opens the HTTP pool without starting the gateway. Leaving the block closes the client and its Webhook, so create a new client if you need to reconnect after shutdown.
 
+## Errors
+
+`V2Error` keeps the fields `code`, `http_status`, `business_code`, `trace_id`, `retry_after` and `as_dict()`. `retry_after_seconds` is a read-only property that converts the `Retry-After` delay or HTTP date to seconds, and returns `None` when the header is missing or unparseable. Its subclasses group common failures:
+
+| Class | Raised for |
+| --- | --- |
+| `APIError` | QQ business errors not covered by a more specific class. |
+| `AuthError`, `ForbiddenError`, `NotFoundError`, `BadRequestError` | HTTP 401, 403, 404 and other 4xx responses. |
+| `RateLimitError` | HTTP 429, known rate limit codes and error 50002 from the C2C streaming endpoint. |
+| `PassiveReplyError` | Passive reply errors such as 304027 and 304103, including the quota code 40034128 (`code` `passive_quota_exhausted`, `status` 429). It takes precedence over `RateLimitError`. |
+| `ServerError` | HTTP 5xx responses. |
+| `NetworkError`, `ValidationError` | Connection failures and invalid inputs before sending. |
+| `GatewayClosed` | WebSocket closures, with the close code as `business_code`. |
+
+Passive reply errors (304027, 304103, 40034024, 40034025, 40034005, 40034026, 40034027, 40034128) are not ordinary rate limits: retrying the same reply does not restore the reply quota. Handle errors by business code and `phase`, and do not replay writes blindly.
+
+```python
+from qq_v2_sdk import PassiveReplyError, RateLimitError, V2Error
+
+try:
+    await client.api.post_group_message(group_openid, content="Hello!", msg_id=msg_id)
+except PassiveReplyError as exc:
+    print("reply not delivered", exc.business_code, exc.phase)
+except RateLimitError as exc:
+    print("slow down", exc.retry_after_seconds)
+except V2Error as exc:
+    print(exc.code, exc.phase, exc.operation_id)
+```
+
+Token error 100001 is treated as a rate limit, and 100007 and 100016 as authentication failures that you must resolve.
+
 ## Errors and idempotency
 
 When a call raises `V2Error`, use `code` to identify the SDK error and `http_status`, `business_code` and `trace_id` to investigate the response from QQ. An explicit HTTP 401 lets the SDK refresh the access token once and retry. For other failures, check `phase` before deciding whether to retry a write:

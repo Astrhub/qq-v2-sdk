@@ -1,6 +1,6 @@
 """Merge explicitly requested extensions with standard request fields."""
 
-from ..errors import V2Error
+from ..errors import ValidationError
 
 _RESERVED_FIELDS = frozenset(
     {
@@ -25,15 +25,15 @@ def merge_extra(params: dict, extra, reserved: frozenset[str]) -> dict:
     if extra is None:
         return params
     if not isinstance(extra, dict):
-        raise V2Error("invalid_request", "Extension fields require a mapping.")
+        raise ValidationError("invalid_request", "Extension fields require a mapping.")
     for key in extra:
         if not isinstance(key, str) or not key or key.strip() != key:
-            raise V2Error(
+            raise ValidationError(
                 "invalid_request", "Extension field names must be nonempty strings."
             )
         folded = key.casefold()
         if folded in _RESERVED_FIELDS or folded in reserved or key in params:
-            raise V2Error(
+            raise ValidationError(
                 "invalid_request",
                 "Extension field conflicts with a standard field.",
             )

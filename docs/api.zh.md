@@ -55,6 +55,10 @@
       show_docstring_attributes: false
       show_docstring_raises: false
 
+## 异常
+
+`V2Error` 及其子类可以从 `qq_v2_sdk` 直接导入：`APIError`、`AuthError`、`ForbiddenError`、`NotFoundError`、`BadRequestError`、`RateLimitError`、`PassiveReplyError`、`ServerError`、`NetworkError` 和 `ValidationError`。原先捕获 `V2Error` 的代码也能捕获这些新子类。Token 错误保留各自的专属错误码。各类别对应的场景见[核心概念](concepts.md)。`retry_after_seconds` 是只读属性，把 `Retry-After` 的秒数或 HTTP 日期转换为秒，响应头缺失或无法解析时返回 `None`；`retry_after` 保留原始响应头值。
+
 ## 原生接口
 
 通过 `client.api` 可以直接调用 QQ 接口。如果应用已经创建了 `HTTPTransport`，也可以把它传给 `QQAPI`。调用异步方法时用 `await` 等待结果，遍历分页结果时用 `async for`。

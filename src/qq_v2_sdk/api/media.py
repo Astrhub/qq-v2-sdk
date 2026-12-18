@@ -7,7 +7,7 @@ import math
 from typing import TypeVar
 from uuid import uuid4
 
-from ..errors import V2Error
+from ..errors import APIError, V2Error, ValidationError
 from ..identifiers import child_operation_id, text_id
 from ..media_types import (
     MAX_DIRECT_FILE_BYTES,
@@ -25,7 +25,7 @@ _UploadT = TypeVar("_UploadT", bound="NativeUploadHandle")
 def file_type(value: int) -> int:
     """Require a QQ media type code from 1 to 4."""
     if type(value) is not int or value not in (1, 2, 3, 4):
-        raise V2Error("invalid_media_type", "QQ file_type must be 1..4.")
+        raise ValidationError("invalid_media_type", "QQ file_type must be 1..4.")
     return value
 
 
@@ -37,7 +37,7 @@ def filename(value: str) -> str:
         or any(c in value for c in "/\\")
         or any(ord(c) < 32 or ord(c) == 127 for c in value)
     ):
-        raise V2Error(
+        raise ValidationError(
             "invalid_media_name", "Use a bounded filename without path separators."
         )
     return value
@@ -68,7 +68,7 @@ class NativeUploadHandle:
             or not block.isdecimal()
             or not 1 <= int(block) <= 200_000_000
         ):
-            raise V2Error(
+            raise APIError(
                 "invalid_upload_response",
                 "QQ returned an invalid block size.",
                 phase="result_unknown",
@@ -78,7 +78,7 @@ class NativeUploadHandle:
         parts = response.get("parts")
         count = math.ceil(len(file.value) / self.block)
         if not isinstance(parts, list) or not 1 <= count <= 1024 or len(parts) != count:
-            raise V2Error(
+            raise APIError(
                 "invalid_upload_response",
                 "QQ returned an incomplete part list.",
                 phase="result_unknown",
@@ -86,7 +86,7 @@ class NativeUploadHandle:
             )
         base = parts[0].get("index") if isinstance(parts[0], dict) else None
         if type(base) is not int or base not in (0, 1):
-            raise V2Error(
+            raise APIError(
                 "invalid_upload_response",
                 "QQ part index must start at 0 or 1.",
                 phase="result_unknown",
@@ -100,7 +100,7 @@ class NativeUploadHandle:
                 or part["index"] != base + position
                 or part.get("block_size") not in (str(self.block), str(actual))
             ):
-                raise V2Error(
+                raise APIError(
                     "invalid_upload_response",
                     "QQ part indices or sizes are inconsistent.",
                     phase="result_unknown",
@@ -116,13 +116,13 @@ class NativeUploadHandle:
     def _part(self, index):
         self.view.http.check()
         if self.closed:
-            raise V2Error("invalid_part_state", "The upload task is closed.")
+            raise ValidationError("invalid_part_state", "The upload task is closed.")
         if type(
             index
         ) is not int or not self.index_base <= index < self.index_base + len(
             self.parts
         ):
-            raise V2Error(
+            raise ValidationError(
                 "invalid_part_index", "Use a server-issued upload part index."
             )
         start = (index - self.index_base) * self.block
@@ -152,7 +152,7 @@ class NativeUploadHandle:
         async with self._lock:
             data = self._part(index)
             if index not in self.put_done or index in self.finish_done:
-                raise V2Error(
+                raise ValidationError(
                     "invalid_part_state", "A part must be PUT once before confirmation."
                 )
             try:
@@ -181,7 +181,7 @@ class NativeUploadHandle:
         """
         async with self._lock:
             if self.closed or len(self.finish_done) != len(self.parts):
-                raise V2Error(
+                raise ValidationError(
                     "invalid_part_state",
                     "All parts must be PUT and confirmed before merge.",
                 )
@@ -242,10 +242,10 @@ class NativeMediaMixin:
     ):
         file_type(value)
         if type(srv_send_msg) is not bool:
-            raise V2Error("invalid_request", "srv_send_msg must be a boolean.")
+            raise ValidationError("invalid_request", "srv_send_msg must be a boolean.")
         supplied = [url not in (None, ""), upload_id is not None, file_data is not None]
         if sum(supplied) != 1:
-            raise V2Error(
+            raise ValidationError(
                 "invalid_request",
                 "Supply exactly one of a QQ URL, upload_id, or file_data.",
             )
@@ -258,11 +258,13 @@ class NativeMediaMixin:
                 type(file_data) is not bytes
                 or not 1 <= len(file_data) <= MAX_DIRECT_FILE_BYTES
             ):
-                raise V2Error(
+                raise ValidationError(
                     "invalid_media_input", "file_data must be 1..5242880 bytes."
                 )
             if file_name is None:
-                raise V2Error("invalid_request", "file_data uploads require file_name.")
+                raise ValidationError(
+                    "invalid_request", "file_data uploads require file_name."
+                )
             file_data = base64.b64encode(file_data).decode("ascii")
         if file_name is not None:
             filename(file_name)
@@ -362,7 +364,7 @@ class NativeMediaMixin:
             or not str(file_size).isdecimal()
             or not 1 <= int(file_size) <= 200_000_000
         ):
-            raise V2Error(
+            raise ValidationError(
                 "invalid_file_size", "QQ file_size must be 1..200000000 bytes."
             )
         for name, digest, width in (
@@ -375,7 +377,7 @@ class NativeMediaMixin:
                 or len(digest) != width
                 or any(c not in "0123456789abcdefABCDEF" for c in digest)
             ):
-                raise V2Error("invalid_hash", f"Invalid {name} checksum.")
+                raise ValidationError("invalid_hash", f"Invalid {name} checksum.")
         path = (
             ("/v2/groups/" if scene == "group" else "/v2/users/")
             + segment(target)
@@ -469,7 +471,7 @@ class NativeMediaMixin:
             or not str(block_size).isdecimal()
             or int(block_size) <= 0
         ):
-            raise V2Error(
+            raise ValidationError(
                 "invalid_part_index",
                 "Use a server-issued nonnegative part index and actual byte count.",
             )
@@ -478,7 +480,7 @@ class NativeMediaMixin:
             or len(md5) != 32
             or any(c not in "0123456789abcdefABCDEF" for c in md5)
         ):
-            raise V2Error("invalid_hash", "Part MD5 is invalid.")
+            raise ValidationError("invalid_hash", "Part MD5 is invalid.")
         path = (
             ("/v2/groups/" if scene == "group" else "/v2/users/")
             + segment(target)
@@ -558,7 +560,9 @@ class NativeMediaMixin:
             An upload handle that must be closed or used with `async with`.
         """
         if scene not in {"group", "c2c"} or not isinstance(file, bytes):
-            raise V2Error("invalid_media_input", "Use group or c2c and supply bytes.")
+            raise ValidationError(
+                "invalid_media_input", "Use group or c2c and supply bytes."
+            )
         media = MediaInput(kind, file, name).validate()
         parent = self._operation_id(operation_id) or uuid4().hex
         prepare = (

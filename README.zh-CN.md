@@ -83,7 +83,7 @@ async def callback(request):
     return web.json_response(body, status=status)
 ```
 
-关于事件确认、错误处理和重试时机，请参阅[核心概念](https://qq-v2-sdk.astrhub.org/zh/concepts/)。
+关于事件确认和重试时机，请参阅[核心概念](https://qq-v2-sdk.astrhub.org/zh/concepts/)。SDK 用 `V2Error` 的子类区分错误类别，你可以分别处理鉴权、限流和被动回复错误。
 
 `qq-v2-sdk` 由 Astrhub 社区维护，不绑定特定框架，可用于任何基于 asyncio 的 Python 项目。
 

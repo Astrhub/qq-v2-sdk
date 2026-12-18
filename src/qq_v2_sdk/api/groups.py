@@ -4,7 +4,7 @@ import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from urllib.parse import quote
 
-from ..errors import V2Error
+from ..errors import APIError, V2Error, ValidationError
 from ..identifiers import text_id
 from ..pagination import page_deadline
 from ..ports import HTTPPort
@@ -45,7 +45,7 @@ class GroupReads:
         )
         data = response.data
         if not isinstance(data, dict) or data.get("member_openid") != member_openid:
-            raise V2Error(
+            raise APIError(
                 "invalid_management_response",
                 "QQ member response does not match the requested member.",
                 status=502,
@@ -65,7 +65,7 @@ class GroupReads:
         """
         group = segment(group_openid)
         if not isinstance(cursor, str) or len(cursor) > 4096:
-            raise V2Error("invalid_cursor", "Expected a bounded cursor string.")
+            raise ValidationError("invalid_cursor", "Expected a bounded cursor string.")
         spec = self.request_spec(
             self.identity.robot.environment,
             "GET",
@@ -82,7 +82,7 @@ class GroupReads:
             or len(data["members"]) > 30
             or not isinstance(data.get("next_cursor"), str)
         ):
-            raise V2Error(
+            raise APIError(
                 "invalid_management_response",
                 "QQ returned an incomplete member page.",
                 status=502,

@@ -4,7 +4,7 @@ import inspect
 from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 
-from .errors import V2Error
+from .errors import ValidationError
 
 MAX_DIRECT_FILE_BYTES = 5 * 1024 * 1024
 
@@ -29,7 +29,7 @@ class MediaInput:
             or self.kind not in {"image", "record", "video", "file"}
             or type(self.allow_file_fallback) is not bool
         ):
-            raise V2Error(
+            raise ValidationError(
                 "invalid_media_input",
                 "Unsupported media kind or local file fallback policy.",
             )
@@ -42,7 +42,9 @@ class MediaInput:
                 getattr(self.value, "read", None)
             ) and not inspect.iscoroutinefunction(self.value.read)
         if not valid:
-            raise V2Error("invalid_media_input", "Media input is missing or too large.")
+            raise ValidationError(
+                "invalid_media_input", "Media input is missing or too large."
+            )
         if (
             not isinstance(self.name, str)
             or not 1 <= len(self.name.encode()) <= 255
@@ -50,7 +52,7 @@ class MediaInput:
             or any(ord(c) < 32 or ord(c) == 127 for c in self.name)
             or self.name in {".", ".."}
         ):
-            raise V2Error(
+            raise ValidationError(
                 "invalid_media_name",
                 "Use a bounded filename without path separators or control characters.",
             )
@@ -109,7 +111,7 @@ def media_url(value, *, upload=False):
         parsed.hostname.encode("idna")
         return value
     except (ValueError, UnicodeError):
-        raise V2Error(
+        raise ValidationError(
             "invalid_media_url",
             "Media requires a bounded HTTP(S) URL without credentials; upload tickets require HTTPS.",
         ) from None

@@ -4,7 +4,7 @@ import json
 from collections.abc import AsyncIterator
 from urllib.parse import quote
 
-from ..errors import V2Error
+from ..errors import APIError, V2Error, ValidationError
 from ..identifiers import text_id
 from ..pagination import page_deadline
 from ..protocol import RequestSpec
@@ -19,14 +19,14 @@ def segment(value: str) -> str:
 def page_cursor(value: str) -> str:
     """Validate the length of an opaque pagination cursor."""
     if not isinstance(value, str) or len(value) > 4096:
-        raise V2Error("invalid_cursor", "A bounded cursor string is required.")
+        raise ValidationError("invalid_cursor", "A bounded cursor string is required.")
     return value
 
 
 def page_limit(value: int, maximum: int) -> int:
     """Require a page size within the endpoint limit."""
     if type(value) is not int or not 1 <= value <= maximum:
-        raise V2Error("invalid_limit", f"Page size must be 1..{maximum}.")
+        raise ValidationError("invalid_limit", f"Page size must be 1..{maximum}.")
     return value
 
 
@@ -43,7 +43,7 @@ def native_user_info(data: dict) -> dict:
         or not isinstance(data.get("avatar"), str)
         or type(data.get("allow_proactive_msg")) is not bool
     ):
-        raise V2Error(
+        raise APIError(
             "invalid_user_info", "QQ user info is missing required fields.", status=502
         )
     if (
@@ -51,7 +51,7 @@ def native_user_info(data: dict) -> dict:
         and data["union_openid"] is not None
         and not isinstance(data["union_openid"], str)
     ):
-        raise V2Error(
+        raise APIError(
             "invalid_user_info",
             "QQ user info union_openid must be a string.",
             status=502,
@@ -122,7 +122,7 @@ class NativeReadMixin:
         """
         page_limit(limit, 100)
         if type(desc) is not bool:
-            raise V2Error("invalid_params", "desc must be a boolean.")
+            raise ValidationError("invalid_params", "desc must be a boolean.")
         params = {"limit": limit}
         if guild_id is not None:
             params["before" if desc else "after"] = text_id(guild_id)
@@ -223,7 +223,7 @@ class NativeReadMixin:
     ) -> dict:
         """List up to 50 panels for the group, C2C, channel or DM scope."""
         if not isinstance(scope, str) or scope not in {"c2c", "group", "channel", "dm"}:
-            raise V2Error(
+            raise ValidationError(
                 "invalid_scope", "Panel scope must be c2c, group, channel or dm."
             )
         params = {"scope": scope}
@@ -327,7 +327,7 @@ class NativeReadMixin:
             or isinstance(emoji_type, bool)
             or emoji_type not in (1, 2)
         ):
-            raise V2Error("invalid_emoji", "QQ emoji type must be 1 or 2.")
+            raise ValidationError("invalid_emoji", "QQ emoji type must be 1 or 2.")
         params = {"limit": page_limit(limit, 50)}
         if cookie is not None:
             params["cookie"] = page_cursor(cookie)
@@ -342,7 +342,7 @@ class NativeReadMixin:
             or not str(since).isdecimal()
             or not 0 <= int(since) <= 2**64 - 1
         ):
-            raise V2Error(
+            raise ValidationError(
                 "invalid_since",
                 "Schedule since must be a uint64 millisecond timestamp.",
             )
