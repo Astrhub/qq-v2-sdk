@@ -5,19 +5,22 @@ import random
 import ssl
 import time
 from collections import deque
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
 import aiohttp
 
 from ..errors import V2Error
-from ..protocol import RequestSpec, openapi_base
-from .http import resolve_ssl_context, retry_after_seconds
+from ..ports import EventReceiver
+from ..protocol import RawEnvelope, RequestSpec, openapi_base
+from .http import HTTPTransport, resolve_ssl_context, retry_after_seconds
 
 logger = logging.getLogger(__name__)
 MAX_AUTO_SHARDS = 32
 
 
-def gateway_info(data):
+def gateway_info(data: dict) -> dict:
+    """Validate the discovered gateway URL, shard count and session limits."""
     if not isinstance(data, dict) or not isinstance(data.get("url"), str) or not data["url"]:
         raise V2Error("invalid_gateway", "QQ gateway response lacks a URL.", status=502)
     limits = data.get("session_start_limit")
@@ -31,7 +34,11 @@ def gateway_info(data):
 
 
 class IdentifyBudget:
-    def __init__(self, *, clock=time.monotonic, sleep=asyncio.sleep):
+    """Share gateway discovery and Identify limits across shards."""
+
+    def __init__(self, *, clock: Callable[[], float] = time.monotonic,
+                 sleep: Callable[[float], Awaitable[None]] = asyncio.sleep) -> None:
+        """Initialize the shared budget with a monotonic clock and async delay."""
         self.clock, self.sleep = clock, sleep
         self.lock = asyncio.Lock()
         self.info = None
@@ -55,7 +62,8 @@ class IdentifyBudget:
             self.refresh_not_before = 0
         return self.info
 
-    async def discover(self, http, *, refresh=False):
+    async def discover(self, http: HTTPTransport, *, refresh: bool = False) -> dict:
+        """Return gateway information, rate-limiting explicit refreshes."""
         openapi_base(http.identity.robot.environment)
         async with self.lock:
             if refresh and self.info is not None:
@@ -73,12 +81,14 @@ class IdentifyBudget:
                     raise
             return await self._discover(http, refresh=refresh)
 
-    async def acquire(self, http, guard):
+    async def acquire(self, http: HTTPTransport, guard: Callable[[], None]) -> dict:
+        """Reserve one Identify slot and return the gateway information."""
         async with self.session_start(http, guard) as data:
             return data
 
     @asynccontextmanager
-    async def session_start(self, http, guard, *, resume=False):
+    async def session_start(self, http: HTTPTransport, guard: Callable[[], None], *, resume: bool = False) -> AsyncIterator[dict]:
+        """Serialize Identify handshakes; Resume does not consume an Identify slot."""
         openapi_base(http.identity.robot.environment)
         if resume:
             yield self.info if self.info is not None else await self.discover(http)
@@ -113,11 +123,15 @@ class IdentifyBudget:
 
 
 class ShardIngress:
-    def __init__(self, ingress):
+    """Track the last accepted sequence number for one connection."""
+
+    def __init__(self, ingress: EventReceiver) -> None:
+        """Wrap a receiver with an independent sequence cursor."""
         self.ingress = ingress
         self.last_sequence = None
 
-    async def accept(self, envelope):
+    async def accept(self, envelope: RawEnvelope) -> object:
+        """Advance the cursor only after the receiver accepts the envelope."""
         result = await self.ingress.accept(envelope)
         seq = envelope.payload.get("s")
         if type(seq) is int and (self.last_sequence is None or seq > self.last_sequence):
@@ -126,9 +140,25 @@ class ShardIngress:
 
 
 class GatewayGroup:
-    def __init__(self, http, ingress, budget, *, guard=lambda: None, sleep=asyncio.sleep, jitter=random.random,
-                 on_fresh=lambda: None, ssl_context: ssl.SSLContext | None = None,
-                 max_auto_shards: int = MAX_AUTO_SHARDS):
+    """Manage discovery, Identify limits and a group of QQ WebSockets."""
+
+    def __init__(self, http: HTTPTransport, ingress: EventReceiver, budget: IdentifyBudget, *,
+                 guard: Callable[[], None] = lambda: None, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+                 jitter: Callable[[], float] = random.random, on_fresh: Callable[[], None] = lambda: None,
+                 ssl_context: ssl.SSLContext | None = None, max_auto_shards: int = MAX_AUTO_SHARDS) -> None:
+        """Configure one manual shard or an automatically sized group.
+
+        Args:
+            http: Caller-owned transport for discovery and token refresh.
+            ingress: Async receiver shared across shards.
+            budget: Identify limit shared by connections for this bot.
+            guard: Synchronous lifecycle check.
+            sleep: Async delay function for discovery retries.
+            jitter: Source of backoff jitter.
+            on_fresh: Callback when a session must be replaced.
+            ssl_context: TLS context for the WebSocket pool.
+            max_auto_shards: Maximum accepted automatic shard count.
+        """
         if type(max_auto_shards) is not int or not 1 <= max_auto_shards <= 1024:
             raise ValueError("max_auto_shards must be an integer in 1..1024")
         self.max_auto_shards = max_auto_shards
@@ -153,15 +183,18 @@ class GatewayGroup:
             timeout=aiohttp.ClientTimeout(total=None, sock_connect=10), trust_env=False)
 
     @property
-    def online(self):
+    def online(self) -> bool:
+        """Return whether every planned shard is online."""
         return not self.stopped and bool(self.gateways) and all(g.online for g in self.gateways)
 
     @property
-    def available(self):
+    def available(self) -> bool:
+        """Return whether at least one shard is online."""
         return not self.stopped and any(g.online for g in self.gateways)
 
     @property
-    def state(self):
+    def state(self) -> str:
+        """Return the aggregate connectivity state for all shards."""
         if self._state in {"failed", "stopped"}:
             return self._state
         if self.online:
@@ -171,17 +204,20 @@ class GatewayGroup:
         return self._state
 
     @property
-    def last_failure(self):
+    def last_failure(self) -> dict | None:
+        """Return a terminal, connection or discovery failure if recorded."""
         if self.terminal_failures:
             return next(reversed(self.terminal_failures.values()))
         return next((g.last_failure for g in self.gateways if g.last_failure), self.discovery_failure)
 
     @property
-    def last_error(self):
+    def last_error(self) -> str | None:
+        """Return the error code from the recorded failure, if any."""
         failure = self.last_failure
         return failure["code"] if failure else None
 
-    def status(self):
+    def status(self) -> dict:
+        """Summarize discovery, connection counts and per-shard failures."""
         return {"mode": self.http.identity.shard_mode, "recommended": self.recommended,
                 "planned": self.planned, "connected": sum(g.online for g in self.gateways), "state": self.state,
                 "available": self.available, "discovery_failure": self.discovery_failure,
@@ -194,7 +230,8 @@ class GatewayGroup:
                             "recovery": "reload_required" if g.shard[0] in self.terminal_failures else None}
                            for g in self.gateways]}
 
-    async def run(self):
+    async def run(self) -> None:
+        """Discover and supervise the configured shards until stopped."""
         from .websocket import Gateway, reconnect_delay
         self._state = "connecting"
         try:
@@ -261,7 +298,8 @@ class GatewayGroup:
         finally:
             await self.close()
 
-    async def close(self):
+    async def close(self) -> None:
+        """Cancel shard workers and close the shared WebSocket session."""
         self.stopped = True
         tasks, self.tasks = self.tasks, set()
         for task in tasks:

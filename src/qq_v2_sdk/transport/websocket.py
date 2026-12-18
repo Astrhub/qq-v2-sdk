@@ -4,6 +4,7 @@ import asyncio
 import logging
 import random
 import time
+from collections.abc import Awaitable, Callable
 from dataclasses import replace
 
 import aiohttp
@@ -11,8 +12,8 @@ import aiohttp
 from .._timeout import timeout
 from ..errors import V2Error
 from ..protocol import RawEnvelope, openapi_base
-from .http import retry_after_seconds
-from .shards import IdentifyBudget
+from .http import HTTPTransport, retry_after_seconds
+from .shards import IdentifyBudget, ShardIngress
 
 logger = logging.getLogger(__name__)
 
@@ -23,7 +24,9 @@ FRESH_CLOSES = {4006, 4007, *range(4900, 4914)}
 MAX_RECONNECT_DELAY = 900
 
 
-def reconnect_delay(failures, retry_after=None, *, jitter=random.random):
+def reconnect_delay(failures: int, retry_after: str | float | None = None, *,
+                    jitter: Callable[[], float] = random.random) -> float:
+    """Compute gateway backoff in seconds, honoring a longer Retry-After."""
     base = min(MAX_RECONNECT_DELAY / 1.25, 2 ** min(max(0, failures - 1), 10))
     spread = jitter()
     delay = min(MAX_RECONNECT_DELAY, base * (1 + 0.25 * spread))
@@ -32,14 +35,37 @@ def reconnect_delay(failures, retry_after=None, *, jitter=random.random):
 
 
 class GatewayClosed(V2Error):
-    def __init__(self, close_code):
+    """A gateway closure carrying the QQ WebSocket close code."""
+
+    def __init__(self, close_code: int | None) -> None:
+        """Preserve the QQ close code for reconnection decisions."""
         super().__init__("gateway_closed", "QQ gateway closed the connection.", status=503, business_code=close_code)
 
 
 class Gateway:
-    def __init__(self, http, ingress, *, guard=lambda: None, clock=time.monotonic,
-                 sleep=asyncio.sleep, jitter=random.random, attempts=None, hello_timeout=10,
-                 budget=None, shard=None, ws_session=None, on_fresh=lambda: None):
+    """Manage one connection and its heartbeat and resume state."""
+
+    def __init__(self, http: HTTPTransport, ingress: ShardIngress, *, guard: Callable[[], None] = lambda: None,
+                 clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
+                 jitter: Callable[[], float] = random.random, attempts: int | None = None, hello_timeout: float = 10,
+                 budget: IdentifyBudget | None = None, shard: tuple[int, int] | None = None,
+                 ws_session: aiohttp.ClientSession | None = None, on_fresh: Callable[[], None] = lambda: None) -> None:
+        """Configure a single shard with an independent cursor.
+
+        Args:
+            http: HTTP transport for authentication and discovery.
+            ingress: Per-shard event receiver and sequence cursor.
+            guard: Synchronous lifecycle check.
+            clock: Monotonic time source for heartbeat deadlines.
+            sleep: Async delay function for heartbeats and reconnects.
+            jitter: Source of reconnect jitter.
+            attempts: Optional limit on consecutive connection failures.
+            hello_timeout: Handshake timeout in seconds.
+            budget: Shared bot Identify budget.
+            shard: Optional index and count overriding the HTTP identity.
+            ws_session: Caller-owned WebSocket session.
+            on_fresh: Callback when the old session cannot be resumed.
+        """
         self.http, self.ingress, self.guard = http, ingress, guard
         self.budget = budget if budget is not None else IdentifyBudget()
         self.shard = http.identity.shard if shard is None else shard
@@ -66,7 +92,8 @@ class Gateway:
         self.tasks = set()
 
     @property
-    def online(self):
+    def online(self) -> bool:
+        """Return whether the socket is connected with a recent ACK."""
         return self.connected and not self.stopped and self.clock() - self.last_ack <= self.interval * 2
 
     def _fresh(self):
@@ -74,7 +101,8 @@ class Gateway:
         self.ingress.last_sequence = None
         self.on_fresh()
 
-    async def run(self):
+    async def run(self) -> None:
+        """Connect, heartbeat and resume the shard until stopped or exhausted."""
         failed = False
         try:
             while True:
@@ -299,7 +327,8 @@ class Gateway:
                 if not preserve_error and not isinstance(ws, aiohttp.ClientWebSocketResponse):
                     raise error from None
 
-    async def close(self):
+    async def close(self) -> None:
+        """Stop the reader and heartbeat, then close the socket."""
         self.stopped = True
         self.connected = False
         await self._disconnect()

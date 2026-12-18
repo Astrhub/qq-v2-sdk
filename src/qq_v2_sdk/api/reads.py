@@ -1,6 +1,7 @@
 """Named native QQ reads, preserving raw response fields and bounded page traversal."""
 
 import json
+from collections.abc import AsyncIterator
 from urllib.parse import quote
 
 from ..errors import V2Error
@@ -9,27 +10,32 @@ from ..pagination import page_deadline
 from ..protocol import RequestSpec
 
 
-def segment(value):
+def segment(value: str) -> str:
+    """Validate and escape one opaque identifier as a URL segment."""
     return quote(text_id(value), safe="")
 
 
-def page_cursor(value):
+def page_cursor(value: str) -> str:
+    """Validate a QQ pagination cursor without normalizing it."""
     if not isinstance(value, str) or len(value) > 4096:
         raise V2Error("invalid_cursor", "A bounded cursor string is required.")
     return value
 
 
-def page_limit(value, maximum):
+def page_limit(value: int, maximum: int) -> int:
+    """Require a positive page size within the endpoint limit."""
     if type(value) is not int or not 1 <= value <= maximum:
         raise V2Error("invalid_limit", f"Page size must be 1..{maximum}.")
     return value
 
 
-def pagination_error(message):
+def pagination_error(message: str) -> V2Error:
+    """Build an error for an incomplete traversal."""
     return V2Error("pagination_incomplete", message, status=502)
 
 
-def native_user_info(data):
+def native_user_info(data: dict) -> dict:
+    """Validate a user profile and preserve its native fields."""
     if (not isinstance(data, dict)
             or not isinstance(data.get("username"), str)
             or not isinstance(data.get("avatar"), str)
@@ -277,43 +283,44 @@ class NativeReadMixin:
                 seen.add(cursor)
         raise pagination_error("Native pagination exceeded its page limit.")
 
-    async def iter_group_member_blacklist(self, group_openid: str):
+    async def iter_group_member_blacklist(self, group_openid: str) -> AsyncIterator[dict]:
         """Yield blacklisted users from bounded QQ pages."""
         async for item in self._walk(lambda cursor: self.get_group_member_blacklist(group_openid, cursor),
                                      field="users", next_field="next_cursor", first=""):
             yield item
 
-    async def iter_group_join_requests(self, group_openid: str):
+    async def iter_group_join_requests(self, group_openid: str) -> AsyncIterator[dict]:
         """Yield application records from bounded QQ pages."""
         async for item in self._walk(lambda cursor: self.get_group_join_requests(group_openid, cursor),
                                      field="list", next_field="next_cursor", first=""):
             yield item
 
-    async def iter_group_announces(self, group_openid: str):
+    async def iter_group_announces(self, group_openid: str) -> AsyncIterator[dict]:
         """Yield announcements from bounded QQ pages."""
         async for item in self._walk(lambda cursor: self.get_group_announces(group_openid, cursor),
                                      field="announces", next_field="next_cursor", first=""):
             yield item
 
-    async def iter_join_approval_strategies(self):
+    async def iter_join_approval_strategies(self) -> AsyncIterator[dict]:
         """Yield bot-wide approval strategies from bounded QQ pages."""
         async for item in self._walk(self.get_join_approval_strategies,
                                      field="strategies", next_field="next_cursor", first=""):
             yield item
 
-    async def iter_panels(self, scope: str):
+    async def iter_panels(self, scope: str) -> AsyncIterator[dict]:
         """Yield panel records for one scene without claiming a snapshot."""
         async for item in self._walk(lambda cursor: self.get_panels(scope, cursor),
                                      field="records", next_field="next_cursor", first="", end_field="is_end"):
             yield item
 
-    async def iter_guild_role_members(self, guild_id: str, role_id: str, limit: int = 400):
+    async def iter_guild_role_members(self, guild_id: str, role_id: str, limit: int = 400) -> AsyncIterator[dict]:
         """Yield guild role members until the native next marker becomes 0."""
         async for item in self._walk(lambda cursor: self.get_guild_role_members(guild_id, role_id, cursor, limit),
                                      field="data", next_field="next", first="0", terminal="0"):
             yield item
 
-    async def iter_reaction_users(self, channel_id: str, message_id: str, emoji_type: int, emoji_id: str):
+    async def iter_reaction_users(self, channel_id: str, message_id: str, emoji_type: int,
+                                  emoji_id: str) -> AsyncIterator[dict]:
         """Yield reaction users only while QQ supplies a usable cookie."""
         cursor, seen, total, size = None, set(), 0, 0
         async with page_deadline():
@@ -336,7 +343,7 @@ class NativeReadMixin:
                 cursor = next_cookie
         raise pagination_error("Reaction pagination exceeded its page limit.")
 
-    async def iter_guild_members(self, guild_id: str, *, limit: int = 400):
+    async def iter_guild_members(self, guild_id: str, *, limit: int = 400) -> AsyncIterator[dict]:
         """Yield native guild members using the last real user ID as the next cursor."""
         cursor, seen, total, size = "0", set(), 0, 0
         async with page_deadline():
@@ -361,7 +368,7 @@ class NativeReadMixin:
                 cursor = user_id
         raise pagination_error("Guild membership exceeded its page limit.")
 
-    async def iter_me_guilds(self, *, limit: int = 100, desc: bool = False):
+    async def iter_me_guilds(self, *, limit: int = 100, desc: bool = False) -> AsyncIterator[dict]:
         """Yield bot guild memberships without pretending pages are atomic."""
         cursor, seen, total, size = None, set(), 0, 0
         async with page_deadline():

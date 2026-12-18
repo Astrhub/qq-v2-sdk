@@ -9,7 +9,8 @@ IMAGE_CONTENT_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 
 
-def hex_digest(value, name, width):
+def hex_digest(value: str, name: str, width: int) -> str:
+    """Validate a fixed-width hexadecimal checksum."""
     if not isinstance(value, str) or len(value) != width or any(c not in "0123456789abcdefABCDEF" for c in value):
         raise V2Error("invalid_hash", f"Invalid {name} checksum.")
     return value

@@ -5,19 +5,21 @@ from .group_admin import ids
 from .messages import segment
 
 
-def returned_field(data, field, kind=str):
+def returned_field(data: dict, field: str, kind: type = str) -> None:
+    """Require an explicit confirmation field of the expected type."""
     if not isinstance(data, dict) or type(data.get(field)) is not kind or kind is str and not data[field]:
         raise V2Error("invalid_panel_response", "QQ did not confirm the requested panel or menu.", phase="result_unknown", status=502)
 
 
-def panel_body(panel):
+def panel_body(panel: dict) -> dict:
+    """Validate a panel and its item count."""
     if not isinstance(panel, dict) or not isinstance(panel.get("items", []), list) or len(panel.get("items", [])) > 20:
         raise V2Error("invalid_panel", "A panel needs at most 20 items.")
     return panel
 
 
 class NativeMenuMixin:
-    async def put_menu(self, menu: dict, *, operation_id=None) -> dict:
+    async def put_menu(self, menu: dict, *, operation_id: str | None = None) -> dict:
         """Replace the full official menu."""
         if not isinstance(menu, dict) or not isinstance(menu.get("items", []), list) or len(menu.get("items", [])) > 10:
             raise V2Error("invalid_menu", "Menu requires at most ten items.")
@@ -27,8 +29,9 @@ class NativeMenuMixin:
         return await self._native_write("PUT", "/v2/menu", {"menu": menu},
             kind="put_menu", operation_id=operation_id, response_check=lambda data: returned_field(data, "version", int))
 
-    async def create_panel(self, scope: str, panel: dict, *, target_type="all", user_openids=None,
-                           group_openids=None, operation_id=None) -> dict:
+    async def create_panel(self, scope: str, panel: dict, *, target_type: str = "all",
+                           user_openids: list[str] | None = None, group_openids: list[str] | None = None,
+                           operation_id: str | None = None) -> dict:
         """Create an independent panel without taking ownership of existing panels."""
         if scope not in ("group", "c2c", "channel", "dm") or target_type not in ("all", "specific"):
             raise V2Error("invalid_panel", "Use a documented scope and target type.")
@@ -43,19 +46,19 @@ class NativeMenuMixin:
         return await self._native_write("POST", "/v2/panels", body, kind="create_panel",
             operation_id=operation_id, response_check=lambda data: returned_field(data, "panel_id"))
 
-    async def update_panel(self, panel_id: str, panel: dict, *, operation_id=None) -> dict:
+    async def update_panel(self, panel_id: str, panel: dict, *, operation_id: str | None = None) -> dict:
         """Replace the specified panel."""
         return await self._native_write("PUT", f"/v2/panels/{segment(panel_id)}",
             {"panel": panel_body(panel)}, kind="update_panel", operation_id=operation_id,
             response_check=lambda data: returned_field(data, "version", int))
 
-    async def delete_panel(self, panel_id: str, *, operation_id=None) -> dict | None:
+    async def delete_panel(self, panel_id: str, *, operation_id: str | None = None) -> dict | None:
         """Delete an explicit panel without searching or deleting other owners' objects."""
         return await self._native_write("DELETE", f"/v2/panels/{segment(panel_id)}",
                                        None, kind="delete_panel", operation_id=operation_id)
 
-    async def set_panel_target(self, panel_id: str, op: str, *, user_openids=None,
-                               group_openids=None, operation_id=None) -> dict | None:
+    async def set_panel_target(self, panel_id: str, op: str, *, user_openids: list[str] | None = None,
+                               group_openids: list[str] | None = None, operation_id: str | None = None) -> dict | None:
         """Change explicitly named panel associations in one bounded request."""
         if op not in ("add", "del") or (user_openids is None) == (group_openids is None):
             raise V2Error("invalid_panel", "Choose add or del and exactly one target kind.")

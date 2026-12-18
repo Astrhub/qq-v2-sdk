@@ -1,7 +1,27 @@
 """Injection boundaries for transport, ledger and profile services."""
 
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable, Mapping
 from typing import Any, Protocol
+
+from .protocol import RawEnvelope
+
+
+class EventReceiver(Protocol):
+    """Receive an event before advancing a shard or acknowledging a callback."""
+
+    async def accept(self, envelope: RawEnvelope) -> object: ...
+
+
+class StreamingRequest(Protocol):
+    """Request surface used by ASGI Webhook handlers."""
+
+    @property
+    def method(self) -> str: ...
+
+    @property
+    def headers(self) -> Mapping[str, str]: ...
+
+    def stream(self) -> AsyncIterator[bytes]: ...
 
 
 class HTTPPort(Protocol):

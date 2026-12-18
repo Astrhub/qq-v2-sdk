@@ -4,6 +4,7 @@ import asyncio
 import base64
 import hashlib
 import math
+from typing import TypeVar
 from uuid import uuid4
 
 import aiohttp
@@ -15,15 +16,18 @@ from ..transport.http import resolve_ssl_context
 from .messages import fields, segment
 
 FILE_TYPES = {"image": 1, "video": 2, "record": 3, "file": 4}
+_UploadT = TypeVar("_UploadT", bound="NativeUploadHandle")
 
 
-def file_type(value):
+def file_type(value: int) -> int:
+    """Validate a QQ file type code."""
     if type(value) is not int or value not in (1, 2, 3, 4):
         raise V2Error("invalid_media_type", "QQ file_type must be 1..4.")
     return value
 
 
-def filename(value):
+def filename(value: str) -> str:
+    """Validate a bounded file name without path separators."""
     if not isinstance(value, str) or not 1 <= len(value.encode()) <= 255 or any(c in value for c in "/\\") or any(ord(c) < 32 or ord(c) == 127 for c in value):
         raise V2Error("invalid_media_name", "Use a bounded filename without path separators.")
     return value
@@ -32,7 +36,9 @@ def filename(value):
 class NativeUploadHandle:
     """One QQ upload task with explicit PUT, confirmation and merge steps."""
 
-    def __init__(self, view, scene, target, file, parent_id, response):
+    def __init__(self, view: "NativeMediaMixin", scene: str, target: str, file: MediaInput,
+                 parent_id: str, response: dict) -> None:
+        """Bind an immutable byte source to the validated QQ upload plan."""
         self.view, self.scene, self.target = view, scene, target
         self.file, self.parent_id = file, parent_id
         self.upload_id = text_id(response.get("upload_id"))
@@ -68,7 +74,7 @@ class NativeUploadHandle:
         start = (index - self.index_base) * self.block
         return memoryview(self.file.value)[start:start + self.block]
 
-    async def put_part(self, index: int):
+    async def put_part(self, index: int) -> None:
         """Upload a part without forwarding QQ credentials, cookies or redirects."""
         async with self._lock:
             data = self._part(index)
@@ -93,7 +99,7 @@ class NativeUploadHandle:
                 self.close()
                 raise
 
-    async def finish_part(self, index: int):
+    async def finish_part(self, index: int) -> None:
         """Confirm exactly the original server index after its PUT."""
         async with self._lock:
             data = self._part(index)
@@ -108,7 +114,7 @@ class NativeUploadHandle:
                 self.close()
                 raise
 
-    async def complete(self, *, srv_send_msg=False):
+    async def complete(self, *, srv_send_msg: bool = False) -> dict:
         """Merge a fully confirmed upload exactly once."""
         async with self._lock:
             if self.closed or len(self.finish_done) != len(self.parts):
@@ -121,15 +127,18 @@ class NativeUploadHandle:
             finally:
                 self.close()
 
-    def close(self):
+    def close(self) -> None:
+        """Release references to the local bytes and presigned URLs."""
         self.closed = True
         self.file = None
         self.parts = ()
 
-    async def __aenter__(self):
+    async def __aenter__(self: _UploadT) -> _UploadT:
+        """Return the active upload handle."""
         return self
 
-    async def __aexit__(self, *args):
+    async def __aexit__(self, *args: object) -> None:
+        """Close the handle even if a part failed."""
         self.close()
 
 
@@ -217,20 +226,32 @@ class NativeMediaMixin:
         return await self._native_write("POST", path, body, kind="upload_part_finish", operation_id=operation_id)
 
     async def post_group_upload_part_finish(self, group_id: str, upload_id: str, part_index: int,
-                                            block_size: str, md5: str, *, operation_id: str | None = None):
+                                            block_size: str, md5: str, *, operation_id: str | None = None) -> dict | None:
         """Acknowledge one original group part index."""
         return await self._native_part_finish("group", group_id, upload_id, part_index, block_size, md5,
                                               operation_id=operation_id)
 
     async def post_c2c_upload_part_finish(self, user_id: str, upload_id: str, part_index: int,
-                                          block_size: str, md5: str, *, operation_id: str | None = None):
+                                          block_size: str, md5: str, *, operation_id: str | None = None) -> dict | None:
         """Acknowledge one original C2C part index."""
         return await self._native_part_finish("c2c", user_id, upload_id, part_index, block_size, md5,
                                               operation_id=operation_id)
 
-    async def begin_upload(self, scene: str, target: str, file: bytes, *, kind="image", name="upload",
+    async def begin_upload(self, scene: str, target: str, file: bytes, *, kind: str = "image", name: str = "upload",
                            operation_id: str | None = None) -> NativeUploadHandle:
-        """Prepare immutable bytes without opening paths or downloading URLs."""
+        """Prepare a multipart upload from immutable bytes.
+
+        Args:
+            scene: Either group or c2c.
+            target: Group or user OpenID in that scene.
+            file: Bytes to split using the server's block size.
+            kind: One of image, video, record or file.
+            name: Display name without a path.
+            operation_id: Parent ID for correlating the upload steps.
+
+        Returns:
+            A handle for part uploads, confirmations and final merge.
+        """
         if scene not in {"group", "c2c"} or not isinstance(file, bytes):
             raise V2Error("invalid_media_input", "Use group or c2c and supply bytes.")
         media = MediaInput(kind, file, name).validate()

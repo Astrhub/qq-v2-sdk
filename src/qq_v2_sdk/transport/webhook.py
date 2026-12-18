@@ -3,24 +3,28 @@
 import asyncio
 import hashlib
 import time
+from collections.abc import Callable
 from dataclasses import replace
 
+from aiohttp.web import Request
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from .._timeout import timeout
 from ..errors import V2Error
+from ..ports import EventReceiver, StreamingRequest
 from ..protocol import ExpiringSet, RawEnvelope
 
 
-def signing_key(secret):
+def signing_key(secret: str) -> Ed25519PrivateKey:
+    """Derive the callback signing key from the application secret."""
     seed = secret.encode("utf-8")
     if not seed:
         raise V2Error("missing_credentials", "Webhook signing secret is missing.")
     return Ed25519PrivateKey.from_private_bytes((seed * ((32 + len(seed) - 1) // len(seed)))[:32])
 
 
-async def bounded_body(request, limit=1024 * 1024):
+async def bounded_body(request: Request | StreamingRequest, limit: int = 1024 * 1024) -> bytes:
     """Read an aiohttp or ASGI request without buffering an unbounded body."""
     try:
         length = request.headers.get("content-length")
@@ -42,7 +46,11 @@ async def bounded_body(request, limit=1024 * 1024):
 
 
 class Webhook:
-    def __init__(self, appid, secret, ingress, *, guard=lambda: None, clock=time.time):
+    """Verify QQ callbacks, handle challenges and acknowledge accepted events."""
+
+    def __init__(self, appid: str, secret: str, ingress: EventReceiver, *,
+                 guard: Callable[[], None] = lambda: None, clock: Callable[[], float] = time.time) -> None:
+        """Bind the application ID, signing secret, receiver and callback clock."""
         self.appid, self.ingress, self.guard, self.clock = appid, ingress, guard, clock
         self._key = signing_key(secret)
         self.replays = ExpiringSet(capacity=4096, ttl=300, clock=clock)
@@ -53,7 +61,8 @@ class Webhook:
         self.tasks = set()
 
     @property
-    def online(self):
+    def online(self) -> bool:
+        """Return whether a signed callback succeeded in the last five minutes."""
         return not self.stopped and self.last_authenticated is not None and self.clock() - self.last_authenticated < 300
 
     def _timestamp(self, value):
@@ -65,7 +74,15 @@ class Webhook:
         except (ValueError, TypeError):
             raise V2Error("stale_signature", "Signature timestamp is outside the accepted window.", status=401) from None
 
-    async def handle(self, request):
+    async def handle(self, request: Request | StreamingRequest) -> tuple[dict, int]:
+        """Validate a challenge or deliver one authenticated event.
+
+        Args:
+            request: Unconsumed aiohttp or ASGI request with the original body.
+
+        Returns:
+            JSON response body and HTTP status for the callback route.
+        """
         if self.stopped:
             return {"code": "service_stopped"}, 503
         if self.active >= 16:
@@ -137,14 +154,16 @@ class Webhook:
             self.active -= 1
             self.tasks.discard(task)
 
-    def close(self):
+    def close(self) -> None:
+        """Stop accepting callbacks and cancel other active handlers."""
         self.stopped = True
         self._key = None
         self.replays.items.clear()
         for task in self.tasks - {asyncio.current_task()}:
             task.cancel()
 
-    async def aclose(self):
+    async def aclose(self) -> None:
+        """Stop the Webhook and wait for cancelled callbacks to exit."""
         self.close()
         tasks = self.tasks - {asyncio.current_task()}
         if tasks:
