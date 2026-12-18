@@ -4,7 +4,7 @@
 
 WebSocket 按事件族订阅。比如，群聊和单聊共用一个订阅位，所以即使只指定 `C2C_MESSAGE_CREATE`，也会同时订阅群聊事件。`Intents.default()` 包含公开频道消息、群聊和单聊事件，以及互动事件。`READY` 和 `RESUMED` 属于连接事件，无需订阅。
 
-你可以设置 `intents.interaction` 这样的布尔属性来选择事件族，也可以把事件名传给 `Intents.from_events()`。请在创建客户端之前选好要订阅的事件，因为客户端会复制当时的订阅掩码。`Intents.all()` 会选中所有事件族，但不会授予额外权限。`Intents.from_raw(mask)` 接受 `0..2**32-1` 范围内的整数，用于 SDK 未列出的订阅位；订阅这些位对应的事件仍需要机器人具备 QQ 相应权限。`|` 和 `&` 按整个 32 位掩码做并集或交集，其中也包括未知位；`~` 只翻转已知位，显式设置的未知位保持不变。
+你可以设置 `intents.interaction` 这样的布尔属性来选择事件族，也可以把事件名传给 `Intents.from_events()`。请在创建客户端之前选好要订阅的事件，因为客户端会复制当时的订阅掩码。`Intents.all()` 会选中所有事件族，但不会授予额外权限。`Intents.from_raw(mask)` 接受 `0..2**32-1` 范围内的整数，用于 SDK 未列出的订阅位；订阅这些位对应的事件仍需要机器人具备 QQ 相应权限。`|` 和 `&` 按整个 32 位掩码做并集或交集，其中也包括未知位；`~` 只返回 SDK 已知事件族中的补集，因此两次取反不会恢复未知位。要移除指定订阅位并保留其余未知位，请用减法。
 
 如果使用 Webhook，请在 QQ 开放平台配置事件订阅。
 
@@ -15,7 +15,7 @@ messages = Intents.from_events("C2C_MESSAGE_CREATE")
 extra = Intents.none()
 extra.interaction = True
 selected = messages | extra
-without_messages = selected & ~messages
+without_messages = selected - messages
 print(int(selected))
 ~~~
 

@@ -28,7 +28,8 @@ def _flag(family: str) -> property:
 class Intents:
     """Choose which event families the gateway should deliver.
 
-    Set flags in place or use `|`, `&` and `~` to create new selections.
+    Set flags in place or use `|`, `&`, `-` and `~` to create new selections.
+    `-` removes selected bits; `~` returns the complement of known bits only.
 
     Args:
         value: Use only bits defined in the QQ event catalog.
@@ -133,5 +134,10 @@ class Intents:
             return NotImplemented
         return Intents.from_raw(self._value & other._value)
 
+    def __sub__(self, other: Intents) -> Intents:
+        if not isinstance(other, Intents):
+            return NotImplemented
+        return Intents.from_raw(self._value & ~other._value)
+
     def __invert__(self) -> Intents:
-        return Intents.from_raw(_ALL ^ self._value)
+        return Intents.from_raw(_ALL & ~self._value)

@@ -236,7 +236,13 @@ def test_intents_from_raw_preserves_unknown_bits_and_defaults():
     assert flags.guilds and not flags.public_guild_messages
     assert int(flags | Intents.from_raw(1 << 30)) == (1 << 31) | 1 | (1 << 30)
     assert int(flags & Intents.from_raw((1 << 31) | (1 << 30))) == 1 << 31
-    assert int(~flags) == int(Intents.all()) ^ int(flags)
+    assert int(flags & ~flags) == 0
+    assert int(~~flags) == 1
+    assert int(flags - Intents.from_events("GUILD_CREATE")) == 1 << 31
+    assert int(flags - Intents.from_raw(1 << 31)) == 1
+    assert int(flags) == (1 << 31) | 1
+    with pytest.raises(TypeError):
+        _ = flags - 1
     assert (
         int(Intents.from_raw(0)) == 0 and int(Intents.from_raw(2**32 - 1)) == 2**32 - 1
     )

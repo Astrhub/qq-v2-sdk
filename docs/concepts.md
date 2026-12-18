@@ -4,7 +4,7 @@
 
 WebSocket subscriptions apply to entire event families. For example, selecting `C2C_MESSAGE_CREATE` also subscribes you to group events because they share the same intent bit. `Intents.default()` includes public guild messages, group and C2C events, and interactions. Connection events (`READY` and `RESUMED`) need no subscription.
 
-Choose event families by setting flags such as `intents.interaction`, or pass event names to `Intents.from_events()`. Set the flags before creating the client, which takes a copy of the mask. `Intents.all()` selects every family but doesn’t grant additional permissions. `Intents.from_raw(mask)` accepts an explicit integer in `0..2**32-1` for bits the SDK does not expose; your bot still needs QQ permission for the events those bits subscribe to. `|` and `&` apply union and intersection across the whole 32-bit mask, including unknown bits, while `~` flips only known bits and leaves explicitly set unknown bits unchanged.
+Choose event families by setting flags such as `intents.interaction`, or pass event names to `Intents.from_events()`. Set the flags before creating the client, which takes a copy of the mask. `Intents.all()` selects every family but doesn’t grant additional permissions. `Intents.from_raw(mask)` accepts an explicit integer in `0..2**32-1` for bits the SDK does not expose; your bot still needs QQ permission for the events those bits subscribe to. `|` and `&` apply union and intersection across the whole 32-bit mask, including unknown bits, while `~` returns only the complement within the SDK-known event families, so flipping twice does not restore unknown bits. To remove specified subscription bits and keep the remaining unknown bits, use subtraction.
 
 For Webhooks, configure subscriptions in the QQ Bot developer console instead.
 
@@ -15,7 +15,7 @@ messages = Intents.from_events("C2C_MESSAGE_CREATE")
 extra = Intents.none()
 extra.interaction = True
 selected = messages | extra
-without_messages = selected & ~messages
+without_messages = selected - messages
 print(int(selected))
 ~~~
 
