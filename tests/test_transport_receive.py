@@ -229,6 +229,82 @@ async def test_webhook_aclose_returns_when_called_from_in_flight_task() -> None:
     assert not hook.in_flight and (await hook.handle(signed(event())))[1] == 503
 
 
+async def test_webhook_aclose_cancels_slow_body_waiter_and_other_delivery() -> None:
+    slow_started = asyncio.Event()
+    drained = asyncio.Event()
+    first_started = asyncio.Event()
+    other_started = asyncio.Event()
+    close_now = asyncio.Event()
+    finished = asyncio.Event()
+
+    class SlowCallback(Callback):
+        async def stream(self):
+            slow_started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                drained.set()
+            yield b""
+
+    class Receiver:
+        async def accept(self, envelope):
+            if envelope.event_id == "first":
+                first_started.set()
+                await close_now.wait()
+                await hook.aclose()
+                assert drained.is_set()
+                finished.set()
+            else:
+                other_started.set()
+                await asyncio.Event().wait()
+
+    receiver = Receiver()
+    hook = Webhook("app", "fixture-secret", receiver, clock=lambda: 1000)
+
+    slow = SlowCallback(
+        {"op": 0, "id": "slow", "t": "FUTURE_EVENT", "d": {}},
+        {"X-Bot-Appid": "app"},
+        raw=b"",
+    )
+    slow_task = asyncio.create_task(hook.handle(slow))
+    await asyncio.wait_for(slow_started.wait(), 1)
+    first = asyncio.create_task(hook.handle(signed(event("first"))))
+    await asyncio.wait_for(first_started.wait(), 1)
+    second = asyncio.create_task(hook.handle(signed(event("first"))))
+    other = asyncio.create_task(hook.handle(signed(event("other"))))
+    await asyncio.wait_for(other_started.wait(), 1)
+    assert hook.active == 4 and len(hook.in_flight) == 2
+    close_now.set()
+    results = await asyncio.wait_for(
+        asyncio.gather(slow_task, first, second, other, return_exceptions=True),
+        1,
+    )
+    assert all(result == ({"code": "service_stopped"}, 503) for result in results)
+    assert finished.is_set() and drained.is_set()
+    assert not hook.in_flight and not hook.replays.items
+
+
+async def test_webhook_acknowledges_and_stays_online_after_all_waiters_cancel() -> None:
+    receiver = BlockingReceiver()
+    hook = Webhook("app", "fixture-secret", receiver, clock=lambda: 1000)
+    try:
+        waiter = asyncio.create_task(hook.handle(signed(event())))
+        await asyncio.wait_for(receiver.started.wait(), 1)
+        flight = next(iter(hook.in_flight.values()))
+        waiter.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await waiter
+        receiver.release.set()
+        await asyncio.wait_for(flight.task, 1)
+        assert receiver.calls == 1 and len(receiver.events) == 1
+        assert len(hook.replays.items) == 1 and hook.online
+        assert (await hook.handle(signed(event())))[1] == 200
+        assert receiver.calls == 1
+    finally:
+        receiver.release.set()
+        await hook.aclose()
+
+
 @pytest.mark.parametrize(
     "bad",
     ["signature", "body", "appid", "timestamp", "method", "size", "unsigned", "opcode"],

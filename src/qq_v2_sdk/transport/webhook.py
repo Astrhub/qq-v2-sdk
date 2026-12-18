@@ -5,7 +5,7 @@ import hashlib
 import logging
 import time
 from collections.abc import Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
 from aiohttp.web import Request
 from cryptography.exceptions import InvalidSignature
@@ -23,7 +23,7 @@ logger = logging.getLogger(__name__)
 @dataclass(slots=True)
 class _Flight:
     task: asyncio.Task
-    waiters: int = 0
+    waiter_tasks: set[asyncio.Task] = field(default_factory=set)
     observed: bool = False
 
 
@@ -207,9 +207,10 @@ class Webhook:
                     "Only dispatch and validation callbacks are supported.",
                 )
             replay = hashlib.sha256(timestamp.encode() + body).digest()
-            if not self.replays.contains(replay):
+            if self.replays.contains(replay):
+                self.last_authenticated = self.clock()
+            else:
                 await self._deliver(replay, replace(envelope, transport="webhook"))
-            self.last_authenticated = self.clock()
             # QQ requires a separate response for interactions.
             return {"op": 12}, 200
         except asyncio.CancelledError:
@@ -240,14 +241,16 @@ class Webhook:
             task.add_done_callback(
                 lambda done, flight=flight: self._task_done(key, flight)
             )
-        flight.waiters += 1
+        waiter = asyncio.current_task()
+        assert waiter is not None
+        flight.waiter_tasks.add(waiter)
         try:
             # asyncio.wait isolates waiter cancellation and avoids duplicate shield reports on Python 3.14.
             await asyncio.wait({flight.task})
             flight.observed = True
             flight.task.result()
         finally:
-            flight.waiters -= 1
+            flight.waiter_tasks.discard(waiter)
             self._report_unhandled(flight)
 
     async def _receive(self, key: bytes, envelope: RawEnvelope) -> None:
@@ -258,6 +261,7 @@ class Webhook:
             if self.stopped:
                 raise V2Error("service_stopped", "Webhook is stopped.", status=503)
             self.replays.add(key)
+            self.last_authenticated = self.clock()
         finally:
             flight = self.in_flight.get(key)
             if flight is not None and flight.task is asyncio.current_task():
@@ -276,7 +280,7 @@ class Webhook:
         if (
             task.done()
             and not task.cancelled()
-            and flight.waiters == 0
+            and not flight.waiter_tasks
             and not flight.observed
         ):
             exc = task.exception()
@@ -287,10 +291,13 @@ class Webhook:
 
     def _other_tasks(self) -> set:
         current = asyncio.current_task()
-        shared = {flight.task for flight in self.in_flight.values()}
-        if current in shared:
-            return shared - {current}
-        return (shared | self.tasks) - {current}
+        tasks = self.tasks | {flight.task for flight in self.in_flight.values()}
+        tasks.discard(current)
+        for flight in self.in_flight.values():
+            if flight.task is current:
+                tasks.difference_update(flight.waiter_tasks)
+                break
+        return tasks
 
     def close(self) -> None:
         """Reject new callbacks and cancel other running handlers."""
