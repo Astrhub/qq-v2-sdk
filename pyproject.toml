@@ -37,7 +37,7 @@ docs = [
 Homepage = "https://github.com/Astrhub/qq-v2-sdk"
 Repository = "https://github.com/Astrhub/qq-v2-sdk"
 Issues = "https://github.com/Astrhub/qq-v2-sdk/issues"
-Documentation = "https://astrhub.github.io/qq-v2-sdk/"
+Documentation = "https://qq-v2-sdk.astrhub.org/"
 Changelog = "https://github.com/Astrhub/qq-v2-sdk/blob/main/CHANGELOG.md"
 
 [tool.hatch.build.targets.wheel]

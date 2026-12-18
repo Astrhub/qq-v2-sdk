@@ -13,7 +13,7 @@ pip install qq-v2-sdk
 
 ## 快速开始
 
-[文档站](https://astrhub.github.io/qq-v2-sdk/zh/) · [示例](examples/)
+[文档站](https://qq-v2-sdk.astrhub.org/zh/) · [示例](examples/)
 
 设置环境变量 `QQ_APP_ID` 和 `QQ_APP_SECRET`，在 QQ 开放平台开通群聊 @ 事件。运行下面的脚本，然后在群里 @ 机器人。
 

@@ -14,7 +14,7 @@ pip install qq-v2-sdk
 
 ## Quickstart
 
-[Documentation](https://astrhub.github.io/qq-v2-sdk/) · [Examples](https://github.com/Astrhub/qq-v2-sdk/tree/main/examples/)
+[Documentation](https://qq-v2-sdk.astrhub.org/) · [Examples](https://github.com/Astrhub/qq-v2-sdk/tree/main/examples/)
 
 Set `QQ_APP_ID` and `QQ_APP_SECRET` in your environment. Enable group mentions in the QQ Bot developer console, then run this script and mention the bot in a group.
 
