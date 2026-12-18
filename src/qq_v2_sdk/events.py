@@ -2,6 +2,7 @@
 
 import asyncio
 import copy
+import inspect
 import json
 import math
 from dataclasses import dataclass
@@ -301,7 +302,7 @@ class EventBus:
             or not 0 < timeout <= 60
             or type(include_recovered) is not bool
             or callback is not None
-            and not asyncio.iscoroutinefunction(callback)
+            and not inspect.iscoroutinefunction(callback)
         ):
             raise V2Error(
                 "invalid_subscription",

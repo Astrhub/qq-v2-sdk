@@ -154,7 +154,7 @@ def openapi_base(environment):
     if environment == "sandbox":
         raise V2Error(
             "unsupported_environment",
-            "Current official sandbox routing is unconfirmed; no network request is allowed.",
+            "This SDK does not support the sandbox environment, so no request is sent.",
             status=501,
         )
     if environment != "production":
