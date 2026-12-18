@@ -9,7 +9,7 @@
 - 使用 Ed25519 验证 Webhook 回调签名。
 - 可以用 `Client` 注册事件回调，也可以在框架中直接使用 `QQAPI` 和 `HTTPTransport`。
 - 源码自带类型标注，包内包含供类型检查器识别的 `py.typed` 标记。
-- 用不可变的 `TransportConfig` 调整 HTTP 连接池、并发上限和超时。
+- 用不可变的 `TransportConfig` 调整 HTTP 连接池、并发上限、超时和可选的 HTTP(S) 代理。
 
 ## 安装
 

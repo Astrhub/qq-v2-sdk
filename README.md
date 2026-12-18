@@ -9,7 +9,7 @@
 - Ed25519 signature verification for incoming webhooks.
 - A high-level `Client` for event handlers and direct access to `QQAPI` and `HTTPTransport` for framework integrations.
 - Inline type hints and a `py.typed` marker for type checkers.
-- An immutable `TransportConfig` to tune HTTP connection pooling, concurrency limits and timeouts.
+- An immutable `TransportConfig` to tune HTTP connection pooling, concurrency limits, timeouts and an optional HTTP(S) proxy.
 
 ## Installation
 

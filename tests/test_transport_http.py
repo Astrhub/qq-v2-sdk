@@ -562,3 +562,88 @@ async def test_http_transport_applies_configured_concurrency(config):
         finally:
             release.set()
             await http.close()
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["socks5://127.0.0.1:1080", "http://", "http://127.0.0.1:65536"],
+)
+def test_transport_config_rejects_invalid_proxy(value):
+    with pytest.raises(ValueError):
+        TransportConfig(proxy=value)
+
+
+def test_transport_config_hides_proxy_from_repr():
+    config = TransportConfig(proxy="http://127.0.0.1:8080")
+    assert config.proxy == "http://127.0.0.1:8080"
+    assert TransportConfig().proxy is None
+    assert "proxy" not in repr(config)
+
+
+@pytest.fixture
+async def refused_proxy():
+    seen = []
+
+    async def reject(reader, writer):
+        try:
+            seen.append(await reader.readuntil(b"\r\n\r\n"))
+            writer.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+            await writer.drain()
+        finally:
+            writer.close()
+            await writer.wait_closed()
+
+    server = await asyncio.start_server(reject, "127.0.0.1", 0)
+    try:
+        yield f"http://127.0.0.1:{server.sockets[0].getsockname()[1]}", seen
+    finally:
+        server.close()
+        await server.wait_closed()
+
+
+async def test_proxy_used_by_http_and_upload_sessions(config, refused_proxy):
+    proxy, seen = refused_proxy
+    http = HTTPTransport(
+        config["identity"],
+        config["secret"],
+        transport_config=TransportConfig(proxy=proxy),
+        timeout=2,
+    )
+    http.start()
+    main = http.session
+    upload = http._get_upload_session()
+    try:
+        for session in (main, upload):
+            with pytest.raises(aiohttp.ClientHttpProxyError):
+                await asyncio.wait_for(session.get("https://127.0.0.1:1/"), 5)
+        assert len(seen) == 2
+        assert all(line.startswith(b"CONNECT 127.0.0.1:1 ") for line in seen)
+        assert upload is not main
+    finally:
+        await http.close()
+    assert main.closed and upload.closed
+
+
+async def test_close_closes_upload_session_when_main_close_raises(config):
+    class FailingClose(MappedSession):
+        async def close(self):
+            raise RuntimeError("main close failed")
+
+    def build_session():
+        return FailingClose("http://127.0.0.1:1")
+
+    http = HTTPTransport(
+        config["identity"],
+        config["secret"],
+        session_factory=build_session,
+    )
+    http.start()
+    main = http.session
+    upload = http._get_upload_session()
+    try:
+        with pytest.raises(RuntimeError, match="main close failed"):
+            await http.close()
+        assert upload.closed
+        assert not main.closed
+    finally:
+        await main.inner.close()

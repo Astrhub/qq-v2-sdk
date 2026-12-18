@@ -17,7 +17,6 @@ from ..media_types import (
     _DirectFileBody,
     media_url,
 )
-from ..transport.http import resolve_ssl_context
 from .messages import fields, segment
 
 FILE_TYPES = {"image": 1, "video": 2, "record": 3, "file": 4}
@@ -143,18 +142,11 @@ class NativeUploadHandle:
                 )
             url = self.parts[index - self.index_base]
             try:
-                async with (
-                    aiohttp.ClientSession(
-                        cookie_jar=aiohttp.DummyCookieJar(),
-                        timeout=aiohttp.ClientTimeout(total=30),
-                    ) as session,
-                    session.put(
-                        url,
-                        data=data,
-                        allow_redirects=False,
-                        ssl=resolve_ssl_context(self.view.http.ssl_context),
-                    ) as response,
-                ):
+                async with self.view.http._get_upload_session().put(
+                    url,
+                    data=data,
+                    allow_redirects=False,
+                ) as response:
                     if not 200 <= response.status < 300:
                         raise V2Error(
                             "upload_failed",

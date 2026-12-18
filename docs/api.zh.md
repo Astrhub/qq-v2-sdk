@@ -84,12 +84,17 @@ async def reply(client, event):
 - `GatewayGroup` 管理一组 WebSocket 连接。`IdentifyBudget` 负责并发建连频控（Identify 速率限制），`ShardIngress` 则记录各分片最近一次成功处理的事件序号。
 - `Webhook.handle(request)` 用原始请求体验签，分发事件后返回响应体和 HTTP 状态码。请将请求直接传入，不要预先读取或改写请求体。
 
-`Client`、`HTTPTransport` 和 `Webhook` 都可以通过 `transport_config` 参数接收不可变的 `TransportConfig`。`Client` 会把自己的配置传给由它创建的 HTTP 传输和 Webhook，两者共用同一份配置。连接池仅供出站 HTTP 使用，入站 Webhook 的并发上限各自独立。配置不合法时会在创建对象时抛出错误。
+`Client`、`HTTPTransport` 和 `Webhook` 都可以通过 `transport_config` 参数接收不可变的 `TransportConfig`。配置不合法时会在创建对象时抛出错误。`Client` 会把自己的配置传给由它创建的 HTTP 传输和 Webhook，两者共用同一份配置。连接池仅供出站 HTTP 使用，入站 Webhook 的并发上限各自独立。
+
+可选的 `proxy` 字段默认为 `None`，可填写 HTTP 或 HTTPS 代理地址，SDK 会把它用于自建的 Token、OpenAPI、WebSocket 和预签名上传连接。预签名上传不发送 QQ 凭据或 Cookie，也不跟随重定向；上传连接池独立于共享 HTTP 连接池，并复用它的 TLS 上下文和连接上限。WebSocket 连接使用传给 `GatewayGroup` 的 `ssl_context`，通过 `Client` 创建时两者共享同一个上下文。Webhook 入站请求不受 `proxy` 影响。
+
+自定义的 `session_factory` 和传入的 `ws_session` 由提供方自行配置代理和 TLS，`HTTPTransport` 仍会关闭 factory 创建的会话。
 
 | 字段 | 默认值 | 含义 |
 | --- | --- | --- |
 | `max_concurrency` | 6 | 同时进行的 HTTP 请求数。 |
 | `connector_limit` | 8 | 默认 HTTP 连接池的大小，必须大于 `max_concurrency`。 |
+| `proxy` | `None` | SDK 自建连接使用的 HTTP 或 HTTPS 代理地址。 |
 | `max_pending` | 32 | 排队中与进行中的请求总数，至少为 `max_concurrency`。 |
 | `webhook_max_concurrency` | 16 | Webhook 同时处理的 HTTP 回调数和独立在途任务数，两者分别受此上限限制。 |
 | `body_timeout` | 5.0 | 读取 Webhook 入站请求体的超时秒数。 |
@@ -98,9 +103,12 @@ async def reply(client, event):
 HTTP 请求自身的 `timeout` 保持不变。所有时长字段都必须是正的有限数值。
 
 ```python
-from qq_v2_sdk import TransportConfig
+from qq_v2_sdk import Client, TransportConfig
 
-transport = TransportConfig(max_concurrency=4, connector_limit=8)
+transport = TransportConfig(
+    max_concurrency=4, connector_limit=8, proxy="http://127.0.0.1:8080"
+)
+client = Client(app_id, app_secret, transport_config=transport)
 ```
 
 ::: qq_v2_sdk.transport

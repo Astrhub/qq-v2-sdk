@@ -124,6 +124,7 @@ class HTTPTransport:
         self.timeout, self.max_attempts = timeout, max_attempts
         self._factory = session_factory or self._make_session
         self.session = None
+        self._upload_session = None
         self._token = ""
         self._expires = 0
         self._refresh = None
@@ -144,7 +145,23 @@ class HTTPTransport:
             trust_env=False,
             cookie_jar=aiohttp.DummyCookieJar(),
             auto_decompress=False,
+            proxy=self.transport_config.proxy,
         )
+
+    def _get_upload_session(self) -> aiohttp.ClientSession:
+        self.check()
+        if self._upload_session is None:
+            self._upload_session = aiohttp.ClientSession(
+                connector=aiohttp.TCPConnector(
+                    ssl=resolve_ssl_context(self.ssl_context),
+                    limit=self.transport_config.connector_limit,
+                ),
+                cookie_jar=aiohttp.DummyCookieJar(),
+                trust_env=False,
+                timeout=aiohttp.ClientTimeout(total=30),
+                proxy=self.transport_config.proxy,
+            )
+        return self._upload_session
 
     def check(self) -> None:
         """Reject requests after shutdown or when the environment is unsupported."""
@@ -570,19 +587,28 @@ class HTTPTransport:
             self._token = self._secret = ""
             self._expires = 0
             self._refresh = None
-            if self.session is not None:
-                try:
-                    async with timeout(1):
-                        await self.session.close()
-                except asyncio.TimeoutError:
-                    raise V2Error(
-                        "http_cleanup_timeout",
-                        "HTTP session close deadline exceeded.",
-                        status=503,
-                    ) from None
+            try:
+                await self._close_session(self.session)
+            finally:
+                await self._close_session(self._upload_session)
         if any(not task.done() for task in pending):
             raise V2Error(
                 "http_cleanup_incomplete",
                 "Some HTTP callers did not stop within the deadline.",
                 status=503,
             )
+
+    @staticmethod
+    async def _close_session(session: aiohttp.ClientSession | None) -> None:
+        """Close one session within the cleanup deadline."""
+        if session is None or session.closed:
+            return
+        try:
+            async with timeout(1):
+                await session.close()
+        except asyncio.TimeoutError:
+            raise V2Error(
+                "http_cleanup_timeout",
+                "HTTP session close deadline exceeded.",
+                status=503,
+            ) from None
