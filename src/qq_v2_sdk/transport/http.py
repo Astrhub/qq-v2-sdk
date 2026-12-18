@@ -14,7 +14,7 @@ import aiohttp
 
 from .._timeout import timeout
 from ..errors import V2Error
-from ..media_types import FilePart
+from ..media_types import MAX_DIRECT_FILE_BYTES, FilePart, _DirectFileBody
 from ..protocol import (
     ONCE_RETRY_CODES,
     RequestSpec,
@@ -384,16 +384,19 @@ class HTTPTransport:
         url = spec.url
         validate_openapi_url(url, self.identity.robot.environment)
         if spec.json_body is not None:
+            direct_upload = isinstance(spec.json_body, _DirectFileBody)
+            limit = 1024 * 1024
+            if direct_upload:
+                limit += 4 * ((MAX_DIRECT_FILE_BYTES + 2) // 3)
             try:
-                if (
-                    len(json.dumps(spec.json_body, allow_nan=False).encode())
-                    > 1024 * 1024
-                ):
+                if len(json.dumps(spec.json_body, allow_nan=False)) > limit:
                     raise ValueError
             except (TypeError, ValueError):
-                raise V2Error(
-                    "invalid_request", "JSON must be finite and no larger than 1 MiB."
-                ) from None
+                if direct_upload:
+                    message = "Direct file upload JSON exceeds its size limit."
+                else:
+                    message = "JSON must be finite and no larger than 1 MiB."
+                raise V2Error("invalid_request", message) from None
         if len(self._active) >= 32:
             raise V2Error(
                 "request_capacity", "Too many outstanding QQ requests.", status=429

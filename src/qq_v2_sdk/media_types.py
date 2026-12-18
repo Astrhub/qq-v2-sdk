@@ -6,6 +6,12 @@ from urllib.parse import urlsplit
 
 from .errors import V2Error
 
+MAX_DIRECT_FILE_BYTES = 5 * 1024 * 1024
+
+
+class _DirectFileBody(dict[str, object]):
+    """Mark a validated direct file_data upload body for the transport size limit."""
+
 
 @dataclass(frozen=True)
 class MediaInput:

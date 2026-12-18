@@ -2,6 +2,12 @@
 
 本项目采用 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式和[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 未发布
+
+### 修复
+
+- 允许已校验且不超过 5 MiB 的 `file_data` 上传通过请求 JSON 大小检查。
+
 ## 0.1.0 - 2026-12-18
 
 ### 新增

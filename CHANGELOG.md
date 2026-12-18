@@ -2,6 +2,12 @@
 
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Fixed
+
+- Allow validated `file_data` uploads up to 5 MiB to pass the JSON request size check.
+
 ## 0.1.0 - 2026-12-18
 
 ### Added

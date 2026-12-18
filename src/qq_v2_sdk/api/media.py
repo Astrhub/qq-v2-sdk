@@ -11,7 +11,12 @@ import aiohttp
 
 from ..errors import V2Error
 from ..identifiers import child_operation_id, text_id
-from ..media_types import MediaInput, media_url
+from ..media_types import (
+    MAX_DIRECT_FILE_BYTES,
+    MediaInput,
+    _DirectFileBody,
+    media_url,
+)
 from ..transport.http import resolve_ssl_context
 from .messages import fields, segment
 
@@ -278,7 +283,7 @@ class NativeMediaMixin:
         if file_data is not None:
             if (
                 type(file_data) is not bytes
-                or not 1 <= len(file_data) <= 5 * 1024 * 1024
+                or not 1 <= len(file_data) <= MAX_DIRECT_FILE_BYTES
             ):
                 raise V2Error(
                     "invalid_media_input", "file_data must be 1..5242880 bytes."
@@ -301,6 +306,8 @@ class NativeMediaMixin:
             upload_id=upload_id,
             file_data=file_data,
         )
+        if file_data is not None:
+            body = _DirectFileBody(body)
         return await self._native_write(
             "POST", path, body, kind="upload_files", operation_id=operation_id
         )

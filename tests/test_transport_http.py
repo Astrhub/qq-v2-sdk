@@ -1,4 +1,5 @@
 import asyncio
+import base64
 from contextlib import asynccontextmanager
 from urllib.parse import urlsplit
 
@@ -422,3 +423,84 @@ async def test_native_tuwen_card_is_sent_and_invalid_bodies_stay_offline(config)
             assert len(calls) == 2
         finally:
             await http.close()
+
+
+async def test_direct_media_upload_allows_base64_payload_within_limit(config):
+    payload = bytes(range(256)) * 20480
+    uploaded = []
+
+    async def handler(request):
+        if request.path == "/app/getAppAccessToken":
+            return web.json_response(
+                {"access_token": "fixture-token", "expires_in": 7200}
+            )
+        body = await request.json()
+        assert body["file_type"] == 4
+        assert body["file_name"] == "fixture.bin"
+        assert body["srv_send_msg"] is False
+        assert base64.b64decode(body["file_data"]) == payload
+        uploaded.append(request.path)
+        return web.json_response({"file_info": "fixture-file", "ttl": 0})
+
+    async with upstream(handler) as base:
+        http = HTTPTransport(
+            config["identity"],
+            config["secret"],
+            session_factory=lambda: MappedSession(base),
+        )
+        api = QQAPI(http)
+        try:
+            group = await api.post_group_file(
+                "g", 4, file_name="fixture.bin", file_data=payload
+            )
+            c2c = await api.post_c2c_file(
+                "u", 4, file_name="fixture.bin", file_data=payload
+            )
+            assert uploaded == ["/v2/groups/g/files", "/v2/users/u/files"]
+            assert group == c2c == {"file_info": "fixture-file", "ttl": 0}
+            assert len(http.session.calls) == 3 and len(uploaded) == 2
+        finally:
+            await http.close()
+
+
+async def test_oversized_json_rejected_before_token_or_request(config):
+
+    def forbidden_session():
+        raise AssertionError("oversized JSON must be rejected before opening a session")
+
+    http = HTTPTransport(
+        config["identity"],
+        config["secret"],
+        session_factory=forbidden_session,
+    )
+    cases = [
+        ("/items", {"blob": "x" * (1024 * 1024 + 1)}),
+        ("/v2/groups/g/files", {"file_data": "A" * (2 * 1024 * 1024)}),
+        (
+            "/v2/users/u/files",
+            {
+                "file_type": 4,
+                "srv_send_msg": False,
+                "file_name": "big.bin",
+                "file_data": "A" * (7 * 1024 * 1024),
+            },
+        ),
+    ]
+    try:
+        for path, body in cases:
+            with pytest.raises(V2Error) as exc:
+                await http.request(spec(config, "POST", path, json_body=body))
+            assert exc.value.code == "invalid_request"
+            assert exc.value.phase == "not_sent"
+        api = QQAPI(http)
+        oversized = b"x" * (5 * 1024 * 1024 + 1)
+        for upload, target in (
+            (api.post_group_file, "g"),
+            (api.post_c2c_file, "u"),
+        ):
+            with pytest.raises(V2Error) as exc:
+                await upload(target, 4, file_name="big.bin", file_data=oversized)
+            assert exc.value.code == "invalid_media_input"
+        assert http.session is None and http._refresh is None
+    finally:
+        await http.close()
