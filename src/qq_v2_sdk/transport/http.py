@@ -226,7 +226,7 @@ class HTTPTransport:
         headers=None,
         json_body=None,
         multipart=None,
-        direct_body: bytes | None = None,
+        encoded_body: bytes | None = None,
     ):
         validate_openapi_url(url, self.identity.robot.environment)
         self.start()
@@ -235,17 +235,17 @@ class HTTPTransport:
             "headers": {"Accept-Encoding": "identity", **(headers or {})},
             "allow_redirects": False,
         }
-        if direct_body is not None:
-            kwargs["data"] = io.BytesIO(direct_body)
+        if encoded_body is not None:
+            kwargs["data"] = (
+                io.BytesIO(encoded_body)
+                if len(encoded_body) > 1024 * 1024
+                else encoded_body
+            )
             kwargs["headers"]["Content-Type"] = "application/json"
         elif json_body is not None:
             kwargs["json"] = json_body
         if multipart is not None:
             form = aiohttp.FormData()
-            if not isinstance(multipart, dict):
-                raise ValidationError(
-                    "invalid_request", "Multipart requires a finite mapping."
-                )
             total = 0
             for key, value in multipart.items():
                 if not isinstance(key, str) or not isinstance(
@@ -462,15 +462,24 @@ class HTTPTransport:
         url = spec.url
         validate_openapi_url(url, self.identity.robot.environment)
         direct_upload = isinstance(spec.json_body, _DirectFileBody)
+        encoded_body: bytes | None = None
         if spec.json_body is not None and not direct_upload:
             try:
-                if len(json.dumps(spec.json_body, allow_nan=False)) > 1024 * 1024:
+                encoded_body = json.dumps(spec.json_body, allow_nan=False).encode()
+                if len(encoded_body) > 1024 * 1024:
                     raise ValueError
             except (TypeError, ValueError):
                 raise ValidationError(
                     "invalid_request",
                     "JSON must be finite and no larger than 1 MiB.",
                 ) from None
+        multipart = spec.multipart
+        if multipart is not None:
+            if not isinstance(multipart, dict):
+                raise ValidationError(
+                    "invalid_request", "Multipart requires a finite mapping."
+                )
+            multipart = multipart.copy()
         if len(self._active) >= self.transport_config.max_pending:
             raise V2Error(
                 "request_capacity", "Too many outstanding QQ requests.", status=429
@@ -480,14 +489,13 @@ class HTTPTransport:
         request_phase = "not_sent"
         try:
             async with timeout(self.timeout * 5), self._slots:
-                direct_body = None
                 if direct_upload:
                     limit = 1024 * 1024 + 4 * ((MAX_DIRECT_FILE_BYTES + 2) // 3)
                     try:
-                        direct_body = json.dumps(
+                        encoded_body = json.dumps(
                             spec.json_body, allow_nan=False
                         ).encode()
-                        if len(direct_body) > limit:
+                        if len(encoded_body) > limit:
                             raise ValueError
                     except (TypeError, ValueError):
                         raise ValidationError(
@@ -513,9 +521,8 @@ class HTTPTransport:
                                 "Authorization": f"QQBot {token}",
                                 "X-Union-Appid": self.identity.robot.appid,
                             },
-                            json_body=None if direct_upload else spec.json_body,
-                            multipart=spec.multipart,
-                            direct_body=direct_body,
+                            encoded_body=encoded_body,
+                            multipart=multipart,
                         )
                         safe = self._safe_headers(headers)
                         # Retrying on error text alone could duplicate a successful write.

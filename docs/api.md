@@ -12,6 +12,8 @@
 
 `QQAPI` covers the endpoints and fields the SDK ships typed methods for. For any other QQ OpenAPI endpoint, call `QQAPI.request(method, path, *, params=None, json_body=None, multipart=None, operation_id=None)`. `method` is an uppercase HTTP method such as `GET` or `POST`, and `path` must be a QQ OpenAPI relative path starting with `/`. The call uses the same authentication, concurrency limits, timeouts and write semantics as the typed methods, and returns an `HTTPResult` with `data`, `status` and `trace_id`.
 
+The transport snapshots query parameters, ordinary JSON bodies and form fields before waiting for a request slot or token. It reuses them on a 401 retry. Keep each `FilePart` source readable until the request finishes.
+
 ```python
 from urllib.parse import quote
 

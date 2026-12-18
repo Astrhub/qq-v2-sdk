@@ -205,7 +205,7 @@ class NativeMessageMixin:
             method,
             path,
             params=params,
-            json_body=copy.deepcopy(body),
+            json_body=body,
             multipart=multipart,
         )
         try:

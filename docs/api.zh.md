@@ -76,7 +76,7 @@ async def reply(client, event):
 
 上例用 `msg_id` 指定要回复的消息。如果要发送多条回复，请为每条回复指定不同的 `msg_seq`。`operation_id` 仅用于追踪写入错误，应用仍需自行去重。上传媒体和发送图文卡片的示例见[快速开始](quickstart.md)。
 
-尚未封装成方法的 QQ OpenAPI 接口可以用 `QQAPI.request(method, path, *, params=None, json_body=None, multipart=None, operation_id=None)` 调用。`method` 使用大写的 HTTP 方法，`path` 必须以 `/` 开头，表示相对 QQ OpenAPI 的路径。调用时的鉴权、并发限制、超时和写入语义与其他方法一致，返回 `HTTPResult`。
+尚未封装成方法的 QQ OpenAPI 接口可以用 `QQAPI.request(method, path, *, params=None, json_body=None, multipart=None, operation_id=None)` 调用。`method` 使用大写的 HTTP 方法，`path` 必须以 `/` 开头，表示相对 QQ OpenAPI 的路径。调用时的鉴权、并发限制、超时和写入语义与其他方法一致，返回 `HTTPResult`。传输层会在等待并发名额或令牌之前保存查询参数、普通 JSON 请求体和表单字段的快照。收到 401 后重试时沿用这份快照。请求结束前，请确保 `FilePart` 引用的媒体仍可读取。
 
 ```python
 from urllib.parse import quote

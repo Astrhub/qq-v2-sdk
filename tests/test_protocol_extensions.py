@@ -166,3 +166,42 @@ async def test_raw_and_extra_conflicts_rejected_before_network(config):
         assert http.session is None and http._refresh is None
     finally:
         await http.close()
+
+
+@pytest.mark.parametrize("multipart", [False, True])
+async def test_raw_request_snapshots_fields_before_token_and_retry(config, multipart):
+    body = {"values": ["original"]}
+    form = {"text": "original", "file": b"original"}
+    params = {"key": ["a", "b"]}
+    sent = []
+    tokens = 0
+
+    async def handler(request):
+        nonlocal tokens
+        if request.path == "/app/getAppAccessToken":
+            tokens += 1
+            body["values"][0] = f"changed-{tokens}"
+            form.update(text="changed", file=b"changed")
+            params["key"].clear()
+            return web.json_response(
+                {"access_token": f"fixture-{tokens}", "expires_in": 7200}
+            )
+        if multipart:
+            data = await request.post()
+            value = (data["text"], data["file"].file.read())
+        else:
+            value = await request.json()
+        sent.append((request.query.getall("key"), value))
+        return web.Response(status=401 if len(sent) == 1 else 204)
+
+    async with upstream(handler) as base:
+        http, api = build_api(config, base)
+        try:
+            kwargs = {"multipart": form} if multipart else {"json_body": body}
+            await api.request("POST", "/future", params=params, **kwargs)
+        finally:
+            await http.close()
+
+    expected = ("original", b"original") if multipart else {"values": ["original"]}
+    assert tokens == 2
+    assert sent == [(["a", "b"], expected)] * 2
