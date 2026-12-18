@@ -1,4 +1,4 @@
-"""Native QQ messages and shared HTTP write validation."""
+"""Send, edit and recall messages with the QQ Bot API v2."""
 
 import copy
 import json
@@ -17,12 +17,12 @@ def segment(value: str) -> str:
 
 
 def fields(**values: object) -> dict:
-    """Copy supplied fields, omitting only values set to None."""
+    """Copy supplied fields, preserving zero and false values."""
     return {key: copy.deepcopy(value) for key, value in values.items() if value is not None}
 
 
 def source_fields(body: dict) -> dict:
-    """Validate exclusive reply sources and the optional message sequence."""
+    """Check that reply sources are exclusive and sequence numbers are positive."""
     if body.get("msg_id") is not None and body.get("event_id") is not None:
         raise V2Error("invalid_source", "msg_id and event_id are mutually exclusive.")
     if body.get("is_wakeup") is True and (body.get("msg_id") is not None or body.get("event_id") is not None):
@@ -38,7 +38,7 @@ def source_fields(body: dict) -> dict:
 
 
 def validate_response(kind: str, result: object) -> None:
-    """Reject malformed write receipts with an unknown outcome."""
+    """Treat malformed write receipts as unknown outcomes."""
     if kind == "create_dms":
         if not isinstance(result, dict) or not isinstance(result.get("guild_id"), str):
             raise V2Error("invalid_native_response", "QQ returned no usable DM guild ID.", phase="result_unknown", status=502)
@@ -63,6 +63,11 @@ def validate_response(kind: str, result: object) -> None:
 
 
 class NativeMessageMixin:
+    """Send and manage messages in groups, C2C chats and guilds.
+
+    A write with an unknown outcome is never retried automatically.
+    """
+
     async def _native_send(self, path, body, *, operation_id=None, file_image=None):
         source_fields(body)
         if file_image is None:
@@ -93,11 +98,13 @@ class NativeMessageMixin:
                                  media: dict | None = None, msg_id: str | None = None, msg_seq: int | None = None,
                                  event_id: str | None = None, markdown: dict | None = None, keyboard: dict | None = None,
                                  *, card: dict | None = None, operation_id: str | None = None) -> dict:
-        """Send a group message with an explicit QQ body.
+        """Send a group message or reply to a group event.
 
-        Use msg_id and a distinct msg_seq per reply, or supply event_id instead.
-        Set msg_type to 7 for media or 8 for a tuwen card. An operation_id
-        correlates errors and does not make a write idempotent.
+        For a passive reply, set `msg_id` to the incoming message ID and use a
+        distinct `msg_seq` for each reply; use `event_id` instead for event replies.
+
+        Args:
+            msg_type: Use 0 for text, 2 for Markdown, 7 for media or 8 for a tuwen card.
         """
         if type(msg_type) is not int or msg_type not in (0, 2, 7, 8):
             raise V2Error("invalid_message", "Group msg_type must be 0, 2, 7 or 8.")
@@ -122,8 +129,12 @@ class NativeMessageMixin:
                                card: dict | None = None, operation_id: str | None = None) -> dict:
         """Send a C2C message to a user OpenID.
 
-        Use the incoming message ID for a passive reply. Input notifications
-        use msg_type 6. A wakeup cannot reuse a passive source.
+        For passive replies, pass the incoming message ID as `msg_id` and give
+        each reply a distinct `msg_seq`.
+
+        Args:
+            msg_type: Use 6 for typing notifications, 7 for media or 8 for a tuwen card.
+            is_wakeup: Omit both `msg_id` and `event_id` for wakeup messages.
         """
         if type(msg_type) is not int or msg_type not in (0, 2, 6, 7, 8):
             raise V2Error("invalid_message", "C2C msg_type must be 0, 2, 6, 7 or 8.")
@@ -143,7 +154,10 @@ class NativeMessageMixin:
                                       msg_id: str | None = None, event_id: str | None = None, msg_seq: int | None = None,
                                       stream_msg_id: str | None = None, is_wakeup: bool | None = None,
                                       operation_id: str | None = None) -> dict:
-        """Write exactly one native fragment; partial streams are never restarted."""
+        """Send one fragment of a C2C stream.
+
+        Start at index 0 without `stream_msg_id` and supply it on every continuation.
+        """
         if type(index) is not int or index < 0 or type(input_state) is not int or input_state not in (1, 10):
             raise V2Error("invalid_stream", "Stream index or state is invalid.")
         if input_mode not in ("append", "replace") or content_type not in ("text", "markdown") or not isinstance(content_raw, str):
@@ -163,7 +177,10 @@ class NativeMessageMixin:
                            file_image: bytes | FilePart | None = None, msg_id: str | None = None,
                            event_id: str | None = None, markdown: dict | None = None, keyboard: dict | None = None, *,
                            operation_id: str | None = None) -> dict:
-        """Send a channel JSON body or one owned multipart image."""
+        """Send a channel message using an image URL or a multipart image, not both.
+
+        QQ requires an active WebSocket connection and permission to send in the channel.
+        """
         if image is not None:
             media_url(image)
         body = fields(content=content, embed=embed, ark=ark, message_reference=message_reference, image=image,
@@ -175,21 +192,21 @@ class NativeMessageMixin:
 
     async def post_keyboard_message(self, channel_id: str, keyboard: dict | None = None,
                                     markdown: dict | None = None, *, operation_id: str | None = None) -> dict:
-        """Send an explicit channel keyboard payload."""
+        """Send a keyboard to a channel while the bot is connected over WebSocket."""
         body = fields(keyboard=keyboard, markdown=markdown)
         return await self._native_send(
             f"/channels/{segment(channel_id)}/messages", body, operation_id=operation_id)
 
     async def on_interaction_result(self, interaction_id: str, code: int, *,
                                     operation_id: str | None = None) -> dict | None:
-        """Acknowledge one interaction with the QQ callback result code."""
+        """Acknowledge an interaction with a result code from 0 to 5."""
         if type(code) is not int or code not in range(6):
             raise V2Error("invalid_interaction_code", "Interaction result must be 0..5.")
         return await self._native_write("PUT", f"/interactions/{segment(interaction_id)}", {"code": code},
                                         kind="interaction", operation_id=operation_id)
 
     async def create_dms(self, guild_id: str, user_id: str, *, operation_id: str | None = None) -> dict:
-        """Create a DM conversation for one explicit shared-guild member."""
+        """Open a direct conversation with a member of a shared guild."""
         return await self._native_write("POST", "/users/@me/dms",
             {"recipient_id": text_id(user_id), "source_guild_id": text_id(guild_id)},
             kind="create_dms", operation_id=operation_id)
@@ -199,7 +216,10 @@ class NativeMessageMixin:
                        file_image: bytes | FilePart | None = None, msg_id: str | None = None, event_id: str | None = None,
                        markdown: dict | None = None, keyboard: dict | None = None,
                        *, operation_id: str | None = None) -> dict:
-        """Send into a known DM guild ID without inferring a user OpenID."""
+        """Send a direct message using the DM guild ID from `create_dms`.
+
+        Supply an image URL instead of a multipart upload.
+        """
         if file_image is not None:
             raise V2Error("unsupported_media", "DM supports documented image URLs, not local multipart images.")
         if image is not None:
@@ -210,18 +230,21 @@ class NativeMessageMixin:
 
     async def recall_group_message(self, group_openid: str, message_id: str, *,
                                    operation_id: str | None = None) -> dict | None:
-        """Recall an explicitly scoped group message."""
+        """Recall a group message by ID.
+
+        Only group administrators can recall messages from ordinary members.
+        """
         return await self._native_write("DELETE", f"/v2/groups/{segment(group_openid)}/messages/{segment(message_id)}",
                                         None, kind="recall_group_message", operation_id=operation_id)
 
     async def recall_c2c_message(self, openid: str, message_id: str, *, operation_id: str | None = None) -> dict | None:
-        """Recall an explicitly scoped C2C message."""
+        """Recall a C2C message by user OpenID and message ID."""
         return await self._native_write("DELETE", f"/v2/users/{segment(openid)}/messages/{segment(message_id)}",
                                         None, kind="recall_c2c_message", operation_id=operation_id)
 
     async def recall_message(self, channel_id: str, message_id: str, hidetip: bool = False,
                              *, operation_id: str | None = None) -> dict | None:
-        """Recall a channel message with the official hidetip switch."""
+        """Recall a channel message and optionally hide the recall notice."""
         if type(hidetip) is not bool:
             raise V2Error("invalid_params", "hidetip must be a boolean.")
         return await self._native_write("DELETE", f"/channels/{segment(channel_id)}/messages/{segment(message_id)}",
@@ -230,7 +253,7 @@ class NativeMessageMixin:
 
     async def recall_dms(self, guild_id: str, message_id: str, hidetip: bool = False,
                          *, operation_id: str | None = None) -> dict | None:
-        """Recall a DM message without guessing its original target."""
+        """Recall a direct message using the DM guild ID."""
         if type(hidetip) is not bool:
             raise V2Error("invalid_params", "hidetip must be a boolean.")
         return await self._native_write("DELETE", f"/dms/{segment(guild_id)}/messages/{segment(message_id)}",
@@ -240,7 +263,7 @@ class NativeMessageMixin:
     async def patch_guild_message(self, channel_id: str, patch_msg_id: str, msg_id: str | None = None,
                                   event_id: str | None = None, markdown: dict | None = None,
                                   keyboard: dict | None = None, *, operation_id: str | None = None) -> dict | None:
-        """Patch a channel message using the SDK 1.2.1 compatible endpoint."""
+        """Update the Markdown or keyboard of a channel message."""
         body = source_fields(fields(msg_id=msg_id, event_id=event_id, markdown=markdown, keyboard=keyboard))
         return await self._native_write("PATCH", f"/channels/{segment(channel_id)}/messages/{segment(patch_msg_id)}",
             body, kind="patch_guild_message", operation_id=operation_id)

@@ -1,4 +1,4 @@
-"""QQ media inputs, multipart fields and URL validation."""
+"""Describe media sources and validate upload URLs."""
 
 import inspect
 from dataclasses import dataclass, field
@@ -9,12 +9,15 @@ from .errors import V2Error
 
 @dataclass(frozen=True)
 class MediaInput:
+    """Pair a media source with its kind and display name."""
+
     kind: str
     value: object
     name: str = "upload"
     allow_file_fallback: bool = field(default=True, kw_only=True)
 
     def validate(self):
+        """Check the media kind, source and file name without reading the stream."""
         if not isinstance(self.kind, str) or self.kind not in {"image", "record", "video", "file"} or type(self.allow_file_fallback) is not bool:
             raise V2Error("invalid_media_input", "Unsupported media kind or local file fallback policy.")
         if isinstance(self.value, str):
@@ -32,12 +35,15 @@ class MediaInput:
 
 @dataclass(frozen=True)
 class FilePart:
+    """Represent a multipart field backed by a streaming media source."""
+
     blob: object
     name: str
     mime: str
     check: object = lambda: None
 
     def payload(self):
+        """Check access before yielding each chunk of the multipart body."""
         import aiohttp
 
         async def chunks():
@@ -50,6 +56,7 @@ class FilePart:
 
 
 def media_url(value, *, upload=False):
+    """Validate a media URL, requiring HTTPS and no fragment for presigned uploads."""
     try:
         if not isinstance(value, str) or not value or len(value.encode()) > 8192 or any(ord(c) <= 32 or ord(c) == 127 for c in value) or "\\" in value:
             raise ValueError

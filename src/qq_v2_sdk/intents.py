@@ -1,4 +1,4 @@
-"""Select QQ Gateway event families without hard-coded bit positions."""
+"""Select QQ event families for a WebSocket subscription."""
 
 from __future__ import annotations
 
@@ -25,26 +25,28 @@ def _flag(family: str) -> property:
 
 
 class Intents:
-    """Mutable QQ event flags. Bitwise operations return new selections.
+    """Choose which event families the gateway should deliver.
+
+    Set flags in place or use `|`, `&` and `~` to create new selections.
 
     Args:
-        value: Mask containing only bits defined in the SDK event catalog.
+        value: Use only bits defined in the QQ event catalog.
 
     Attributes:
-        guilds (bool): Guild and channel changes.
-        guild_members (bool): Guild membership changes.
-        guild_messages (bool): Guild message creation and deletion.
-        guild_message_reactions (bool): Reactions added or removed.
-        direct_message (bool): Guild direct messages.
-        open_forum_event (bool): Public forum threads, posts and replies.
-        audio_or_live_channel_member (bool): Voice and live channel attendance.
-        group_member_event (bool): Group membership changes and join requests.
-        group_and_c2c_event (bool): Group messages, C2C messages and bot relationship changes.
-        interaction (bool): Interactive callbacks.
-        message_audit (bool): Message audit decisions.
-        forums_event (bool): Forum activity and publication audits.
-        audio_action (bool): Audio playback and microphone events.
-        public_guild_messages (bool): Public guild mentions and deletions.
+        guilds: Guild and channel changes.
+        guild_members: Guild membership changes.
+        guild_messages: Guild message creation and deletion.
+        guild_message_reactions: Reactions added or removed.
+        direct_message: Guild direct messages.
+        open_forum_event: Public forum threads, posts and replies.
+        audio_or_live_channel_member: Voice and live channel attendance.
+        group_member_event: Group membership changes and join requests.
+        group_and_c2c_event: Group and C2C messages and changes to bot relationships.
+        interaction: Interactive callbacks.
+        message_audit: Message review decisions.
+        forums_event: Forum activity and publication reviews.
+        audio_action: Audio playback and microphone events.
+        public_guild_messages: Public guild mentions and deletions.
     """
 
     __slots__ = ("_value",)
@@ -71,28 +73,27 @@ class Intents:
 
     @classmethod
     def none(cls) -> Intents:
-        """Select no business events. READY and RESUMED need no bit."""
+        """Disable all optional events while still receiving READY and RESUMED."""
         return cls()
 
     @classmethod
     def default(cls) -> Intents:
-        """Select public guild messages, group and C2C messages, and interactions."""
+        """Subscribe to public guild messages, group and C2C events, and interactions."""
         return cls.from_events("AT_MESSAGE_CREATE", "GROUP_AT_MESSAGE_CREATE", "INTERACTION_CREATE")
 
     @classmethod
     def all(cls) -> Intents:
-        """Select all known families, including those requiring extra permissions."""
+        """Request every event family without granting additional permissions."""
         return cls(_ALL)
 
     @classmethod
     def from_events(cls, *event_names: str) -> Intents:
-        """Select the families containing the given QQ dispatch names.
+        """Select whole event families by case-insensitive dispatch name.
 
-        Args:
-            *event_names: Case-insensitive event names, not handler names.
+        Group and C2C messages share one bit, so selecting either subscribes to both.
 
         Raises:
-            ValueError: An event name is unknown.
+            ValueError: A name does not match a known QQ event.
         """
         mask = 0
         for name in event_names:

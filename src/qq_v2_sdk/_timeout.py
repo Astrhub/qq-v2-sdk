@@ -1,4 +1,4 @@
-"""Use aiohttp's timeout dependency on Python 3.10."""
+"""Provide async timeouts on Python 3.10 and later."""
 
 import sys
 

@@ -1,4 +1,4 @@
-"""Official raw-body Ed25519 verification for QQ callbacks."""
+"""Verify QQ Webhook signatures against the original request body."""
 
 import asyncio
 import hashlib
@@ -17,7 +17,7 @@ from ..protocol import ExpiringSet, RawEnvelope
 
 
 def signing_key(secret: str) -> Ed25519PrivateKey:
-    """Derive the callback signing key from the application secret."""
+    """Derive the Ed25519 key used for QQ Webhook verification."""
     seed = secret.encode("utf-8")
     if not seed:
         raise V2Error("missing_credentials", "Webhook signing secret is missing.")
@@ -25,7 +25,7 @@ def signing_key(secret: str) -> Ed25519PrivateKey:
 
 
 async def bounded_body(request: Request | StreamingRequest, limit: int = 1024 * 1024) -> bytes:
-    """Read an aiohttp or ASGI request without buffering an unbounded body."""
+    """Read the raw Webhook body within the byte limit and a five-second deadline."""
     try:
         length = request.headers.get("content-length")
         if length is not None and (int(length) < 0 or int(length) > limit):
@@ -46,11 +46,11 @@ async def bounded_body(request: Request | StreamingRequest, limit: int = 1024 * 
 
 
 class Webhook:
-    """Verify QQ callbacks, handle challenges and acknowledge accepted events."""
+    """Verify QQ Webhook requests and acknowledge accepted events."""
 
     def __init__(self, appid: str, secret: str, ingress: EventReceiver, *,
                  guard: Callable[[], None] = lambda: None, clock: Callable[[], float] = time.time) -> None:
-        """Bind the application ID, signing secret, receiver and callback clock."""
+        """Bind the Webhook to one application and its event receiver."""
         self.appid, self.ingress, self.guard, self.clock = appid, ingress, guard, clock
         self._key = signing_key(secret)
         self.replays = ExpiringSet(capacity=4096, ttl=300, clock=clock)
@@ -62,7 +62,7 @@ class Webhook:
 
     @property
     def online(self) -> bool:
-        """Return whether a signed callback succeeded in the last five minutes."""
+        """Check for an authenticated dispatch in the past five minutes."""
         return not self.stopped and self.last_authenticated is not None and self.clock() - self.last_authenticated < 300
 
     def _timestamp(self, value):
@@ -75,13 +75,13 @@ class Webhook:
             raise V2Error("stale_signature", "Signature timestamp is outside the accepted window.", status=401) from None
 
     async def handle(self, request: Request | StreamingRequest) -> tuple[dict, int]:
-        """Validate a challenge or deliver one authenticated event.
+        """Answer a Webhook challenge or deliver a verified event.
 
         Args:
-            request: Unconsumed aiohttp or ASGI request with the original body.
+            request: Preserve the original headers and body bytes for signature verification.
 
         Returns:
-            JSON response body and HTTP status for the callback route.
+            The response body and HTTP status to send back to QQ.
         """
         if self.stopped:
             return {"code": "service_stopped"}, 503
@@ -117,13 +117,13 @@ class Webhook:
                     raise V2Error("invalid_signature", "Callback signature is invalid.", status=401) from None
             self.guard()
             if is_challenge:
-                # Official op13 can be unsigned; answering it is NOT proof of QQ reachability.
+                # An unsigned opcode 13 challenge cannot establish Webhook reachability.
                 data = envelope.payload.get("d")
                 if not isinstance(data, dict) or not isinstance(data.get("plain_token"), str) or not 1 <= len(data["plain_token"]) <= 1024:
                     raise V2Error("invalid_challenge", "Invalid validation challenge.")
                 nonce = data["plain_token"]
                 if timestamp is None and signature is None and (not nonce.isascii() or any(not (c.isalnum() or c in "_-.") for c in nonce)):
-                    # An unsigned challenge must not become a signing oracle for a JSON dispatch body.
+                    # Reject JSON so an unsigned challenge cannot sign a dispatch payload.
                     raise V2Error("invalid_challenge", "Unsigned validation requires an opaque ASCII nonce.")
                 self._timestamp(data.get("event_ts"))
                 signed = self._key.sign((data["event_ts"] + data["plain_token"]).encode()).hex()
@@ -138,7 +138,7 @@ class Webhook:
                 self.guard()
                 self.replays.add(replay)
             self.last_authenticated = self.clock()
-            # HTTP receipt only; no interaction acknowledgement or command execution.
+            # QQ requires a separate response for interactions.
             return {"op": 12}, 200
         except asyncio.CancelledError:
             if self.stopped:
@@ -155,7 +155,7 @@ class Webhook:
             self.tasks.discard(task)
 
     def close(self) -> None:
-        """Stop accepting callbacks and cancel other active handlers."""
+        """Reject new callbacks and cancel other running handlers."""
         self.stopped = True
         self._key = None
         self.replays.items.clear()

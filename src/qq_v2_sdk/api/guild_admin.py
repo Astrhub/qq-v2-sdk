@@ -1,4 +1,4 @@
-"""Named guild, channel, role, permission and content mutations."""
+"""Manage guild members, channels, permissions and content."""
 
 from ..errors import V2Error
 from ..identifiers import text_id
@@ -7,14 +7,14 @@ from .messages import segment
 
 
 def patch_fields(fields: dict, allowed: set[str]) -> dict:
-    """Require at least one supported patch field."""
+    """Reject empty updates and unsupported fields."""
     if not fields or fields.keys() - allowed:
         raise V2Error("invalid_params", "Specify supported nonempty mutation fields.")
     return fields
 
 
 def mute_fields(end: str | None, seconds: str | None) -> dict:
-    """Validate absolute or relative mute times in seconds."""
+    """Encode an absolute mute deadline or duration in seconds."""
     if end is None and seconds is None:
         raise V2Error("invalid_mute", "Supply a mute end or relative seconds.")
     if any(not isinstance(value, str) or not value.isascii() or not value.isdecimal()
@@ -25,7 +25,7 @@ def mute_fields(end: str | None, seconds: str | None) -> dict:
 
 
 def role_fields(fields: dict) -> dict:
-    """Validate the role name, color and hoist fields."""
+    """Validate role names, colors and display flags."""
     patch_fields(fields, {"name", "color", "hoist"})
     if "name" in fields and (not isinstance(fields["name"], str) or not fields["name"]):
         raise V2Error("invalid_role", "A nonempty role name is required.")
@@ -37,7 +37,7 @@ def role_fields(fields: dict) -> dict:
 
 
 def permission_fields(add: str | int | None, remove: str | int | None) -> dict[str, str]:
-    """Convert permission masks to QQ decimal strings."""
+    """Encode permission changes as decimal masks."""
     if add is None and remove is None:
         raise V2Error("invalid_permission", "Supply at least one permission mask.")
     result = {}
@@ -52,7 +52,7 @@ def permission_fields(add: str | int | None, remove: str | int | None) -> dict[s
 
 
 def mute_batch_response(data: dict, requested: list[str]) -> None:
-    """Check batch mute receipts against the requested member IDs."""
+    """Report partial mute results without replaying the batch."""
     if not isinstance(data, dict) or not isinstance(data.get("user_ids"), list):
         raise V2Error("invalid_management_response", "QQ did not provide batch mute outcomes.", phase="result_unknown", status=502)
     completed = data["user_ids"]
@@ -65,9 +65,11 @@ def mute_batch_response(data: dict, requested: list[str]) -> None:
 
 
 class NativeGuildAdminMixin:
+    """Manage guild resources on behalf of the bot."""
+
     async def create_channel(self, guild_id: str, name: str, type: int, sub_type: int,
                              *, operation_id: str | None = None, **fields: object) -> dict:
-        """Create one channel with every documented optional field, including zero."""
+        """Create a channel as a private-domain bot with administrator permissions."""
         if (not isinstance(name, str) or not name or type is None or not isinstance(type, int) or isinstance(type, bool) or type < 0
                 or not isinstance(sub_type, int) or isinstance(sub_type, bool) or sub_type < 0):
             raise V2Error("invalid_channel", "Channel name, type and subtype are required.")
@@ -77,19 +79,22 @@ class NativeGuildAdminMixin:
             {"name": name, "type": type, "sub_type": sub_type, **fields}, kind="create_channel", operation_id=operation_id)
 
     async def update_channel(self, channel_id: str, *, operation_id: str | None = None, **fields: object) -> dict:
-        """Update only the official channel fields without truthy filtering."""
+        """Update selected channel fields as a private-domain bot with administrator permissions."""
         body = patch_fields(fields, {"name", "position", "parent_id", "private_type", "speak_permission"})
         return await self._native_write("PATCH", f"/channels/{segment(channel_id)}", body,
             kind="update_channel", operation_id=operation_id)
 
     async def delete_channel(self, channel_id: str, *, operation_id: str | None = None) -> dict | None:
-        """Delete one explicit channel."""
+        """Permanently delete a channel as a private-domain bot with administrator permissions."""
         return await self._native_write("DELETE", f"/channels/{segment(channel_id)}", None,
             kind="delete_channel", operation_id=operation_id)
 
     async def get_delete_member(self, guild_id: str, user_id: str, add_blacklist: bool = False,
                                 delete_history_msg_days: int = 0, *, operation_id: str | None = None) -> dict | None:
-        """Remove a guild member; the SDK's historical get name is a real DELETE."""
+        """Remove a guild member with an HTTP DELETE request.
+
+        Despite the name, this has the same effect as `delete_guild_member`.
+        """
         if type(add_blacklist) is not bool or type(delete_history_msg_days) is not int or delete_history_msg_days not in (0, -1, 3, 7, 15, 30):
             raise V2Error("invalid_member_removal", "Supply a boolean and a documented history day range.")
         return await self._native_write("DELETE", f"/guilds/{segment(guild_id)}/members/{segment(user_id)}",
@@ -98,32 +103,37 @@ class NativeGuildAdminMixin:
 
     async def delete_guild_member(self, guild_id: str, user_id: str, add_blacklist: bool = False,
                                   delete_history_msg_days: int = 0, *, operation_id: str | None = None) -> dict | None:
-        """Remove a guild member with optional blacklist and history settings."""
+        """Remove a non-admin member as a private-domain bot with administrator permissions.
+
+        Args:
+            delete_history_msg_days: Keep messages with 0, recall all with -1, or recall
+                the last 3, 7, 15 or 30 days.
+        """
         return await self.get_delete_member(guild_id, user_id, add_blacklist, delete_history_msg_days,
                                             operation_id=operation_id)
 
     async def mute_all(self, guild_id: str, mute_end_timestamp: str | None = None,
                        mute_seconds: str | None = None, *, operation_id: str | None = None) -> dict | None:
-        """Mute a guild with explicit absolute or relative seconds."""
+        """Mute the guild until a deadline or for a duration in seconds."""
         return await self._native_write("PATCH", f"/guilds/{segment(guild_id)}/mute",
             mute_fields(mute_end_timestamp, mute_seconds), kind="mute_all", operation_id=operation_id)
 
     async def cancel_mute_all(self, guild_id: str, *, operation_id: str | None = None) -> dict | None:
-        """Cancel guild-wide mute without touching another guild."""
+        """Lift the guild-wide mute."""
         return await self._native_write("PATCH", f"/guilds/{segment(guild_id)}/mute",
             {"mute_end_timestamp": "0", "mute_seconds": "0"}, kind="cancel_mute_all",
             operation_id=operation_id)
 
     async def mute_member(self, guild_id: str, user_id: str, mute_end_timestamp: str | None = None,
                           mute_seconds: str | None = None, *, operation_id: str | None = None) -> dict | None:
-        """Mute one guild member with a documented time value."""
+        """Mute one guild member until a deadline or for a duration in seconds."""
         return await self._native_write("PATCH", f"/guilds/{segment(guild_id)}/members/{segment(user_id)}/mute",
             mute_fields(mute_end_timestamp, mute_seconds), kind="mute_guild_member",
             operation_id=operation_id)
 
     async def mute_multi_member(self, guild_id: str, user_ids: list[str], mute_end_timestamp: str | None = None,
                                 mute_seconds: str | None = None, *, operation_id: str | None = None) -> dict | None:
-        """Mute an explicit bounded guild member list in one request."""
+        """Mute up to 5,000 guild members in one request."""
         body = {**mute_fields(mute_end_timestamp, mute_seconds), "user_ids": ids(user_ids, 5000)}
         return await self._native_write("PATCH", f"/guilds/{segment(guild_id)}/mute", body,
             kind="mute_multi_member", operation_id=operation_id,
@@ -131,38 +141,38 @@ class NativeGuildAdminMixin:
 
     async def cancel_mute_multi_member(self, guild_id: str, user_ids: list[str], *,
                                        operation_id: str | None = None) -> dict | None:
-        """Unmute explicit guild members without silently splitting the batch."""
+        """Lift mutes for up to 5,000 guild members in one request."""
         body = {"user_ids": ids(user_ids, 5000), "mute_end_timestamp": "0", "mute_seconds": "0"}
         return await self._native_write("PATCH", f"/guilds/{segment(guild_id)}/mute", body,
             kind="cancel_mute_multi_member", operation_id=operation_id,
             response_check=lambda data: mute_batch_response(data, body["user_ids"]))
 
     async def create_guild_role(self, guild_id: str, *, operation_id: str | None = None, **fields: object) -> dict:
-        """Create one guild role using official role fields."""
+        """Create a role with a name, color or display flag."""
         return await self._native_write("POST", f"/guilds/{segment(guild_id)}/roles", role_fields(fields),
             kind="create_guild_role", operation_id=operation_id)
 
     async def update_guild_role(self, guild_id: str, role_id: str, *, operation_id: str | None = None,
                                 **fields: object) -> dict:
-        """Modify one guild role with a complete explicit patch."""
+        """Change the supplied role fields and leave the others intact."""
         return await self._native_write("PATCH", f"/guilds/{segment(guild_id)}/roles/{segment(role_id)}", role_fields(fields),
             kind="update_guild_role", operation_id=operation_id)
 
     async def delete_guild_role(self, guild_id: str, role_id: str, *, operation_id: str | None = None) -> dict | None:
-        """Delete one explicit guild role."""
+        """Delete a role from the guild."""
         return await self._native_write("DELETE", f"/guilds/{segment(guild_id)}/roles/{segment(role_id)}", None,
             kind="delete_guild_role", operation_id=operation_id)
 
     async def create_guild_role_member(self, guild_id: str, role_id: str, user_id: str,
                                        channel_id: str | None = None, *, operation_id: str | None = None) -> dict | None:
-        """Bind a guild role, including an optional channel context."""
+        """Assign a guild role, specifying a channel for channel-scoped roles."""
         body = {"channel": {"id": text_id(channel_id)} if channel_id is not None else None}
         return await self._native_write("PUT", f"/guilds/{segment(guild_id)}/members/{segment(user_id)}/roles/{segment(role_id)}",
             body, kind="create_guild_role_member", operation_id=operation_id)
 
     async def delete_guild_role_member(self, guild_id: str, role_id: str, user_id: str,
                                        channel_id: str | None = None, *, operation_id: str | None = None) -> dict | None:
-        """Unbind a guild role without inferring a channel."""
+        """Revoke a guild role in the specified guild or channel."""
         body = {"channel": {"id": text_id(channel_id)} if channel_id is not None else None}
         return await self._native_write("DELETE", f"/guilds/{segment(guild_id)}/members/{segment(user_id)}/roles/{segment(role_id)}",
             body, kind="delete_guild_role_member", operation_id=operation_id)
@@ -170,20 +180,20 @@ class NativeGuildAdminMixin:
     async def update_channel_user_permissions(self, channel_id: str, user_id: str, add: int | str | None = None,
                                               remove: int | str | None = None, *,
                                               operation_id: str | None = None) -> dict | None:
-        """Update an explicit user's channel permission bitmap."""
+        """Grant or revoke channel permissions for a member using bitmasks."""
         return await self._native_write("PUT", f"/channels/{segment(channel_id)}/members/{segment(user_id)}/permissions",
             permission_fields(add, remove), kind="update_channel_user_permissions", operation_id=operation_id)
 
     async def update_channel_role_permissions(self, channel_id: str, role_id: str, add: int | str | None = None,
                                               remove: int | str | None = None, *,
                                               operation_id: str | None = None) -> dict | None:
-        """Update an explicit role's channel permission bitmap."""
+        """Grant or revoke channel permissions for a role using bitmasks."""
         return await self._native_write("PUT", f"/channels/{segment(channel_id)}/roles/{segment(role_id)}/permissions",
             permission_fields(add, remove), kind="update_channel_role_permissions", operation_id=operation_id)
 
     async def post_permission_demand(self, guild_id: str, channel_id: str, api_identify: dict, desc: str,
                                      *, operation_id: str | None = None) -> dict:
-        """Request the exact guild API authorization description and channel."""
+        """Request access to a guild API and explain why the bot needs it."""
         if not isinstance(api_identify, dict) or not api_identify or not isinstance(desc, str) or not desc:
             raise V2Error("invalid_permission", "API identity and nonempty purpose are required.")
         return await self._native_write("POST", f"/guilds/{segment(guild_id)}/api_permission/demand",
@@ -192,14 +202,14 @@ class NativeGuildAdminMixin:
 
     async def create_announce(self, guild_id: str, channel_id: str, message_id: str, *,
                               operation_id: str | None = None) -> dict:
-        """Set a message announcement in the specified guild."""
+        """Use a channel message as a guild announcement."""
         return await self._native_write("POST", f"/guilds/{segment(guild_id)}/announces",
             {"channel_id": text_id(channel_id), "message_id": text_id(message_id)}, kind="create_announce",
             operation_id=operation_id)
 
     async def create_recommend_announce(self, guild_id: str, announces_type: int,
                                         recommend_channels: list[dict], *, operation_id: str | None = None) -> dict:
-        """Replace only the explicitly supplied recommended channel list."""
+        """Recommend up to three channels in a guild announcement."""
         if type(announces_type) is not int or announces_type not in (0, 1) or not isinstance(recommend_channels, list) or len(recommend_channels) > 3:
             raise V2Error("invalid_announce", "Use a documented announcement type and at most three channels.")
         return await self._native_write("POST", f"/guilds/{segment(guild_id)}/announces",
@@ -208,7 +218,7 @@ class NativeGuildAdminMixin:
 
     async def delete_announce(self, guild_id: str, message_id: str = "all", *,
                               operation_id: str | None = None) -> dict | None:
-        """Delete an exact announcement ID or the official all marker."""
+        """Remove one announcement by message ID or all announcements by default."""
         return await self._native_write("DELETE", f"/guilds/{segment(guild_id)}/announces/{segment(message_id)}", None,
             kind="delete_announce", operation_id=operation_id)
 
@@ -224,7 +234,7 @@ class NativeGuildAdminMixin:
 
     async def put_reaction(self, channel_id: str, message_id: str, emoji_type: int,
                            emoji_id: str, *, operation_id: str | None = None) -> dict | None:
-        """Add an official channel reaction."""
+        """Add an emoji reaction to a channel message."""
         if type(emoji_type) is not int or emoji_type not in (1, 2):
             raise V2Error("invalid_emoji", "Emoji type must be 1 or 2.")
         return await self._native_write("PUT", f"/channels/{segment(channel_id)}/messages/{segment(message_id)}/reactions/{emoji_type}/{segment(emoji_id)}",
@@ -232,7 +242,7 @@ class NativeGuildAdminMixin:
 
     async def delete_reaction(self, channel_id: str, message_id: str, emoji_type: int,
                               emoji_id: str, *, operation_id: str | None = None) -> dict | None:
-        """Remove an official channel reaction."""
+        """Remove the bot's emoji reaction from a channel message."""
         if type(emoji_type) is not int or emoji_type not in (1, 2):
             raise V2Error("invalid_emoji", "Emoji type must be 1 or 2.")
         return await self._native_write("DELETE", f"/channels/{segment(channel_id)}/messages/{segment(message_id)}/reactions/{emoji_type}/{segment(emoji_id)}",
@@ -240,7 +250,7 @@ class NativeGuildAdminMixin:
 
     async def create_schedule(self, channel_id: str, name: str, start_timestamp: str, end_timestamp: str,
                               jump_channel_id: str, remind_type: int, *, operation_id: str | None = None) -> dict:
-        """Create a schedule with current official remind_type field."""
+        """Schedule a channel event using millisecond timestamps and reminder code 0 to 7."""
         return await self._native_write("POST", f"/channels/{segment(channel_id)}/schedules",
             {"schedule": self._schedule(name, start_timestamp, end_timestamp, jump_channel_id, remind_type)},
             kind="create_schedule", operation_id=operation_id)
@@ -248,7 +258,7 @@ class NativeGuildAdminMixin:
     async def update_schedule(self, channel_id: str, schedule_id: str, name: str, start_timestamp: str,
                               end_timestamp: str, jump_channel_id: str, remind_type: int,
                               *, operation_id: str | None = None) -> dict:
-        """Update a schedule without using the old SDK reminder_id alias."""
+        """Reschedule a channel event using millisecond timestamps and reminder code 0 to 7."""
         return await self._native_write("PATCH", f"/channels/{segment(channel_id)}/schedules/{segment(schedule_id)}",
             {"schedule": self._schedule(name, start_timestamp, end_timestamp, jump_channel_id, remind_type)},
             kind="update_schedule", operation_id=operation_id)
@@ -264,36 +274,36 @@ class NativeGuildAdminMixin:
                 "jump_channel_id": text_id(jump), "remind_type": str(remind)}
 
     async def delete_schedule(self, channel_id: str, schedule_id: str, *, operation_id: str | None = None) -> dict | None:
-        """Delete one schedule in its channel."""
+        """Remove a scheduled event from a channel."""
         return await self._native_write("DELETE", f"/channels/{segment(channel_id)}/schedules/{segment(schedule_id)}",
             None, kind="delete_schedule", operation_id=operation_id)
 
     async def update_audio(self, channel_id: str, audio_control: dict, *, operation_id: str | None = None) -> dict:
-        """Send one caller-supplied audio control payload."""
+        """Control channel playback with an audio URL, text or status."""
         if not isinstance(audio_control, dict) or audio_control.keys() - {"audio_url", "text", "status"} or not audio_control:
             raise V2Error("invalid_audio", "Use official audio_url, text and status fields.")
         return await self._native_write("POST", f"/channels/{segment(channel_id)}/audio", audio_control,
             kind="update_audio", operation_id=operation_id)
 
     async def on_microphone(self, channel_id: str, *, operation_id: str | None = None) -> dict:
-        """Put the bot on its audio channel microphone."""
+        """Enable the bot's microphone in an audio channel."""
         return await self._native_write("PUT", f"/channels/{segment(channel_id)}/mic", {},
             kind="on_microphone", operation_id=operation_id)
 
     async def off_microphone(self, channel_id: str, *, operation_id: str | None = None) -> dict:
-        """Remove the bot from its audio channel microphone."""
+        """Disable the bot's microphone in an audio channel."""
         return await self._native_write("DELETE", f"/channels/{segment(channel_id)}/mic", {},
             kind="off_microphone", operation_id=operation_id)
 
     async def post_thread(self, channel_id: str, title: str, content: str, format: int,
                           *, operation_id: str | None = None) -> dict:
-        """Publish one thread preserving the official format value and task response."""
+        """Publish a forum thread with a format code from 1 to 4."""
         if not isinstance(title, str) or not title or not isinstance(content, str) or type(format) is not int or format not in (1, 2, 3, 4):
             raise V2Error("invalid_thread", "Thread title, content and format 1..4 are required.")
         return await self._native_write("PUT", f"/channels/{segment(channel_id)}/threads",
             {"title": title, "content": content, "format": format}, kind="post_thread", operation_id=operation_id)
 
     async def delete_thread(self, channel_id: str, thread_id: str, *, operation_id: str | None = None) -> dict | None:
-        """Delete a thread explicitly in its channel."""
+        """Delete a forum thread from its channel."""
         return await self._native_write("DELETE", f"/channels/{segment(channel_id)}/threads/{segment(thread_id)}",
             None, kind="delete_thread", operation_id=operation_id)

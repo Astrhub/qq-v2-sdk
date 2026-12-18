@@ -1,4 +1,4 @@
-"""Async Python SDK for the QQ Bot API v2."""
+"""Build asynchronous bots with the QQ Bot API v2."""
 
 from importlib.metadata import PackageNotFoundError, version
 

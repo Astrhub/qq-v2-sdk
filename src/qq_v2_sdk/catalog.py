@@ -1,4 +1,4 @@
-"""Official dispatch names and observable SDK coverage groups."""
+"""Map QQ dispatch names to event families and WebSocket intent bits."""
 
 from .http_catalog import HTTP_TARGETS, Endpoint
 

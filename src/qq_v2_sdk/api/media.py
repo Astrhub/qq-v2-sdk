@@ -1,4 +1,4 @@
-"""QQ file APIs and explicit in-memory multipart uploads."""
+"""Upload group and C2C media directly or in parts."""
 
 import asyncio
 import base64
@@ -20,25 +20,28 @@ _UploadT = TypeVar("_UploadT", bound="NativeUploadHandle")
 
 
 def file_type(value: int) -> int:
-    """Validate a QQ file type code."""
+    """Require a QQ media type code from 1 to 4."""
     if type(value) is not int or value not in (1, 2, 3, 4):
         raise V2Error("invalid_media_type", "QQ file_type must be 1..4.")
     return value
 
 
 def filename(value: str) -> str:
-    """Validate a bounded file name without path separators."""
+    """Require a file name of at most 255 UTF-8 bytes without path separators."""
     if not isinstance(value, str) or not 1 <= len(value.encode()) <= 255 or any(c in value for c in "/\\") or any(ord(c) < 32 or ord(c) == 127 for c in value):
         raise V2Error("invalid_media_name", "Use a bounded filename without path separators.")
     return value
 
 
 class NativeUploadHandle:
-    """One QQ upload task with explicit PUT, confirmation and merge steps."""
+    """Manage a multipart upload from the first PUT through the final merge.
+
+    Use QQ's original part indices, which may start at 0 or 1.
+    """
 
     def __init__(self, view: "NativeMediaMixin", scene: str, target: str, file: MediaInput,
                  parent_id: str, response: dict) -> None:
-        """Bind an immutable byte source to the validated QQ upload plan."""
+        """Validate the server's part list against the local file size."""
         self.view, self.scene, self.target = view, scene, target
         self.file, self.parent_id = file, parent_id
         self.upload_id = text_id(response.get("upload_id"))
@@ -75,7 +78,10 @@ class NativeUploadHandle:
         return memoryview(self.file.value)[start:start + self.block]
 
     async def put_part(self, index: int) -> None:
-        """Upload a part without forwarding QQ credentials, cookies or redirects."""
+        """Upload one part to its presigned URL.
+
+        The PUT sends no QQ credentials or cookies and does not follow redirects.
+        """
         async with self._lock:
             data = self._part(index)
             if index in self.put_done:
@@ -100,7 +106,7 @@ class NativeUploadHandle:
                 raise
 
     async def finish_part(self, index: int) -> None:
-        """Confirm exactly the original server index after its PUT."""
+        """Confirm a successful PUT with its original index, size and MD5 checksum."""
         async with self._lock:
             data = self._part(index)
             if index not in self.put_done or index in self.finish_done:
@@ -115,7 +121,10 @@ class NativeUploadHandle:
                 raise
 
     async def complete(self, *, srv_send_msg: bool = False) -> dict:
-        """Merge a fully confirmed upload exactly once."""
+        """Merge all confirmed parts and close the handle even if the request fails.
+
+        Set `srv_send_msg` to ask QQ to send the file immediately.
+        """
         async with self._lock:
             if self.closed or len(self.finish_done) != len(self.parts):
                 raise V2Error("invalid_part_state", "All parts must be PUT and confirmed before merge.")
@@ -128,21 +137,27 @@ class NativeUploadHandle:
                 self.close()
 
     def close(self) -> None:
-        """Release references to the local bytes and presigned URLs."""
+        """Release the file contents and presigned URLs."""
         self.closed = True
         self.file = None
         self.parts = ()
 
     async def __aenter__(self: _UploadT) -> _UploadT:
-        """Return the active upload handle."""
+        """Use the upload handle within an async context."""
         return self
 
     async def __aexit__(self, *args: object) -> None:
-        """Close the handle even if a part failed."""
+        """Release upload resources even if a part failed."""
         self.close()
 
 
 class NativeMediaMixin:
+    """Upload media for a group or C2C conversation.
+
+    For direct uploads, supply `file_data` and `file_name`; use a URL or multipart
+    upload for files larger than 5 MiB.
+    """
+
     async def _native_file(self, scene, target, value, url, srv_send_msg, *, file_name=None,
                            upload_id=None, file_data=None, operation_id=None):
         file_type(value)
@@ -156,7 +171,6 @@ class NativeMediaMixin:
         if upload_id is not None:
             text_id(upload_id)
         if file_data is not None:
-            # Docs cap direct binary uploads at 5MB and require file_name; the wire field is base64 text.
             if type(file_data) is not bytes or not 1 <= len(file_data) <= 5 * 1024 * 1024:
                 raise V2Error("invalid_media_input", "file_data must be 1..5242880 bytes.")
             if file_name is None:
@@ -173,7 +187,10 @@ class NativeMediaMixin:
                               srv_send_msg: bool = False, *, file_name: str | None = None,
                               upload_id: str | None = None, file_data: bytes | None = None,
                               operation_id: str | None = None) -> dict:
-        """Upload QQ group media by URL, upload_id, or direct base64 bytes."""
+        """Upload group media using exactly one of `url`, `upload_id` or `file_data`.
+
+        Set `srv_send_msg` only if QQ should send the file immediately.
+        """
         return await self._native_file("group", group_openid, file_type, url, srv_send_msg,
                                        file_name=file_name, upload_id=upload_id, file_data=file_data,
                                        operation_id=operation_id)
@@ -182,7 +199,10 @@ class NativeMediaMixin:
                             srv_send_msg: bool = False, *, file_name: str | None = None,
                             upload_id: str | None = None, file_data: bytes | None = None,
                             operation_id: str | None = None) -> dict:
-        """Upload QQ C2C media by URL, upload_id, or direct base64 bytes."""
+        """Upload C2C media using exactly one of `url`, `upload_id` or `file_data`.
+
+        Set `srv_send_msg` only if QQ should send the file immediately.
+        """
         return await self._native_file("c2c", openid, file_type, url, srv_send_msg,
                                        file_name=file_name, upload_id=upload_id, file_data=file_data,
                                        operation_id=operation_id)
@@ -204,14 +224,20 @@ class NativeMediaMixin:
     async def post_group_upload_prepare(self, group_id: str, file_type: int, file_size: str,
                                         file_name: str, md5: str, sha1: str, md5_10m: str,
                                         *, operation_id: str | None = None) -> dict:
-        """Obtain a group upload task and transient presigned parts."""
+        """Request presigned upload URLs for a group file.
+
+        Compute `md5_10m` over the first 10,002,432 bytes or the entire file if smaller.
+        """
         return await self._native_prepare("group", group_id, file_type, file_size, file_name, md5, sha1, md5_10m,
                                           operation_id=operation_id)
 
     async def post_c2c_upload_prepare(self, user_id: str, file_type: int, file_size: str,
                                       file_name: str, md5: str, sha1: str, md5_10m: str,
                                       *, operation_id: str | None = None) -> dict:
-        """Obtain a C2C upload task and transient presigned parts."""
+        """Request presigned upload URLs for a C2C file.
+
+        Compute `md5_10m` over the first 10,002,432 bytes or the entire file if smaller.
+        """
         return await self._native_prepare("c2c", user_id, file_type, file_size, file_name, md5, sha1, md5_10m,
                                           operation_id=operation_id)
 
@@ -227,30 +253,28 @@ class NativeMediaMixin:
 
     async def post_group_upload_part_finish(self, group_id: str, upload_id: str, part_index: int,
                                             block_size: str, md5: str, *, operation_id: str | None = None) -> dict | None:
-        """Acknowledge one original group part index."""
+        """Confirm a group upload part using its original index and actual byte count."""
         return await self._native_part_finish("group", group_id, upload_id, part_index, block_size, md5,
                                               operation_id=operation_id)
 
     async def post_c2c_upload_part_finish(self, user_id: str, upload_id: str, part_index: int,
                                           block_size: str, md5: str, *, operation_id: str | None = None) -> dict | None:
-        """Acknowledge one original C2C part index."""
+        """Confirm a C2C upload part using its original index and actual byte count."""
         return await self._native_part_finish("c2c", user_id, upload_id, part_index, block_size, md5,
                                               operation_id=operation_id)
 
     async def begin_upload(self, scene: str, target: str, file: bytes, *, kind: str = "image", name: str = "upload",
                            operation_id: str | None = None) -> NativeUploadHandle:
-        """Prepare a multipart upload from immutable bytes.
+        """Prepare an in-memory upload for a group or C2C chat.
 
         Args:
-            scene: Either group or c2c.
-            target: Group or user OpenID in that scene.
-            file: Bytes to split using the server's block size.
-            kind: One of image, video, record or file.
-            name: Display name without a path.
-            operation_id: Parent ID for correlating the upload steps.
+            scene: Use `group` for a group OpenID or `c2c` for a user OpenID.
+            file: Supply up to 200,000,000 bytes, not a path or URL.
+            kind: Choose `image`, `video`, `record` or `file`.
+            operation_id: Derive related IDs for preparation, confirmation and merge.
 
         Returns:
-            A handle for part uploads, confirmations and final merge.
+            An upload handle that must be closed or used with `async with`.
         """
         if scene not in {"group", "c2c"} or not isinstance(file, bytes):
             raise V2Error("invalid_media_input", "Use group or c2c and supply bytes.")

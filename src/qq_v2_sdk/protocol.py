@@ -1,4 +1,4 @@
-"""QQ envelope, request, replay and response contracts."""
+"""Parse QQ events, build API requests and interpret responses."""
 
 import copy
 import json
@@ -13,6 +13,8 @@ from .identifiers import text_id
 
 @dataclass(frozen=True)
 class RobotKey:
+    """Identify a bot by application ID and environment."""
+
     appid: str
     environment: str = "production"
 
@@ -24,6 +26,8 @@ class RobotKey:
 
 @dataclass(frozen=True)
 class TransportIdentity:
+    """Bind a bot to its WebSocket intents and shard assignment."""
+
     robot: RobotKey
     intents: int = 0
     shard: tuple[int, int] = (0, 1)
@@ -43,6 +47,11 @@ class TransportIdentity:
 
 @dataclass(frozen=True)
 class RawEnvelope:
+    """Preserve the QQ payload and the connection details at receipt.
+
+    Use `message_id` for message replies and `event_id` for event replies.
+    """
+
     payload: dict
     received_at: float
     transport: str | None = None
@@ -52,6 +61,7 @@ class RawEnvelope:
 
     @classmethod
     def parse(cls, raw: bytes, *, now=None):
+        """Decode a QQ envelope of at most 1 MiB and validate its header fields."""
         if len(raw) > 1024 * 1024:
             raise V2Error("event_too_large", "Event exceeds 1 MiB.")
         try:
@@ -70,10 +80,12 @@ class RawEnvelope:
 
     @property
     def event_id(self):
+        """Return the outer event ID when QQ supplies one."""
         return self.payload.get("id")
 
     @property
     def message_id(self):
+        """Return the message ID from the body of a recognized chat event."""
         data = self.payload.get("d")
         return data.get("id") if isinstance(data, dict) and self.payload.get("t") in CHAT_EVENTS else None
 
@@ -89,6 +101,8 @@ CHAT_EVENTS = {
 
 
 class ExpiringSet:
+    """Track recently seen keys within a fixed capacity and lifetime."""
+
     def __init__(self, *, capacity=4096, ttl=300, clock=time.monotonic):
         if capacity < 1 or ttl <= 0:
             raise ValueError("capacity and ttl must be positive")
@@ -96,6 +110,7 @@ class ExpiringSet:
         self.items = OrderedDict()
 
     def contains(self, key):
+        """Check whether a key is still within its lifetime."""
         expiry = self.items.get(key)
         if expiry is None:
             return False
@@ -105,6 +120,7 @@ class ExpiringSet:
         return True
 
     def add(self, key):
+        """Refresh a key and evict the oldest entry if capacity is exceeded."""
         self.items[key] = self.clock() + self.ttl
         self.items.move_to_end(key)
         while len(self.items) > self.capacity:
@@ -112,6 +128,7 @@ class ExpiringSet:
 
 
 def avatar_url(robot: RobotKey, openid: str, size=100):
+    """Build an avatar URL for a bot-scoped OpenID at size 0, 100, 140 or 640."""
     text_id(openid)
     if type(size) is not int or size not in (0, 100, 140, 640):
         raise V2Error("invalid_size", "Avatar size must be 0, 100, 140 or 640.")
@@ -122,6 +139,7 @@ OPENAPI_BASE = "https://api.bot.qq.com"
 
 
 def openapi_base(environment):
+    """Return the QQ API origin or reject unsupported sandbox routing."""
     if environment == "sandbox":
         raise V2Error("unsupported_environment", "Current official sandbox routing is unconfirmed; no network request is allowed.", status=501)
     if environment != "production":
@@ -130,6 +148,7 @@ def openapi_base(environment):
 
 
 def validate_openapi_url(url, environment):
+    """Restrict authenticated requests to the QQ HTTPS origin."""
     base = urlsplit(openapi_base(environment))
     try:
         target = urlsplit(url)
@@ -143,6 +162,11 @@ def validate_openapi_url(url, environment):
 
 @dataclass(frozen=True)
 class RequestSpec:
+    """Describe one QQ API request relative to its environment.
+
+    Pass query parameters separately and choose either JSON or multipart data.
+    """
+
     environment: str
     method: str
     path: str
@@ -152,6 +176,7 @@ class RequestSpec:
 
     @property
     def url(self):
+        """Build the request URL after validating the path and body options."""
         base = openapi_base(self.environment)
         if not isinstance(self.path, str) or not self.path.startswith("/") or self.path.startswith("//") or any(x in self.path for x in "?#\\\r\n"):
             raise V2Error("invalid_request", "Only instance-local QQ API paths are allowed.")
@@ -171,6 +196,7 @@ ONCE_RETRY_CODES = {11242, 11252, 11263, 11281}
 
 
 def extract_trace_id(headers: dict, data=None, *, forbidden=()):
+    """Prefer the trace header and fall back to a checked response field."""
     candidate = headers.get("x-tps-trace-id")
     if not candidate and isinstance(data, dict):
         raw = data.get("trace_id")
@@ -180,6 +206,10 @@ def extract_trace_id(headers: dict, data=None, *, forbidden=()):
 
 
 def decode_response(status: int, body: bytes, headers: dict, *, phase="response_received", path=None, forbidden=()):
+    """Decode the QQ response and surface HTTP or business errors.
+
+    A nonzero QQ business code signals rejection even when HTTP reports success.
+    """
     headers = {k.lower(): v for k, v in headers.items()}
     try:
         data = json.loads(body) if body else None
@@ -203,9 +233,8 @@ def decode_response(status: int, body: bytes, headers: dict, *, phase="response_
             error_code, message = "qq_rate_limited", "QQ rate limited the request."
         else:
             error_code = "qq_api_error"
-            # Unmapped business codes pass through so a rejection can be looked up without a debugger.
+            # Keep unknown QQ codes searchable without exposing the response body.
             message = "QQ API rejected the request." if code is None else f"QQ API rejected the request (business code {code})."
-        # Do not echo untrusted bodies, URLs or tokens in error messages.
         error_status = status if status >= 400 else 502
         if error_code != "qq_api_error":
             error_status = 429

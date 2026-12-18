@@ -1,4 +1,4 @@
-"""One QQ connection lifecycle and dispatch path for async applications."""
+"""Connect a QQ bot and dispatch events to async handlers."""
 
 from __future__ import annotations
 
@@ -27,17 +27,15 @@ _HANDLERS = {name: f"on_{name.lower()}" for name in EVENT_NAMES}
 
 
 class Client:
-    """Manage QQ HTTP calls, WebSocket shards and an optional Webhook.
+    """Manage HTTP, WebSocket and Webhook resources for one bot.
 
     Args:
-        app_id: QQ application ID as a string.
-        app_secret: Application secret for HTTP and callback verification.
-        intents: WebSocket subscriptions, copied at construction. Defaults to Intents.default().
-        shard_mode: Use QQ's shard count or one manually assigned shard.
-        shard: Zero-based index and total count in manual mode.
-        max_auto_shards: Reject larger automatic shard groups before connecting.
-        ssl_context: TLS configuration shared by HTTP and WebSocket connections.
-        environment: QQ API environment for this application.
+        intents: Choose subscriptions before creating the client; it copies the mask.
+        shard_mode: Use `auto` for QQ's recommendation or `manual` for one shard.
+        shard: Supply the zero-based index and total count in manual mode.
+        max_auto_shards: Refuse the entire group if QQ recommends more shards.
+        ssl_context: Share TLS settings between HTTP and WebSocket connections.
+        environment: Use `production`; the SDK rejects sandbox requests.
     """
 
     def __init__(
@@ -67,22 +65,19 @@ class Client:
 
     @property
     def http(self) -> HTTPTransport:
-        """Return the HTTP transport owned by this client."""
+        """Access the HTTP transport managed by this client."""
         return self._http
 
     @property
     def api(self) -> QQAPI:
-        """Return the named QQ endpoints bound to this client's transport."""
+        """Call QQ endpoints through the shared HTTP connection pool."""
         return self._api
 
     def event(self, handler: _Handler) -> _Handler:
-        """Register an async handler, replacing the same method on this instance.
+        """Register an async handler for a QQ dispatch.
 
-        Args:
-            handler: Coroutine named on_<event_lower> accepting one RawEnvelope.
-
-        Returns:
-            The original function, so it remains callable after decoration.
+        Name the handler after the event, such as `on_ready` for `READY`.
+        It receives one `RawEnvelope` and overrides the matching method on this instance.
         """
         if not inspect.iscoroutinefunction(handler):
             raise TypeError("Event handlers must be async functions")
@@ -92,10 +87,9 @@ class Client:
         return handler
 
     async def accept(self, envelope: RawEnvelope) -> None:
-        """Await the registered handler before the transport acknowledges delivery.
+        """Wait for the handler to finish before acknowledging delivery.
 
-        Args:
-            envelope: Original QQ dispatch. Unknown and unhandled events are ignored.
+        Ignore events without a registered handler or matching subclass method.
         """
         self._check_open()
         if envelope.payload.get("op") != 0:
@@ -118,14 +112,14 @@ class Client:
             raise RuntimeError("Client is closed")
 
     def create_webhook(self) -> Webhook:
-        """Return the client's shared callback verifier without opening a WebSocket."""
+        """Return the shared Webhook without opening a WebSocket connection."""
         self._check_open()
         if self._webhook is None:
             self._webhook = Webhook(self._http.identity.robot.appid, self._secret, self)
         return self._webhook
 
     async def __aenter__(self: _ClientT) -> _ClientT:
-        """Open HTTP without starting the WebSocket gateway."""
+        """Open the HTTP pool without starting the WebSocket gateway."""
         self._check_open()
         self._http.start()
         return self
@@ -133,11 +127,11 @@ class Client:
     async def __aexit__(
         self, exc_type: type[BaseException] | None, exc: BaseException | None, tb: TracebackType | None,
     ) -> None:
-        """Release all owned resources on context exit."""
+        """Close the client when the context exits."""
         await self.close()
 
     async def start(self) -> None:
-        """Run the gateway until closed, cancelled or stopped by a terminal error."""
+        """Run the WebSocket gateway until shutdown, cancellation or a terminal failure."""
         self._check_open()
         if self._runner is not None:
             raise RuntimeError("Client is already running")
@@ -151,7 +145,7 @@ class Client:
             await self.close()
 
     async def close(self) -> None:
-        """Stop callbacks, gateway tasks and HTTP. Closing again is safe."""
+        """Stop the Webhook and gateway and close the HTTP pool."""
         self._closed = True
         self._secret = ""
         runner = self._runner
@@ -169,7 +163,10 @@ class Client:
                         await asyncio.wait({runner})
 
     def run(self) -> None:
-        """Run the client in a new event loop. Use start() in an existing loop."""
+        """Run the client in a new event loop.
+
+        Use `await client.start()` if an event loop is already running.
+        """
         try:
             asyncio.get_running_loop()
         except RuntimeError:

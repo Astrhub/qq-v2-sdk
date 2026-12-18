@@ -1,4 +1,4 @@
-"""Validate opaque string identifiers."""
+"""Validate opaque QQ identifiers and derive operation IDs."""
 
 import hashlib
 
@@ -6,13 +6,14 @@ from .errors import V2Error
 
 
 def text_id(value):
+    """Require a nonempty ID of at most 512 characters without control characters."""
     if not isinstance(value, str) or not value or len(value) > 512 or any(ord(c) < 32 for c in value):
         raise V2Error("invalid_id", "Expected a nonempty string identifier.")
     return value
 
 
 def child_operation_id(parent, suffix):
-    """Derive a bounded deterministic child without changing existing short IDs."""
+    """Append the step name, hashing the pair if the ID would exceed 512 characters."""
     parent = text_id(parent)
     child = parent + ":" + suffix
     if len(child) <= 512:

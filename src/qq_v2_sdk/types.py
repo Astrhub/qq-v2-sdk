@@ -1,4 +1,4 @@
-"""Public SDK data shapes without host dependencies."""
+"""Define call options and profile metadata."""
 
 from dataclasses import dataclass
 from typing import Any, Literal, TypedDict
@@ -6,6 +6,8 @@ from typing import Any, Literal, TypedDict
 
 @dataclass(frozen=True)
 class CallOptions:
+    """Attach a default operation ID and owner to an API view."""
+
     operation_id: str | None = None
     owner: object | None = None
 
@@ -27,4 +29,6 @@ class _ProfileFields(TypedDict):
 
 
 class ProfileResult(_ProfileFields, total=False):
+    """Report profile fields, freshness and any error from the last refresh."""
+
     refresh_error: str

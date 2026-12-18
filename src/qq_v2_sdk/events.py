@@ -1,4 +1,4 @@
-"""Bounded, read-only live observations."""
+"""Deliver read-only QQ events to independent subscribers."""
 
 import asyncio
 import copy
@@ -15,6 +15,7 @@ from .event_types import SHAPES, TypedNotice, invalid_fields, missing_fields
 
 
 def validate_event(payload):
+    """Reject unsupported values and events that exceed nesting or size limits."""
     if not isinstance(payload, dict):
         raise V2Error("invalid_sdk_event", "SDK dispatch must be an object.")
     pending, count = [(payload, 0)], 0
@@ -34,6 +35,7 @@ def validate_event(payload):
 
 
 def freeze(value):
+    """Make nested event mappings and sequences read-only."""
     if isinstance(value, dict):
         return MappingProxyType({key: freeze(item) for key, item in value.items()})
     if isinstance(value, list):
@@ -43,6 +45,8 @@ def freeze(value):
 
 @dataclass(frozen=True)
 class EventContext:
+    """Record where and when an event arrived and whether it was recovered."""
+
     platform_id: str
     appid: str
     environment: str
@@ -58,7 +62,7 @@ class EventContext:
 
 
 class NativeEvent:
-    """A frozen view; raw() returns a detached, writable copy."""
+    """Expose a read-only event payload with routing and validation details."""
 
     def __init__(self, payload: dict, context: EventContext, client: Any = None, reply_context: Any = None, diagnostic=None):
         validate_event(payload)
@@ -83,11 +87,12 @@ class NativeEvent:
         self.schema_valid = self.known and not self.schema_missing and not self.schema_invalid
     @property
     def payload(self):
+        """Access the original fields without copying or mutating them."""
         return self._payload
 
     @property
     def typed(self) -> TypedNotice | None:
-        """Return a detached typed dispatch only when documented shape checks pass."""
+        """Return a detached dispatch if its fields pass validation, or None otherwise."""
         if not self.schema_valid:
             return None
         payload = self.raw()
@@ -95,6 +100,7 @@ class NativeEvent:
 
 
     def raw(self):
+        """Copy the entire payload into mutable mappings and lists."""
         return copy.deepcopy(self._thaw(self._payload))
 
     @staticmethod
@@ -110,6 +116,8 @@ _STOP = object()
 
 
 class Subscription:
+    """Consume matching events through a callback or an async iterator."""
+
     def __init__(self, bus, names, callback, owner, capacity, timeout, include_recovered):
         self.bus, self.names, self.callback, self.owner = bus, frozenset(names), callback, owner
         self.queue = asyncio.Queue(maxsize=capacity)
@@ -159,11 +167,13 @@ class Subscription:
             self.bus.gaps += 1
 
     async def close(self):
+        """Discard queued events and stop the subscription worker."""
         self._stop()
         if self.task and self.task is not asyncio.current_task():
             await asyncio.gather(self.task, return_exceptions=True)
 
     async def __aiter__(self):
+        """Yield queued events until the stream closes."""
         if self.callback:
             raise V2Error("invalid_subscription", "Callback subscriptions are not event streams.")
         try:
@@ -181,7 +191,11 @@ class Subscription:
 
 
 class EventBus:
-    """Instance-scoped, bounded real-time subscriber delivery."""
+    """Distribute live events without waiting for individual subscribers.
+
+    A full queue or exhausted byte budget closes the affected subscription
+    with `subscription_gap` instead of silently dropping an event.
+    """
 
     def __init__(self, guard=lambda: None, *, owner_guard=lambda owner: None, capacity=32, max_bytes=16 * 1024 * 1024, progress=None):
         self.guard, self.owner_guard, self._progress = guard, owner_guard, progress
@@ -193,6 +207,7 @@ class EventBus:
         self.closed = False
 
     def progress(self, receipt):
+        """Look up receipt progress using the configured provider."""
         self.guard()
         if self.closed:
             raise V2Error("service_stopped", "SDK observer is closed.", status=503)
@@ -202,6 +217,12 @@ class EventBus:
 
 
     def subscribe(self, names, *, callback=None, owner, capacity=64, timeout=5, include_recovered=False):
+        """Subscribe to matching events for one owner.
+
+        Use `*` for all live events and `include_recovered` for restored events.
+        Omit `callback` to iterate with `async for`. Set `capacity` to 1 through 64
+        events and `timeout` to a positive value of at most 60 seconds.
+        """
         self.guard()
         if self.closed:
             raise V2Error("service_stopped", "SDK observer is closed.", status=503)
@@ -220,9 +241,14 @@ class EventBus:
         return sub
 
     def stream(self, names, *, owner, include_recovered=False):
+        """Subscribe to an async stream of matching events."""
         return self.subscribe(names, owner=owner, include_recovered=include_recovered)
 
     def publish(self, event, *, raw_only=False):
+        """Queue an event for matching subscribers.
+
+        Set `raw_only` to restrict delivery to wildcard subscriptions.
+        """
         self.guard()
         if self.closed:
             return
@@ -246,21 +272,25 @@ class EventBus:
             self.queued_bytes += size
 
     def close_owner(self, owner):
+        """Stop all subscriptions belonging to the given owner."""
         for sub in tuple(self.subscriptions):
             if sub.owner is owner:
                 sub._stop()
 
     def invalidate(self):
+        """Stop accepting events and cancel subscriptions without waiting for workers."""
         self.closed = True
         for sub in tuple(self.subscriptions):
             sub._stop()
 
 
     def diagnostics(self):
+        """Report subscriber counts, queue usage, delivery gaps and callback failures."""
         return {"subscriptions": len(self.subscriptions), "queued_bytes": self.queued_bytes,
                 "gaps": self.gaps, "failures": self.failures}
 
     async def close(self):
+        """Stop delivery and wait for active subscription workers to exit."""
         self.closed = True
         tasks = [sub.task for sub in self.subscriptions if sub.task]
         for sub in tuple(self.subscriptions):

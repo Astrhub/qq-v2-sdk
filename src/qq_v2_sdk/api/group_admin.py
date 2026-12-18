@@ -1,4 +1,4 @@
-"""Explicit group and robot-level QQ mutations without implicit member lookups."""
+"""Manage QQ groups and bot-wide join policies."""
 
 from datetime import datetime
 
@@ -8,7 +8,7 @@ from .messages import segment
 
 
 def ids(values: list[str], limit: int = 20, *, numbers: bool = False) -> list[str]:
-    """Validate a bounded list of distinct identifiers or decimal QQ numbers."""
+    """Require distinct IDs within the batch limit."""
     if not isinstance(values, list) or not 1 <= len(values) <= limit:
         raise V2Error("invalid_members", f"Supply 1..{limit} explicit identifiers.")
     normalized = [text_id(value) for value in values]
@@ -31,13 +31,13 @@ def timestamp(value: str) -> str:
 
 
 def removal_result(data: dict) -> None:
-    """Check that QQ explicitly confirmed member removal."""
+    """Require QQ to confirm member removal."""
     if not isinstance(data, dict) or data.get("remove_members_result") != "success":
         raise V2Error("invalid_management_response", "QQ did not confirm group removal.", status=502, phase="result_unknown")
 
 
 def partial_blacklist(data: dict, members: list[str]) -> None:
-    """Report failed and successful members separately for partial changes."""
+    """Separate failed blacklist changes from confirmed changes."""
     if not isinstance(data, dict) or not isinstance(data.get("fail_openids"), list):
         raise V2Error("invalid_management_response", "QQ blacklist outcome is incomplete.", status=502, phase="result_unknown")
     failed = data["fail_openids"]
@@ -49,7 +49,7 @@ def partial_blacklist(data: dict, members: list[str]) -> None:
 
 
 def strategy_groups(openids: list[str] | None, group_ids: list[int] | None) -> dict:
-    """Build a strategy target using one group identifier format."""
+    """Select groups by OpenID or QQ number, never both."""
     if (openids is None) == (group_ids is None):
         raise V2Error("invalid_groups", "Supply group OpenIDs or QQ group numbers, never both.")
     if openids is not None:
@@ -62,8 +62,10 @@ def strategy_groups(openids: list[str] | None, group_ids: list[int] | None) -> d
 
 
 class NativeGroupAdminMixin:
+    """Apply group moderation and membership policies."""
+
     async def generate_url_link(self, callback_data: str = "", *, operation_id: str | None = None) -> dict:
-        """Create a QQ share URL without persisting the returned URL."""
+        """Create a share link with up to 32 characters of callback data."""
         if not isinstance(callback_data, str) or len(callback_data) > 32:
             raise V2Error("invalid_callback_data", "Share callback data is at most 32 characters.")
         return await self._native_write("POST", "/v2/generate_url_link", {"callback_data": callback_data},
@@ -71,7 +73,10 @@ class NativeGroupAdminMixin:
 
     async def set_group_restrict_chat_setting(self, group_openid: str, members: list[dict], *,
                                               operation_id: str | None = None) -> dict | None:
-        """Apply at most twenty explicit mute changes, without requiring member GET permission."""
+        """Apply up to 20 mute changes as a group administrator.
+
+        Only ordinary members can be muted, for at most 30 days.
+        """
         if not isinstance(members, list) or not 1 <= len(members) <= 20:
             raise V2Error("invalid_members", "Mute at most 20 explicit members.")
         normalized = []
@@ -91,7 +96,10 @@ class NativeGroupAdminMixin:
 
     async def batch_remove_group_members(self, group_openid: str, member_openids: list[str],
                                          *, operation_id: str | None = None) -> dict:
-        """Remove at most twenty members in one QQ call; a blacklist change is a separate request."""
+        """Remove up to 20 members without adding them to the blacklist.
+
+        The group owner must authorize the bot to remove members.
+        """
         members = ids(member_openids)
         return await self._native_write("POST", f"/v2/groups/{segment(group_openid)}/batch_remove_members",
             {"member_openids": members},
@@ -100,7 +108,10 @@ class NativeGroupAdminMixin:
 
     async def set_group_member_blacklist(self, group_openid: str, op: str, member_openids: list[str],
                                          *, operation_id: str | None = None) -> dict:
-        """Change an explicit group blacklist without kicking members first."""
+        """Add or remove up to 20 group blacklist entries (invitation only).
+
+        Check `details` on partial failure before retrying individual changes.
+        """
         if op not in ("add", "del"):
             raise V2Error("invalid_operation", "Blacklist action must be add or del.")
         members = ids(member_openids)
@@ -111,7 +122,10 @@ class NativeGroupAdminMixin:
                                          join_request_id: str | None = None, reject_reason: str | None = None,
                                          add_to_member_blacklist: bool | None = None, *,
                                          operation_id: str | None = None) -> dict | None:
-        """Submit the official approval fields without inventing an application flag."""
+        """Approve or decline a join request as a group administrator.
+
+        Only a decline can include a rejection reason or a blacklist request.
+        """
         if op not in ("approve", "decline") or (op == "approve" and (reject_reason is not None or add_to_member_blacklist is not None)):
             raise V2Error("invalid_approval", "Only decline accepts a rejection reason or blacklist flag.")
         if join_request_id is not None:
@@ -130,7 +144,10 @@ class NativeGroupAdminMixin:
                                             group_ids: list[int] | None = None, is_enable: str = "on",
                                             expire_at: str | None = None, remark: str | None = None,
                                             operation_id: str | None = None) -> dict:
-        """Create a robot-level strategy with explicitly supplied group identifiers."""
+        """Create a join policy for up to 100 groups by OpenID or QQ number.
+
+        The policy applies only where the bot is a group administrator.
+        """
         body = strategy_groups(group_openids, group_ids)
         if is_enable not in ("on", "off") or remark is not None and (not isinstance(remark, str) or len(remark) > 255):
             raise V2Error("invalid_strategy", "Strategy enable state or remark is invalid.")
@@ -145,7 +162,7 @@ class NativeGroupAdminMixin:
     async def update_join_approval_strategy(self, strategy_id: str, *, is_enable: str | None = None,
                                             expire_at: str | None = None, group_action: dict | None = None,
                                             remark: str | None = None, operation_id: str | None = None) -> dict | None:
-        """Update a strategy with explicit, single-form group actions."""
+        """Update a join policy or change which groups it covers."""
         body = {}
         if is_enable is not None:
             if is_enable not in ("on", "off"):
@@ -168,18 +185,18 @@ class NativeGroupAdminMixin:
                                         body, kind="update_join_strategy", operation_id=operation_id)
 
     async def delete_join_approval_strategy(self, strategy_id: str, *, operation_id: str | None = None) -> dict | None:
-        """Delete an explicit robot-level strategy."""
+        """Delete a join policy by its bot-wide strategy ID."""
         return await self._native_write("DELETE", f"/v2/groups/join_approval_strategy/{segment(strategy_id)}",
                                         None, kind="delete_join_strategy", operation_id=operation_id)
 
     async def execute_join_approval_strategy(self, strategy_id: str, *, operation_id: str | None = None) -> dict | None:
-        """Trigger one strategy evaluation."""
+        """Check pending requests in every group covered by the policy."""
         return await self._native_write("POST", f"/v2/groups/join_approval_strategy/{segment(strategy_id)}/execute",
                                         {}, kind="execute_join_strategy", operation_id=operation_id)
 
     async def set_join_approval_whitelist(self, strategy_id: str, op: str, whitelist_users: list[str],
                                           *, operation_id: str | None = None) -> dict:
-        """Change up to ten thousand caller-supplied QQ numbers without OpenID conversion."""
+        """Update the join allowlist with up to 10,000 QQ numbers, not OpenIDs."""
         if op not in ("add", "del"):
             raise V2Error("invalid_strategy", "Whitelist operation must be add or del.")
         numbers = ids(whitelist_users, 10000, numbers=True)

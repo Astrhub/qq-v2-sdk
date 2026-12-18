@@ -1,4 +1,4 @@
-"""Validate official QQ image-text cards."""
+"""Validate QQ image-text cards."""
 
 from urllib.parse import urlsplit
 
@@ -23,6 +23,10 @@ def _https_url(value):
 
 
 def official_tuwen_card(value):
+    """Validate a tuwen card and return its supported fields.
+
+    Use HTTPS for both links and limit the title to 50 characters and the description to 200.
+    """
     _fields(value, {"type", "content"})
     if value["type"] != "tuwen":
         raise V2Error("invalid_message", "Card type must be tuwen.")

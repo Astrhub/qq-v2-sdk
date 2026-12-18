@@ -1,4 +1,4 @@
-"""A single-loop supervised gateway with bounded reconnect and ACK deadlines."""
+"""Maintain QQ WebSocket sessions across disconnects."""
 
 import asyncio
 import logging
@@ -18,7 +18,7 @@ from .shards import IdentifyBudget, ShardIngress
 logger = logging.getLogger(__name__)
 
 FATAL_CLOSES = {4001, 4002, 4010, 4011, 4012, 4013, 4014, 4914, 4915}
-# QQ 4009 expires the connection, not the session; the official contract allows Resume.
+# QQ close code 4009 expires the connection but permits Resume with the same session.
 FRESH_CLOSES = {4006, 4007, *range(4900, 4914)}
 
 MAX_RECONNECT_DELAY = 900
@@ -26,7 +26,7 @@ MAX_RECONNECT_DELAY = 900
 
 def reconnect_delay(failures: int, retry_after: str | float | None = None, *,
                     jitter: Callable[[], float] = random.random) -> float:
-    """Compute gateway backoff in seconds, honoring a longer Retry-After."""
+    """Compute the reconnect delay in seconds, honoring a longer Retry-After."""
     base = min(MAX_RECONNECT_DELAY / 1.25, 2 ** min(max(0, failures - 1), 10))
     spread = jitter()
     delay = min(MAX_RECONNECT_DELAY, base * (1 + 0.25 * spread))
@@ -35,36 +35,30 @@ def reconnect_delay(failures: int, retry_after: str | float | None = None, *,
 
 
 class GatewayClosed(V2Error):
-    """A gateway closure carrying the QQ WebSocket close code."""
+    """Report a WebSocket closure with the close code supplied by QQ."""
 
     def __init__(self, close_code: int | None) -> None:
-        """Preserve the QQ close code for reconnection decisions."""
+        """Expose the WebSocket close code as the business code."""
         super().__init__("gateway_closed", "QQ gateway closed the connection.", status=503, business_code=close_code)
 
 
 class Gateway:
-    """Manage one connection and its heartbeat and resume state."""
+    """Manage heartbeats, reconnects and session recovery for one WebSocket shard."""
 
     def __init__(self, http: HTTPTransport, ingress: ShardIngress, *, guard: Callable[[], None] = lambda: None,
                  clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
                  jitter: Callable[[], float] = random.random, attempts: int | None = None, hello_timeout: float = 10,
                  budget: IdentifyBudget | None = None, shard: tuple[int, int] | None = None,
                  ws_session: aiohttp.ClientSession | None = None, on_fresh: Callable[[], None] = lambda: None) -> None:
-        """Configure a single shard with an independent cursor.
+        """Configure a WebSocket connection for one shard.
 
         Args:
-            http: HTTP transport for authentication and discovery.
-            ingress: Per-shard event receiver and sequence cursor.
-            guard: Synchronous lifecycle check.
-            clock: Monotonic time source for heartbeat deadlines.
-            sleep: Async delay function for heartbeats and reconnects.
-            jitter: Source of reconnect jitter.
-            attempts: Optional limit on consecutive connection failures.
-            hello_timeout: Handshake timeout in seconds.
-            budget: Shared bot Identify budget.
-            shard: Optional index and count overriding the HTTP identity.
-            ws_session: Caller-owned WebSocket session.
-            on_fresh: Callback when the old session cannot be resumed.
+            attempts: Limit consecutive failures, or leave retries unbounded.
+            hello_timeout: Limit the handshake and initial dispatch waits in seconds.
+            budget: Share Identify limits with other connections for this bot.
+            shard: Override the transport's shard index and total count.
+            ws_session: Use a caller-owned session instead of the HTTP transport's session.
+            on_fresh: Notify the caller when a new session is required.
         """
         self.http, self.ingress, self.guard = http, ingress, guard
         self.budget = budget if budget is not None else IdentifyBudget()
@@ -93,7 +87,7 @@ class Gateway:
 
     @property
     def online(self) -> bool:
-        """Return whether the socket is connected with a recent ACK."""
+        """Check that the shard is connected and its heartbeat is current."""
         return self.connected and not self.stopped and self.clock() - self.last_ack <= self.interval * 2
 
     def _fresh(self):
@@ -102,7 +96,7 @@ class Gateway:
         self.on_fresh()
 
     async def run(self) -> None:
-        """Connect, heartbeat and resume the shard until stopped or exhausted."""
+        """Maintain the connection and resume the session when QQ permits it."""
         failed = False
         try:
             while True:
@@ -197,7 +191,6 @@ class Gateway:
         async with self.budget.session_start(self.http, self.guard, resume=resume) as data:
             self.guard()
             async with timeout(self.hello_timeout):
-                # QQ owns gateway discovery; pass its URL directly to aiohttp.
                 session = self.ws_session if self.ws_session is not None else self.http.session
                 self.ws = await session.ws_connect(data["url"], autoping=True, heartbeat=None,
                     max_msg_size=1024 * 1024, headers={"User-Agent": "qq-v2-sdk"})
@@ -316,7 +309,7 @@ class Gateway:
                 async with timeout(2):
                     await ws.close()
             except (asyncio.TimeoutError, asyncio.CancelledError) as exc:
-                # aiohttp can be cancelled before its writer/read cleanup closes this response.
+                # Cancellation can interrupt aiohttp before it releases the underlying response.
                 if isinstance(ws, aiohttp.ClientWebSocketResponse):
                     ws._response.close()
                     ws._set_closed()
@@ -328,7 +321,7 @@ class Gateway:
                     raise error from None
 
     async def close(self) -> None:
-        """Stop the reader and heartbeat, then close the socket."""
+        """Stop heartbeats and close the shard's WebSocket."""
         self.stopped = True
         self.connected = False
         await self._disconnect()

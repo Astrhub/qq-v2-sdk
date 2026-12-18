@@ -1,10 +1,12 @@
-"""Auditable official HTTP targets; presence here never enables arbitrary writes."""
+"""Describe the HTTP endpoints in the QQ Bot API v2."""
 
 from dataclasses import dataclass
 
 
 @dataclass(frozen=True)
 class Endpoint:
+    """Record the route, side effects, pagination and access requirements of an endpoint."""
+
     identifier: str
     method: str
     path: str
@@ -15,7 +17,6 @@ class Endpoint:
     permission: str = "qq_response_required"
 
 
-# One method+path per line, independent of OneBot compatibility action lists.
 _TARGETS = """
 A001 GET /gateway M4
 A002 GET /gateway/bot M4

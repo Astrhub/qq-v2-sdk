@@ -1,4 +1,4 @@
-"""QQ dispatch body contracts; optional fields and unknown keys remain untouched."""
+"""Describe QQ dispatch payloads and check their top-level fields."""
 
 from dataclasses import dataclass
 from typing import Literal, TypedDict, get_args, get_origin
@@ -7,6 +7,8 @@ from .catalog import EVENT_NAMES
 
 
 class User(TypedDict, total=False):
+    """Identify a user by the fields QQ supplies for the current conversation."""
+
     id: str
     member_openid: str
     user_openid: str
@@ -20,11 +22,15 @@ class User(TypedDict, total=False):
 
 
 class GroupMentionsUser(User, total=False):
+    """Distinguish mentions of the bot from mentions of other group members."""
+
     is_you: bool
     scope: str
 
 
 class Guild(TypedDict, total=False):
+    """Describe a guild and its membership limits."""
+
     id: str
     name: str
     icon: str
@@ -37,6 +43,8 @@ class Guild(TypedDict, total=False):
 
 
 class Channel(TypedDict, total=False):
+    """Identify a channel within its parent guild."""
+
     id: str
     guild_id: str
     name: str
@@ -47,6 +55,8 @@ class Channel(TypedDict, total=False):
 
 
 class GuildMember(TypedDict, total=False):
+    """Associate a guild user with a nickname, roles and join time."""
+
     guild_id: str
     joined_at: str
     nick: str
@@ -56,6 +66,8 @@ class GuildMember(TypedDict, total=False):
 
 
 class Message(TypedDict, total=False):
+    """Represent message content, references to participants and attachments."""
+
     id: str
     author: User
     content: str
@@ -74,17 +86,23 @@ class Message(TypedDict, total=False):
 
 
 class GroupMessage(Message, total=False):
+    """Include group-specific mention details in a message."""
+
     mentions: list[GroupMentionsUser]
 
 
 class GroupMember(TypedDict, total=False):
+    """Identify a member within a QQ group."""
+
     timestamp: int
     group_openid: str
     member_openid: str
-    user_openid: str  # Removed from the current GROUP_MEMBER_ADD docs; kept as a tolerated legacy optional.
+    user_openid: str  # GROUP_MEMBER_ADD identifies members by member_openid, not user_openid.
     union_group_openid: str
 
 class GroupOperation(TypedDict, total=False):
+    """Identify the member who changed the bot's status in a group."""
+
     timestamp: int
     group_openid: str
     op_member_openid: str
@@ -92,16 +110,22 @@ class GroupOperation(TypedDict, total=False):
 
 
 class BotPermissionItem(TypedDict, total=False):
+    """Indicate whether the group owner authorized a bot permission."""
+
     permission: str
     group_authorized: bool
 
 
 class BotPermissionChangeItem(TypedDict, total=False):
+    """Indicate whether a changed permission is now enabled."""
+
     permission: str
     enabled: bool
 
 
 class GroupBotProactiveMsgChange(TypedDict, total=False):
+    """Compare the previous and current settings for proactive group messages."""
+
     timestamp: int
     group_openid: str
     bot_openid: str
@@ -111,6 +135,8 @@ class GroupBotProactiveMsgChange(TypedDict, total=False):
 
 
 class GroupBotRecvScopeChange(TypedDict, total=False):
+    """Compare the sets of group messages the bot can receive."""
+
     timestamp: int
     group_openid: str
     bot_openid: str
@@ -120,6 +146,8 @@ class GroupBotRecvScopeChange(TypedDict, total=False):
 
 
 class GroupBotPermissionChange(TypedDict, total=False):
+    """List the bot permissions changed by a group administrator."""
+
     timestamp: int
     group_openid: str
     bot_openid: str
@@ -128,6 +156,8 @@ class GroupBotPermissionChange(TypedDict, total=False):
 
 
 class GroupMemberRoleChange(TypedDict, total=False):
+    """Describe a role change and any associated administrator permissions."""
+
     timestamp: int
     group_openid: str
     member_openid: str
@@ -138,6 +168,8 @@ class GroupMemberRoleChange(TypedDict, total=False):
 
 
 class FriendOperation(TypedDict, total=False):
+    """Describe a friend change and its source when available."""
+
     timestamp: int
     openid: str
     scene: int
@@ -148,11 +180,15 @@ class FriendOperation(TypedDict, total=False):
 
 
 class C2COperation(TypedDict, total=False):
+    """Identify the user who changed C2C message delivery settings."""
+
     timestamp: int
     openid: str
 
 
 class JoinRequest(TypedDict, total=False):
+    """Describe a group application and its verification details."""
+
     group_openid: str
     join_request_id: str
     member_openid: str
@@ -168,6 +204,8 @@ class JoinRequest(TypedDict, total=False):
 
 
 class Interaction(TypedDict, total=False):
+    """Identify an interaction and the conversation that triggered it."""
+
     id: str
     type: int
     scene: str
@@ -184,6 +222,8 @@ class Interaction(TypedDict, total=False):
 
 
 class Reaction(TypedDict, total=False):
+    """Associate an emoji and a user with the reaction target."""
+
     user_id: str
     emoji: dict[str, object]
     channel_id: str
@@ -192,6 +232,8 @@ class Reaction(TypedDict, total=False):
 
 
 class Audit(TypedDict, total=False):
+    """Link a moderation decision to a message and its audit ID."""
+
     audit_id: str
     audit_time: str
     channel_id: str
@@ -201,6 +243,8 @@ class Audit(TypedDict, total=False):
 
 
 class Forum(TypedDict, total=False):
+    """Describe a forum thread, post, reply or moderation result."""
+
     guild_id: str | int
     channel_id: str | int
     author_id: str | int
@@ -216,6 +260,8 @@ class Forum(TypedDict, total=False):
 
 
 class Audio(TypedDict, total=False):
+    """Describe playback or participation in a voice or live channel."""
+
     guild_id: str
     channel_id: str
     audio_url: str
@@ -225,12 +271,16 @@ class Audio(TypedDict, total=False):
 
 
 class SubscribeStatus(TypedDict, total=False):
+    """Report subscription results for a group or user."""
+
     group_openid: str
     openid: str
     result: list[dict[str, object]]
 
 
 class Ready(TypedDict, total=False):
+    """Provide the session ID and bot identity for a new WebSocket session."""
+
     version: int
     session_id: str
     user: User
@@ -238,92 +288,128 @@ class Ready(TypedDict, total=False):
 
 
 class GuildNotice(TypedDict):
+    """Distinguish guild creation, updates and deletion."""
+
     t: Literal["GUILD_CREATE", "GUILD_UPDATE", "GUILD_DELETE"]
     d: Guild
 
 
 class ChannelNotice(TypedDict):
+    """Distinguish channel creation, updates and deletion."""
+
     t: Literal["CHANNEL_CREATE", "CHANNEL_UPDATE", "CHANNEL_DELETE"]
     d: Channel
 
 
 class MemberNotice(TypedDict):
+    """Distinguish guild members joining, changing details or leaving."""
+
     t: Literal["GUILD_MEMBER_ADD", "GUILD_MEMBER_UPDATE", "GUILD_MEMBER_REMOVE"]
     d: GuildMember
 
 
 class ChatNotice(TypedDict):
+    """Identify channel, direct and C2C message events by dispatch name."""
+
     t: Literal["MESSAGE_CREATE", "MESSAGE_DELETE", "AT_MESSAGE_CREATE", "PUBLIC_MESSAGE_DELETE",
                "DIRECT_MESSAGE_CREATE", "DIRECT_MESSAGE_DELETE", "C2C_MESSAGE_CREATE"]
     d: Message
 
 
 class GroupChatNotice(TypedDict):
+    """Distinguish group mentions from other incoming group messages."""
+
     t: Literal["GROUP_AT_MESSAGE_CREATE", "GROUP_MESSAGE_CREATE"]
     d: GroupMessage
 
 
 class GroupMemberNotice(TypedDict):
+    """Distinguish members joining a group from members leaving it."""
+
     t: Literal["GROUP_MEMBER_ADD", "GROUP_MEMBER_REMOVE"]
     d: GroupMember
 
 
 class GroupActionNotice(TypedDict):
+    """Track bot membership and group message delivery changes."""
+
     t: Literal["GROUP_ADD_ROBOT", "GROUP_DEL_ROBOT", "GROUP_MSG_REJECT", "GROUP_MSG_RECEIVE"]
     d: GroupOperation
 
 
 class GroupBotProactiveMsgChangeNotice(TypedDict):
+    """Report a change to the bot's permission to send proactive messages."""
+
     t: Literal["GROUP_BOT_PROACTIVE_MSG_CHANGE"]
     d: GroupBotProactiveMsgChange
 
 
 class GroupBotRecvScopeChangeNotice(TypedDict):
+    """Report a change to the bot's group message subscription scope."""
+
     t: Literal["GROUP_BOT_RECV_SCOPE_CHANGE"]
     d: GroupBotRecvScopeChange
 
 
 class GroupBotPermissionChangeNotice(TypedDict):
+    """Report which bot permissions changed in a group."""
+
     t: Literal["GROUP_BOT_PERMISSION_CHANGE"]
     d: GroupBotPermissionChange
 
 
 class GroupMemberRoleChangeNotice(TypedDict):
+    """Report a group member's new role and previous role."""
+
     t: Literal["GROUP_MEMBER_ROLE_CHANGE"]
     d: GroupMemberRoleChange
 
 
 class FriendNotice(TypedDict):
+    """Distinguish a friend addition from a removal."""
+
     t: Literal["FRIEND_ADD", "FRIEND_DEL"]
     d: FriendOperation
 
 
 class C2CNotice(TypedDict):
+    """Distinguish users opting in to C2C messages from those opting out."""
+
     t: Literal["C2C_MSG_REJECT", "C2C_MSG_RECEIVE"]
     d: C2COperation
 
 
 class JoinNotice(TypedDict):
+    """Report a request to join a group."""
+
     t: Literal["GROUP_JOIN_REQUEST"]
     d: JoinRequest
 
 
 class InteractionNotice(TypedDict):
+    """Deliver a new interaction for acknowledgement."""
+
     t: Literal["INTERACTION_CREATE"]
     d: Interaction
 
 
 class ReactionNotice(TypedDict):
+    """Distinguish added reactions from removed reactions."""
+
     t: Literal["MESSAGE_REACTION_ADD", "MESSAGE_REACTION_REMOVE"]
     d: Reaction
 
 
 class AuditNotice(TypedDict):
+    """Distinguish approved messages from rejected messages."""
+
     t: Literal["MESSAGE_AUDIT_PASS", "MESSAGE_AUDIT_REJECT"]
     d: Audit
 
 
 class ForumNotice(TypedDict):
+    """Identify forum activity and publication review results."""
+
     t: Literal["FORUM_THREAD_CREATE", "FORUM_THREAD_UPDATE", "FORUM_THREAD_DELETE",
                "FORUM_POST_CREATE", "FORUM_POST_DELETE", "FORUM_REPLY_CREATE", "FORUM_REPLY_DELETE",
                "FORUM_PUBLISH_AUDIT_RESULT", "OPEN_FORUM_THREAD_CREATE", "OPEN_FORUM_THREAD_UPDATE",
@@ -333,22 +419,30 @@ class ForumNotice(TypedDict):
 
 
 class AudioNotice(TypedDict):
+    """Distinguish playback and microphone events from channel attendance."""
+
     t: Literal["AUDIO_START", "AUDIO_FINISH", "AUDIO_ON_MIC", "AUDIO_OFF_MIC",
                "AUDIO_OR_LIVE_CHANNEL_MEMBER_ENTER", "AUDIO_OR_LIVE_CHANNEL_MEMBER_EXIT"]
     d: Audio
 
 
 class SubscribeNotice(TypedDict):
+    """Report the outcome of a subscription request."""
+
     t: Literal["SUBSCRIBE_MESSAGE_STATUS"]
     d: SubscribeStatus
 
 
 class ReadyNotice(TypedDict):
+    """Mark the start of a new WebSocket session."""
+
     t: Literal["READY"]
     d: Ready
 
 
 class ResumedNotice(TypedDict):
+    """Mark successful WebSocket session recovery."""
+
     t: Literal["RESUMED"]
     d: Literal[""]
 
@@ -360,6 +454,8 @@ TypedNotice = (GuildNotice | ChannelNotice | MemberNotice | ChatNotice | GroupCh
 
 @dataclass(frozen=True)
 class EventShape:
+    """Describe the fields required to validate a dispatch body."""
+
     family: str
     source: str
     required: tuple[str, ...]
@@ -373,12 +469,14 @@ _CHANNEL = _BASE + "server-inter/channel/"
 
 
 def shape(family, source, required=(), fields=(), documented_body=True):
+    """Build a dispatch schema from a mapping of field names to annotations."""
     return EventShape(family, source, tuple(required), tuple(fields), dict(fields), documented_body)
 
 SHAPES: dict[str, EventShape] = {}
 
 
 def add(names, family, source, required=(), fields=(), documented_body=True):
+    """Register a shared schema for space-separated dispatch names."""
     for name in names.split():
         if name in SHAPES:
             raise ValueError(f"Duplicate event contract: {name}")
@@ -467,6 +565,7 @@ def _matches(expected, value):
 
 
 def missing_fields(name: str, data: object) -> tuple[str, ...]:
+    """List required fields that are absent, empty or incorrectly typed."""
     spec = SHAPES.get(name)
     if spec is None:
         return ()
@@ -480,6 +579,7 @@ def missing_fields(name: str, data: object) -> tuple[str, ...]:
 
 
 def invalid_fields(name: str, data: object) -> tuple[str, ...]:
+    """List present, non-null fields with unexpected top-level types."""
     spec = SHAPES.get(name)
     if spec is None or not isinstance(data, dict):
         return ()

@@ -1,4 +1,4 @@
-"""HTTP, WebSocket and Webhook transports."""
+"""Connect to the QQ Bot API v2 over HTTP, WebSocket or Webhook."""
 
 from .http import HTTPResult, HTTPTransport
 from .shards import MAX_AUTO_SHARDS, GatewayGroup, IdentifyBudget, ShardIngress

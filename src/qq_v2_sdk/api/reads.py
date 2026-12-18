@@ -1,4 +1,4 @@
-"""Named native QQ reads, preserving raw response fields and bounded page traversal."""
+"""Query the QQ Bot API v2 and follow paginated results."""
 
 import json
 from collections.abc import AsyncIterator
@@ -16,26 +16,26 @@ def segment(value: str) -> str:
 
 
 def page_cursor(value: str) -> str:
-    """Validate a QQ pagination cursor without normalizing it."""
+    """Validate the length of an opaque pagination cursor."""
     if not isinstance(value, str) or len(value) > 4096:
         raise V2Error("invalid_cursor", "A bounded cursor string is required.")
     return value
 
 
 def page_limit(value: int, maximum: int) -> int:
-    """Require a positive page size within the endpoint limit."""
+    """Require a page size within the endpoint limit."""
     if type(value) is not int or not 1 <= value <= maximum:
         raise V2Error("invalid_limit", f"Page size must be 1..{maximum}.")
     return value
 
 
 def pagination_error(message: str) -> V2Error:
-    """Build an error for an incomplete traversal."""
+    """Report an incomplete traversal."""
     return V2Error("pagination_incomplete", message, status=502)
 
 
 def native_user_info(data: dict) -> dict:
-    """Validate a user profile and preserve its native fields."""
+    """Check required profile fields without dropping extra QQ fields."""
     if (not isinstance(data, dict)
             or not isinstance(data.get("username"), str)
             or not isinstance(data.get("avatar"), str)
@@ -47,39 +47,47 @@ def native_user_info(data: dict) -> dict:
 
 
 class NativeReadMixin:
+    """Read QQ resources and iterate over paginated results.
+
+    Iterators can yield records before reporting an incomplete traversal.
+    """
+
     async def _native_read(self, path, *, params=None, json_body=None):
         spec = RequestSpec(self.identity.robot.environment, "GET", path, params=params, json_body=json_body)
         return (await self.http.request(spec)).data
 
     async def get_media_images(self, cursor: str | None = None) -> dict:
-        """List valid platform images, newest first, one page per call."""
+        """List one page of unexpired images, newest first."""
         params = {}
         if cursor is not None:
             params["cursor"] = page_cursor(cursor)
         return await self._native_read("/v2/media-images", params=params)
 
     async def get_gateway(self) -> dict:
-        """Fetch the official general gateway response."""
+        """Fetch the general WebSocket gateway URL."""
         return await self._native_read("/gateway")
 
     async def get_gateway_bot(self) -> dict:
-        """Fetch the discovered bot gateway without changing the receiver."""
+        """Fetch the WebSocket URL, recommended shard count and session limits."""
         return await self._native_read("/gateway/bot")
 
     async def get_ws_url(self) -> dict:
-        """Return the target SDK's bot gateway response."""
+        """Return the full bot gateway response, not just its URL."""
         return await self.get_gateway_bot()
 
     async def me(self) -> dict:
-        """Fetch the native current-bot profile."""
+        """Fetch the authenticated bot's profile."""
         return await self._native_read("/users/@me")
 
     async def get_user_info(self, user_openid: str) -> dict:
-        """Fetch one official C2C user profile without inventing union identifiers."""
+        """Fetch a C2C profile using a user OpenID for this bot."""
         return native_user_info(await self._native_read(f"/v2/users/{segment(user_openid)}/info"))
 
     async def me_guilds(self, guild_id: str | None = None, limit: int = 100, desc: bool = False) -> list:
-        """Fetch one guild-membership page with the SDK's before/after convention."""
+        """List up to 100 guilds the bot has joined.
+
+        Use `guild_id` as the cursor; `desc` selects records before it instead of after it.
+        """
         page_limit(limit, 100)
         if type(desc) is not bool:
             raise V2Error("invalid_params", "desc must be a boolean.")
@@ -89,24 +97,24 @@ class NativeReadMixin:
         return await self._native_read("/users/@me/guilds", params=params)
 
     async def get_message(self, channel_id: str, message_id: str) -> dict:
-        """Read one channel message using the SDK 1.2.1 compatible endpoint."""
+        """Fetch a message by channel and message ID."""
         return await self._native_read(f"/channels/{segment(channel_id)}/messages/{segment(message_id)}")
 
     async def get_group_info(self, group_openid: str) -> dict:
-        """Fetch one group directly from QQ."""
+        """Fetch group details for a bot approved by QQ for this endpoint."""
         return await self._native_read(f"/v2/groups/{segment(group_openid)}/info")
 
     async def get_group_bot_state(self, group_openid: str) -> dict:
-        """Fetch the bot's present role inside a group."""
+        """Check the bot's role and group permissions with QQ approval."""
         return await self._native_read(f"/v2/groups/{segment(group_openid)}/bot_state")
 
     async def get_group_restrict_chat_setting(self, group_openid: str) -> dict:
-        """Read one group's native mute settings."""
+        """Fetch current mute settings as a group administrator."""
         return await self._native_read(f"/v2/groups/{segment(group_openid)}/restrict_chat_setting")
 
     async def get_group_member_blacklist(self, group_openid: str, cursor: str | None = None,
                                          limit: int | None = None) -> dict:
-        """Return one native blacklist page, including next_cursor."""
+        """Fetch up to 100 group blacklist entries per page (invitation only)."""
         params = {}
         if cursor is not None:
             params["cursor"] = page_cursor(cursor)
@@ -116,7 +124,7 @@ class NativeReadMixin:
 
     async def get_group_join_requests(self, group_openid: str, cursor: str | None = None,
                                       limit: int | None = None) -> dict:
-        """Read one application page without inventing approval flags."""
+        """List up to 50 join requests as a group administrator."""
         params = {}
         if cursor is not None:
             params["cursor"] = page_cursor(cursor)
@@ -126,7 +134,7 @@ class NativeReadMixin:
 
     async def get_group_announces(self, group_openid: str, cursor: str | None = None,
                                   limit: int | None = None) -> dict:
-        """Read one group announcement page, preserving the official next_cursor."""
+        """List up to 50 group announcements with QQ approval."""
         params = {}
         if cursor is not None:
             params["cursor"] = page_cursor(cursor)
@@ -135,7 +143,7 @@ class NativeReadMixin:
         return await self._native_read(f"/v2/groups/{segment(group_openid)}/announces", params=params)
 
     async def get_join_approval_strategies(self, cursor: str | None = None, limit: int | None = None) -> dict:
-        """Read one bot-wide strategy page."""
+        """List up to 50 bot-wide join policies per page."""
         params = {}
         if cursor is not None:
             params["cursor"] = page_cursor(cursor)
@@ -149,11 +157,11 @@ class NativeReadMixin:
         return page
 
     async def get_menu(self) -> dict:
-        """Fetch the current native global menu."""
+        """Fetch the bot's current menu."""
         return await self._native_read("/v2/menu")
 
     async def get_panels(self, scope: str, cursor: str | None = None, limit: int | None = None) -> dict:
-        """Read one panel page for an explicit QQ scene."""
+        """List up to 50 panels for the group, C2C, channel or DM scope."""
         if not isinstance(scope, str) or scope not in {"c2c", "group", "channel", "dm"}:
             raise V2Error("invalid_scope", "Panel scope must be c2c, group, channel or dm.")
         params = {"scope": scope}
@@ -164,71 +172,71 @@ class NativeReadMixin:
         return await self._native_read("/v2/panels", params=params)
 
     async def get_panel(self, panel_id: str) -> dict:
-        """Fetch one native panel with its version and unknown fields."""
+        """Fetch a command panel and its current version."""
         return await self._native_read(f"/v2/panels/{segment(panel_id)}")
 
     async def get_guild(self, guild_id: str) -> dict:
-        """Fetch one native guild."""
+        """Fetch guild details by ID."""
         return await self._native_read(f"/guilds/{segment(guild_id)}")
 
     async def get_channels(self, guild_id: str) -> list:
-        """Fetch all channels returned by the guild endpoint."""
+        """List channels in a guild."""
         return await self._native_read(f"/guilds/{segment(guild_id)}/channels")
 
     async def get_channel(self, channel_id: str) -> dict:
-        """Fetch one native channel."""
+        """Fetch channel details by ID."""
         return await self._native_read(f"/channels/{segment(channel_id)}")
 
     async def get_guild_members(self, guild_id: str, after: str = "0", limit: int = 1) -> list:
-        """Read one guild-member page with SDK-compatible defaults."""
+        """List up to 400 guild members after the supplied user ID."""
         return await self._native_read(f"/guilds/{segment(guild_id)}/members",
                                        params={"after": page_cursor(after), "limit": page_limit(limit, 400)})
 
     async def get_guild_member(self, guild_id: str, user_id: str) -> dict:
-        """Fetch one guild member without a OneBot projection."""
+        """Fetch a guild member by user ID."""
         return await self._native_read(f"/guilds/{segment(guild_id)}/members/{segment(user_id)}")
 
     async def get_guild_role_members(self, guild_id: str, role_id: str, start_index: str = "0",
                                      limit: int = 1) -> dict:
-        """Read one role-member page with its official next marker."""
+        """List up to 400 members of a role starting at the supplied index."""
         return await self._native_read(f"/guilds/{segment(guild_id)}/roles/{segment(role_id)}/members",
                                        params={"start_index": page_cursor(start_index), "limit": page_limit(limit, 400)})
 
     async def get_voice_members(self, channel_id: str) -> list:
-        """Read voice members through the SDK 1.2.1 compatible endpoint."""
+        """List users connected to a voice channel."""
         return await self._native_read(f"/channels/{segment(channel_id)}/voice/members")
 
     async def get_channel_online_nums(self, channel_id: str) -> dict:
-        """Read a channel's reported online count."""
+        """Fetch the channel's current online user count."""
         return await self._native_read(f"/channels/{segment(channel_id)}/online_nums")
 
     async def get_guild_message_setting(self, guild_id: str) -> dict:
-        """Read guild message-frequency settings."""
+        """Check the guild's message frequency limits."""
         return await self._native_read(f"/guilds/{segment(guild_id)}/message/setting")
 
     async def get_guild_roles(self, guild_id: str) -> dict:
-        """Fetch guild role details without changing IDs."""
+        """List the roles defined in a guild."""
         return await self._native_read(f"/guilds/{segment(guild_id)}/roles")
 
     async def get_channel_user_permissions(self, channel_id: str, user_id: str) -> dict:
-        """Fetch explicit member permissions for one channel."""
+        """Fetch a member's permissions in a channel."""
         return await self._native_read(f"/channels/{segment(channel_id)}/members/{segment(user_id)}/permissions")
 
     async def get_channel_role_permissions(self, channel_id: str, role_id: str) -> dict:
-        """Fetch explicit role permissions for one channel."""
+        """Fetch a role's permissions in a channel."""
         return await self._native_read(f"/channels/{segment(channel_id)}/roles/{segment(role_id)}/permissions")
 
     async def get_permissions(self, guild_id: str) -> list:
-        """Fetch guild API permissions without fabricating account grants."""
+        """List the bot's API permissions in a guild."""
         return await self._native_read(f"/guilds/{segment(guild_id)}/api_permission")
 
     async def get_pins(self, channel_id: str) -> dict:
-        """Read pinned channel messages."""
+        """List pinned messages in a channel."""
         return await self._native_read(f"/channels/{segment(channel_id)}/pins")
 
     async def get_reaction_users(self, channel_id: str, message_id: str, emoji_type: int, emoji_id: str,
                                  cookie: str | None = None, limit: int = 20) -> dict:
-        """Read one reaction-user page with an optional opaque cookie."""
+        """List up to 50 users per page, passing the previous response's cookie unchanged."""
         if not isinstance(emoji_type, int) or isinstance(emoji_type, bool) or emoji_type not in (1, 2):
             raise V2Error("invalid_emoji", "QQ emoji type must be 1 or 2.")
         params = {"limit": page_limit(limit, 50)}
@@ -238,7 +246,7 @@ class NativeReadMixin:
         return await self._native_read(path, params=params)
 
     async def get_schedules(self, channel_id: str, since: str | None = None) -> list:
-        """Read schedules; the current guide sends since in the GET JSON body."""
+        """List channel schedules from the optional `since` timestamp in milliseconds."""
         if since is not None and (isinstance(since, bool) or not isinstance(since, (int, str))
                                   or not str(since).isdecimal() or not 0 <= int(since) <= 2**64 - 1):
             raise V2Error("invalid_since", "Schedule since must be a uint64 millisecond timestamp.")
@@ -246,15 +254,15 @@ class NativeReadMixin:
         return await self._native_read(f"/channels/{segment(channel_id)}/schedules", json_body=body)
 
     async def get_schedule(self, channel_id: str, schedule_id: str) -> dict:
-        """Read one native channel schedule."""
+        """Fetch a scheduled event by channel and schedule ID."""
         return await self._native_read(f"/channels/{segment(channel_id)}/schedules/{segment(schedule_id)}")
 
     async def get_threads(self, channel_id: str) -> dict:
-        """Read the official thread response, retaining its is_finish flag."""
+        """List channel threads and check `is_finish` for completeness."""
         return await self._native_read(f"/channels/{segment(channel_id)}/threads")
 
     async def get_thread_detail(self, channel_id: str, thread_id: str) -> dict:
-        """Read one native thread, preserving its content structure."""
+        """Fetch the contents of a forum thread."""
         return await self._native_read(f"/channels/{segment(channel_id)}/threads/{segment(thread_id)}")
 
     async def _walk(self, fetch, *, field, next_field, first, terminal="", limit=200, end_field=None):
@@ -284,44 +292,44 @@ class NativeReadMixin:
         raise pagination_error("Native pagination exceeded its page limit.")
 
     async def iter_group_member_blacklist(self, group_openid: str) -> AsyncIterator[dict]:
-        """Yield blacklisted users from bounded QQ pages."""
+        """Iterate over the group blacklist (invitation only)."""
         async for item in self._walk(lambda cursor: self.get_group_member_blacklist(group_openid, cursor),
                                      field="users", next_field="next_cursor", first=""):
             yield item
 
     async def iter_group_join_requests(self, group_openid: str) -> AsyncIterator[dict]:
-        """Yield application records from bounded QQ pages."""
+        """Iterate over join requests as a group administrator."""
         async for item in self._walk(lambda cursor: self.get_group_join_requests(group_openid, cursor),
                                      field="list", next_field="next_cursor", first=""):
             yield item
 
     async def iter_group_announces(self, group_openid: str) -> AsyncIterator[dict]:
-        """Yield announcements from bounded QQ pages."""
+        """Iterate over group announcements with QQ approval."""
         async for item in self._walk(lambda cursor: self.get_group_announces(group_openid, cursor),
                                      field="announces", next_field="next_cursor", first=""):
             yield item
 
     async def iter_join_approval_strategies(self) -> AsyncIterator[dict]:
-        """Yield bot-wide approval strategies from bounded QQ pages."""
+        """Iterate over the bot's join policies across pages."""
         async for item in self._walk(self.get_join_approval_strategies,
                                      field="strategies", next_field="next_cursor", first=""):
             yield item
 
     async def iter_panels(self, scope: str) -> AsyncIterator[dict]:
-        """Yield panel records for one scene without claiming a snapshot."""
+        """Iterate over command panels for one conversation type."""
         async for item in self._walk(lambda cursor: self.get_panels(scope, cursor),
                                      field="records", next_field="next_cursor", first="", end_field="is_end"):
             yield item
 
     async def iter_guild_role_members(self, guild_id: str, role_id: str, limit: int = 400) -> AsyncIterator[dict]:
-        """Yield guild role members until the native next marker becomes 0."""
+        """Iterate over role members until QQ returns a final cursor of 0."""
         async for item in self._walk(lambda cursor: self.get_guild_role_members(guild_id, role_id, cursor, limit),
                                      field="data", next_field="next", first="0", terminal="0"):
             yield item
 
     async def iter_reaction_users(self, channel_id: str, message_id: str, emoji_type: int,
                                   emoji_id: str) -> AsyncIterator[dict]:
-        """Yield reaction users only while QQ supplies a usable cookie."""
+        """Iterate over users who reacted with the specified emoji."""
         cursor, seen, total, size = None, set(), 0, 0
         async with page_deadline():
             for _ in range(200):
@@ -344,7 +352,7 @@ class NativeReadMixin:
         raise pagination_error("Reaction pagination exceeded its page limit.")
 
     async def iter_guild_members(self, guild_id: str, *, limit: int = 400) -> AsyncIterator[dict]:
-        """Yield native guild members using the last real user ID as the next cursor."""
+        """Page through guild members using the last user ID as the next cursor."""
         cursor, seen, total, size = "0", set(), 0, 0
         async with page_deadline():
             for _ in range(200):
@@ -369,7 +377,7 @@ class NativeReadMixin:
         raise pagination_error("Guild membership exceeded its page limit.")
 
     async def iter_me_guilds(self, *, limit: int = 100, desc: bool = False) -> AsyncIterator[dict]:
-        """Yield bot guild memberships without pretending pages are atomic."""
+        """Iterate over the guilds the bot has joined."""
         cursor, seen, total, size = None, set(), 0, 0
         async with page_deadline():
             for _ in range(200):
@@ -394,7 +402,7 @@ class NativeReadMixin:
         raise pagination_error("Bot guild listing exceeded its page limit.")
 
     async def complete_threads(self, channel_id: str) -> list:
-        """Return threads only when the native endpoint reports a complete response."""
+        """Return up to 5,000 threads only if QQ marks the result complete."""
         data = await self.get_threads(channel_id)
         if (not isinstance(data, dict) or not isinstance(data.get("threads"), list) or
                 type(data.get("is_finish")) is not int or data["is_finish"] != 1 or len(data["threads"]) > 5000):

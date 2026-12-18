@@ -1,4 +1,4 @@
-"""Bounded HTTP and lazy single-flight tokens, with no ambiguous write replay."""
+"""Send QQ API requests and share Access Token refreshes across callers."""
 
 import asyncio
 import json
@@ -32,7 +32,7 @@ READ_METHODS = {"GET", "HEAD"}
 
 
 def resolve_ssl_context(ssl_context: ssl.SSLContext | None) -> ssl.SSLContext:
-    """Use a supplied TLS context, certifi if installed, or the system CA store."""
+    """Use the supplied TLS context or load trust roots from certifi or the system."""
     if ssl_context is not None:
         return ssl_context
     try:
@@ -45,7 +45,7 @@ def resolve_ssl_context(ssl_context: ssl.SSLContext | None) -> ssl.SSLContext:
 
 
 def retry_after_seconds(value: str | float | None, *, wall: Callable[[], float] = time.time) -> float | None:
-    """Parse HTTP Retry-After seconds or an HTTP date into a nonnegative delay."""
+    """Convert a Retry-After delay or HTTP date to nonnegative seconds."""
     if value is None or isinstance(value, bool):
         return None
     try:
@@ -60,7 +60,7 @@ def retry_after_seconds(value: str | float | None, *, wall: Callable[[], float] 
 
 @dataclass(frozen=True)
 class HTTPResult:
-    """Decoded response and transport metadata for a completed exchange."""
+    """Pair the decoded QQ response with its HTTP status, trace ID and delivery phase."""
 
     data: object
     status: int
@@ -69,7 +69,7 @@ class HTTPResult:
 
 
 def retry_delay(value: str | float | None, attempt: int, *, wall: Callable[[], float] = time.time) -> float | None:
-    """Return a bounded HTTP retry delay or None to stop retrying."""
+    """Return the retry delay in seconds, or None if it exceeds five seconds."""
     try:
         delay = float(value)
     except (ValueError, TypeError):
@@ -81,26 +81,24 @@ def retry_delay(value: str | float | None, attempt: int, *, wall: Callable[[], f
 
 
 class HTTPTransport:
-    """Pool HTTP requests and coordinate token refresh for one QQ application."""
+    """Manage an HTTP connection pool and Access Token for one bot.
+
+    Concurrent callers share a single refresh unless a custom provider is configured.
+    """
 
     def __init__(self, identity: TransportIdentity, secret: str, *, guard: Callable[[], None] = lambda: None,
                  session_factory: Callable[[], aiohttp.ClientSession] | None = None,
                  clock: Callable[[], float] = time.monotonic, sleep: Callable[[float], Awaitable[None]] = asyncio.sleep,
                  timeout: float = 10, max_attempts: int = 3, token_provider: Callable[..., Awaitable[str]] | None = None,
                  ssl_context: ssl.SSLContext | None = None) -> None:
-        """Configure a lazy connection pool and token refresh policy.
+        """Configure the HTTP pool and authentication policy.
 
         Args:
-            identity: Bot and environment shared by all requests.
-            secret: Application secret for fetching access tokens.
-            guard: Called before transport operations to check caller state.
-            session_factory: Optional factory for an owned HTTP session.
-            clock: Monotonic time source for token expiry.
-            sleep: Async delay function for retries.
-            timeout: Per-exchange timeout in seconds.
-            max_attempts: Attempt limit for reads and token acquisition.
-            token_provider: Async token source accepting the rejected keyword.
-            ssl_context: TLS context for the default session factory.
+            session_factory: Create a session that the transport will close.
+            timeout: Limit each exchange in seconds, not the entire retry sequence.
+            max_attempts: Limit attempts for reads and Access Token requests.
+            token_provider: Accept `rejected` as a keyword and return a valid Access Token.
+            ssl_context: Configure TLS when using the default session factory.
         """
         self.ssl_context = ssl_context
         self.identity, self._secret, self.guard = identity, secret, guard
@@ -113,7 +111,7 @@ class HTTPTransport:
         self._expires = 0
         self._refresh = None
         self._active = set()
-        # Leave connector capacity for the owned websocket and single-flight token refresh.
+        # Reserve pool capacity for WebSocket traffic and Access Token refreshes.
         self._slots = asyncio.Semaphore(6)
         self.closed = False
         self._closing = None
@@ -125,14 +123,14 @@ class HTTPTransport:
                                      cookie_jar=aiohttp.DummyCookieJar(), auto_decompress=False)
 
     def check(self) -> None:
-        """Raise V2Error if the transport or its environment is unavailable."""
+        """Reject requests after shutdown or when the environment is unsupported."""
         if self.closed:
             raise V2Error("stale_generation", "Transport generation is closed.", status=409)
         self.guard()
         openapi_base(self.identity.robot.environment)
 
     def start(self) -> None:
-        """Open the shared HTTP session once inside a running event loop."""
+        """Open the shared session on the running event loop if needed."""
         self.check()
         if self.session is None:
             self.session = self._factory()
@@ -140,7 +138,7 @@ class HTTPTransport:
     async def _exchange(self, method, url, *, headers=None, json_body=None, multipart=None):
         validate_openapi_url(url, self.identity.robot.environment)
         self.start()
-        # All destinations are constructed internally; redirects never receive credentials.
+        # Redirects could forward QQ credentials to a different origin.
         kwargs = {"headers": {"Accept-Encoding": "identity", **(headers or {})}, "allow_redirects": False}
         if json_body is not None:
             kwargs["json"] = json_body
@@ -232,7 +230,7 @@ class HTTPTransport:
         raise AssertionError("unreachable")
 
     async def token(self, *, rejected: str | None = None) -> str:
-        """Return an access token, refreshing a matching rejected token."""
+        """Get an Access Token, refreshing the cached value if QQ rejected it."""
         self.check()
         if self.token_provider is not None:
             token = await self.token_provider(rejected=rejected)
@@ -251,17 +249,15 @@ class HTTPTransport:
         return token
 
     async def request(self, spec: RequestSpec, *, before_send: Callable[[], None] | None = None) -> HTTPResult:
-        """Execute an OpenAPI request without retrying ambiguous writes.
+        """Send a request without automatically replaying an uncertain write.
+
+        An explicit HTTP 401 allows one Access Token refresh and retry, even for writes.
 
         Args:
-            spec: Environment, method, path and optional request body.
-            before_send: Synchronous guard called before each exchange.
-
-        Returns:
-            Decoded data, HTTP status, trace ID and outcome phase.
+            before_send: Check caller state immediately before each API attempt.
 
         Raises:
-            V2Error: Validation, transport or QQ business failure.
+            V2Error: Inspect `phase` to distinguish rejection from an unknown outcome.
         """
         self.check()
         if spec.environment != self.identity.robot.environment or spec.method not in {"GET", "HEAD", "POST", "PUT", "PATCH", "DELETE"}:
@@ -299,7 +295,7 @@ class HTTPTransport:
                             "Authorization": f"QQBot {token}", "X-Union-Appid": self.identity.robot.appid},
                             json_body=spec.json_body, multipart=spec.multipart)
                         safe = self._safe_headers(headers)
-                        # Only explicit HTTP 401 is used for credential retry; never guess from text.
+                        # Retrying on error text alone could duplicate a successful write.
                         if status == 401 and not refreshed:
                             request_phase = "rejected"
                             refreshed = True
@@ -346,7 +342,7 @@ class HTTPTransport:
             self._active.discard(task)
 
     async def close(self) -> None:
-        """Cancel outstanding requests, clear credentials and close the pool."""
+        """Cancel pending requests, clear credentials and close the HTTP pool."""
         if self._closing is None or (self._closing.done() and (self._closing.cancelled() or self._closing.exception() is not None)):
             self.closed = True
             self._closing = asyncio.create_task(self._close_owned(asyncio.current_task()), name="qq-v2-http-close")
