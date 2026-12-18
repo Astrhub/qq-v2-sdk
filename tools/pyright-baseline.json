@@ -1,5 +1,4 @@
 [
-  "src/qq_v2_sdk/api/__init__.py\nreportArgumentType\nArgument of type \"HTTPPort\" cannot be assigned to parameter \"http\" of type \"HTTPTransport\" in function \"__init__\"\nreturn QQAPI(self.http, options=CallOptions(operation_id, owner))",
   "src/qq_v2_sdk/api/group_admin.py\nreportArgumentType\nArgument of type \"Unknown | None\" cannot be assigned to parameter \"value\" of type \"str\" in function \"timestamp\"\ntimestamp(row.get(\"mute_expire_at\"))",
   "src/qq_v2_sdk/api/group_admin.py\nreportAttributeAccessIssue\nCannot access attribute \"_native_write\" for class \"NativeGroupAdminMixin*\"\nreturn await self._native_write(",
   "src/qq_v2_sdk/api/group_admin.py\nreportAttributeAccessIssue\nCannot access attribute \"_native_write\" for class \"NativeGroupAdminMixin*\"\nreturn await self._native_write(",
@@ -53,8 +52,6 @@
   "src/qq_v2_sdk/api/media.py\nreportAttributeAccessIssue\nCannot access attribute \"_native_write\" for class \"NativeMediaMixin*\"\nreturn await self._native_write(",
   "src/qq_v2_sdk/api/media.py\nreportAttributeAccessIssue\nCannot access attribute \"_native_write\" for class \"NativeMediaMixin*\"\nreturn await self._native_write(",
   "src/qq_v2_sdk/api/media.py\nreportAttributeAccessIssue\nCannot access attribute \"_operation_id\" for class \"NativeMediaMixin*\"\nparent = self._operation_id(operation_id) or uuid4().hex",
-  "src/qq_v2_sdk/api/media.py\nreportAttributeAccessIssue\nCannot access attribute \"http\" for class \"NativeMediaMixin\"\nasync with self.view.http._get_upload_session().put(",
-  "src/qq_v2_sdk/api/media.py\nreportAttributeAccessIssue\nCannot access attribute \"http\" for class \"NativeMediaMixin\"\nself.view.http.check()",
   "src/qq_v2_sdk/api/media.py\nreportOptionalMemberAccess\n\"kind\" is not a known attribute of \"None\"\nFILE_TYPES[self.file.kind],",
   "src/qq_v2_sdk/api/media.py\nreportOptionalMemberAccess\n\"name\" is not a known attribute of \"None\"\nfile_name=self.file.name,",
   "src/qq_v2_sdk/api/media.py\nreportOptionalMemberAccess\n\"value\" is not a known attribute of \"None\"\nreturn memoryview(self.file.value)[start : start + self.block]",

@@ -171,26 +171,26 @@ async def test_webhook_failure_allows_retry():
         await hook.aclose()
 
 
-async def test_webhook_orphan_reports_once_and_close_cancels(monkeypatch, caplog):
-    import qq_v2_sdk.transport.webhook as webhook_mod
-
-    warnings = []
-    monkeypatch.setattr(
-        webhook_mod.logger, "warning", lambda msg, *a: warnings.append(msg % a)
-    )
-    receiver = BlockingReceiver()
-    hook = Webhook("app", "fixture-secret", receiver, clock=lambda: 1000)
-    waited = asyncio.create_task(hook.handle(signed(event())))
-    await asyncio.wait_for(receiver.started.wait(), 1)
-    waited.cancel()
-    await asyncio.gather(waited, return_exceptions=True)
-    receiver.fail = V2Error("queue_full", "full", status=503)
-    receiver.release.set()
-    await asyncio.gather(
-        *(flight.task for flight in hook.in_flight.values()), return_exceptions=True
-    )
-    assert not hook.in_flight and not hook.replays.items
-    assert warnings == ["Webhook delivery failed with no waiter: queue_full"]
+async def test_webhook_orphan_reports_once_and_close_cancels(caplog):
+    with caplog.at_level(logging.WARNING, logger="qq_v2_sdk.transport.webhook"):
+        receiver = BlockingReceiver()
+        hook = Webhook("app", "fixture-secret", receiver, clock=lambda: 1000)
+        waited = asyncio.create_task(hook.handle(signed(event())))
+        await asyncio.wait_for(receiver.started.wait(), 1)
+        waited.cancel()
+        await asyncio.gather(waited, return_exceptions=True)
+        receiver.fail = V2Error("queue_full", "full", status=503)
+        receiver.release.set()
+        await asyncio.gather(
+            *(flight.task for flight in hook.in_flight.values()), return_exceptions=True
+        )
+        assert not hook.in_flight and not hook.replays.items
+        warnings = [
+            r.getMessage()
+            for r in caplog.records
+            if r.name == "qq_v2_sdk.transport.webhook" and r.levelno == logging.WARNING
+        ]
+        assert warnings == ["Webhook delivery failed with no waiter: queue_full"]
     asyncio_records = [r for r in caplog.records if r.name == "asyncio"]
     assert not any(r.levelno >= logging.ERROR for r in asyncio_records)
 

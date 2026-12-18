@@ -1,5 +1,6 @@
 import asyncio
 import time
+from unittest.mock import create_autospec
 
 import pytest
 from aiohttp import web
@@ -97,3 +98,18 @@ async def test_client_shares_transport_config_with_webhook():
     async with Client("app", "fixture-secret", transport_config=shared) as client:
         assert client.http.transport_config is shared
         assert client.create_webhook().transport_config is shared
+
+
+async def test_event_accepts_autospec_and_rejects_sync():
+    async def on_ready(_envelope):
+        pass
+
+    mock = create_autospec(on_ready)
+    async with Client("app", "fixture-secret") as client:
+        client.event(mock)
+        await client.accept(
+            RawEnvelope({"op": 0, "t": "READY", "d": {}}, time.time(), "webhook")
+        )
+        mock.assert_awaited_once()
+        with pytest.raises(TypeError):
+            client.event(lambda _envelope: None)

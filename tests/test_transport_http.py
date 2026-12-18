@@ -633,7 +633,6 @@ async def test_http_transport_applies_configured_concurrency(config):
             with pytest.raises(V2Error) as error:
                 await http.request(spec(config, "GET", "/items"))
             assert error.value.code == "request_capacity"
-            assert peak == 1
             release.set()
             await asyncio.gather(*tasks)
             assert peak == 1
@@ -785,5 +784,6 @@ async def test_close_cancels_presigned_part_upload(config):
                 and not http._active
             )
         finally:
+            await http.close()
             server.close()
             await server.wait_closed()

@@ -2,10 +2,11 @@
 
 import asyncio
 import copy
-import inspect
 import json
 import math
+import sys
 from dataclasses import dataclass
+from inspect import iscoroutinefunction as _inspect_iscoroutinefunction
 from types import MappingProxyType
 from typing import Any, cast
 
@@ -13,6 +14,12 @@ from ._timeout import timeout
 from .catalog import EVENT_INTENTS, EVENT_NAMES
 from .errors import V2Error
 from .event_types import SHAPES, TypedNotice, invalid_fields, missing_fields
+
+_is_async_callback = (
+    _inspect_iscoroutinefunction
+    if sys.version_info >= (3, 13)
+    else asyncio.iscoroutinefunction
+)
 
 
 def validate_event(payload):
@@ -302,7 +309,7 @@ class EventBus:
             or not 0 < timeout <= 60
             or type(include_recovered) is not bool
             or callback is not None
-            and not inspect.iscoroutinefunction(callback)
+            and not _is_async_callback(callback)
         ):
             raise V2Error(
                 "invalid_subscription",

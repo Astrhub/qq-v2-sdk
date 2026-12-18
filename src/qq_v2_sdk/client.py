@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import inspect
 import ssl
 from collections.abc import Awaitable, Callable
 from types import TracebackType
@@ -11,6 +10,7 @@ from typing import Literal, TypeVar
 
 from .api import QQAPI
 from .catalog import EVENT_NAMES
+from .events import _is_async_callback
 from .intents import Intents
 from .protocol import RawEnvelope, RobotKey, TransportIdentity
 from .transport import (
@@ -93,7 +93,7 @@ class Client:
         Name the handler after the event, such as `on_ready` for `READY`.
         It receives one `RawEnvelope` and overrides the matching method on this instance.
         """
-        if not inspect.iscoroutinefunction(handler):
+        if not _is_async_callback(handler):
             raise TypeError("Event handlers must be async functions")
         if handler.__name__ not in _HANDLERS.values():
             raise ValueError(f"Unknown QQ event handler: {handler.__name__}")
