@@ -20,6 +20,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 - Keep healthy WebSocket shards running when a callback fails on another shard.
 - Describe unsupported capabilities without prototype wording and clarify the sandbox rejection message; accept `unittest.mock.create_autospec` async callbacks on Python 3.10 through 3.12 while retaining deprecation-warning-free coroutine checks on Python 3.13 and later.
 - Treat invalid IDs, upload URLs and cursors returned by upload preparation and pagination as response errors; caller input errors still raise `ValidationError`.
+- Remove redundant deep copies when parsing events and building or exporting read-only event views.
 
 ## 0.1.0 - 2026-12-18
 

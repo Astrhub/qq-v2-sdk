@@ -87,7 +87,7 @@ class NativeEvent:
         diagnostic=None,
     ):
         validate_event(payload)
-        self._payload = freeze(copy.deepcopy(payload))
+        self._payload = freeze(payload)
         self.context = context
         self.diagnostic = diagnostic
         self.client = client
@@ -137,7 +137,7 @@ class NativeEvent:
 
     def raw(self):
         """Copy the entire payload into mutable mappings and lists."""
-        return copy.deepcopy(self._thaw(self._payload))
+        return self._thaw(self._payload)
 
     @staticmethod
     def _thaw(value):

@@ -1,6 +1,5 @@
 """Parse QQ events, build API requests and interpret responses."""
 
-import copy
 import json
 import time
 from collections import OrderedDict
@@ -94,7 +93,7 @@ class RawEnvelope:
                 raise ValueError
         except (ValueError, UnicodeError, RecursionError) as exc:
             raise V2Error("invalid_event", "Invalid QQ event envelope.") from exc
-        return cls(copy.deepcopy(payload), time.time() if now is None else now)
+        return cls(payload, time.time() if now is None else now)
 
     @property
     def event_id(self):
