@@ -4,6 +4,10 @@
 
 ## 未发布
 
+### 新增
+
+- 新增不可变的 `TransportConfig`，用于配置 HTTP 连接池、并发上限和超时；`Client`、`HTTPTransport` 和 `Webhook` 可以通过 `transport_config` 传入。
+
 ### 修复
 
 - 允许已校验且不超过 5 MiB 的 `file_data` 上传通过请求 JSON 大小检查。

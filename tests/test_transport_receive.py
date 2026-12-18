@@ -9,6 +9,7 @@ from multidict import CIMultiDict
 
 from qq_v2_sdk import ShardIngress
 from qq_v2_sdk.errors import V2Error
+from qq_v2_sdk.transport.config import TransportConfig
 from qq_v2_sdk.transport.webhook import Webhook, signing_key
 from qq_v2_sdk.transport.websocket import Gateway
 
@@ -505,3 +506,26 @@ async def test_documented_resume_then_invalid_session_identifies(
         assert all(ws.closed for ws in (first, resumed, fresh))
     finally:
         await gateway.close()
+
+
+async def test_webhook_config_limits_concurrency_and_handler_timeout():
+    receiver = BlockingReceiver()
+    hook = Webhook(
+        "app",
+        "fixture-secret",
+        receiver,
+        clock=lambda: 1000,
+        transport_config=TransportConfig(
+            webhook_max_concurrency=1, handler_timeout=0.05
+        ),
+    )
+    try:
+        first = asyncio.create_task(hook.handle(signed(event(id="a"))))
+        await asyncio.wait_for(receiver.started.wait(), 1)
+        other = await hook.handle(signed(event(id="b")))
+        assert other == ({"code": "callback_capacity"}, 503)
+        assert await asyncio.wait_for(first, 1) == ({"code": "callback_timeout"}, 503)
+        assert not hook.in_flight and not len(hook.replays.items)
+    finally:
+        receiver.release.set()
+        await hook.aclose()

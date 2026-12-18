@@ -24,6 +24,7 @@ from ..protocol import (
     openapi_base,
     validate_openapi_url,
 )
+from .config import TransportConfig
 
 logger = logging.getLogger(__name__)
 
@@ -103,6 +104,7 @@ class HTTPTransport:
         max_attempts: int = 3,
         token_provider: Callable[..., Awaitable[str]] | None = None,
         ssl_context: ssl.SSLContext | None = None,
+        transport_config: TransportConfig | None = None,
     ) -> None:
         """Configure the HTTP pool and authentication policy.
 
@@ -112,8 +114,10 @@ class HTTPTransport:
             max_attempts: Limit attempts for reads and Access Token requests.
             token_provider: Accept `rejected` as a keyword and return a valid Access Token.
             ssl_context: Configure TLS when using the default session factory.
+            transport_config: Set pool, concurrency and timeout limits for this instance.
         """
         self.ssl_context = ssl_context
+        self.transport_config = transport_config or TransportConfig()
         self.identity, self._secret, self.guard = identity, secret, guard
         self.token_provider = token_provider
         self.clock, self.sleep = clock, sleep
@@ -125,7 +129,7 @@ class HTTPTransport:
         self._refresh = None
         self._active = set()
         # Reserve pool capacity for WebSocket traffic and Access Token refreshes.
-        self._slots = asyncio.Semaphore(6)
+        self._slots = asyncio.Semaphore(self.transport_config.max_concurrency)
         self.closed = False
         self._closing = None
         self.last_outcome = "not_sent"
@@ -134,7 +138,8 @@ class HTTPTransport:
         return aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=self.timeout),
             connector=aiohttp.TCPConnector(
-                ssl=resolve_ssl_context(self.ssl_context), limit=8
+                ssl=resolve_ssl_context(self.ssl_context),
+                limit=self.transport_config.connector_limit,
             ),
             trust_env=False,
             cookie_jar=aiohttp.DummyCookieJar(),
@@ -397,7 +402,7 @@ class HTTPTransport:
                 else:
                     message = "JSON must be finite and no larger than 1 MiB."
                 raise V2Error("invalid_request", message) from None
-        if len(self._active) >= 32:
+        if len(self._active) >= self.transport_config.max_pending:
             raise V2Error(
                 "request_capacity", "Too many outstanding QQ requests.", status=429
             )

@@ -4,6 +4,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## Unreleased
 
+### Added
+
+- Add an immutable `TransportConfig` for HTTP connection pooling, concurrency limits and timeouts; `Client`, `HTTPTransport` and `Webhook` accept it as `transport_config`.
+
 ### Fixed
 
 - Allow validated `file_data` uploads up to 5 MiB to pass the JSON request size check.

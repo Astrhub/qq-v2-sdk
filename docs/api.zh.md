@@ -19,6 +19,7 @@
 | `max_auto_shards` | 自动分片数量的上限，默认为 32。 |
 | `ssl_context` | HTTP 和 WebSocket 共用的 TLS 上下文。 |
 | `environment` | 默认使用生产环境 `production`。当前版本不支持沙箱请求，选择 `sandbox` 后发起连接会抛出 `unsupported_environment`。 |
+| `transport_config` | 传给该客户端的传输配置，默认使用 `TransportConfig()`。客户端的 HTTP 传输和 Webhook 共用这份配置。 |
 
 你可以用 `@client.event` 注册异步回调，也可以在子类中覆写对应的 `on_*` 方法。回调接收一个 `RawEnvelope`，通过 `event.payload` 即可读取原始事件。关于客户端的启动和关闭，请参阅[核心概念](concepts.md)。
 
@@ -83,9 +84,28 @@ async def reply(client, event):
 - `GatewayGroup` 管理一组 WebSocket 连接。`IdentifyBudget` 负责并发建连频控（Identify 速率限制），`ShardIngress` 则记录各分片最近一次成功处理的事件序号。
 - `Webhook.handle(request)` 用原始请求体验签，分发事件后返回响应体和 HTTP 状态码。请将请求直接传入，不要预先读取或改写请求体。
 
+`Client`、`HTTPTransport` 和 `Webhook` 都可以通过 `transport_config` 参数接收不可变的 `TransportConfig`。`Client` 会把自己的配置传给由它创建的 HTTP 传输和 Webhook，两者共用同一份配置。连接池仅供出站 HTTP 使用，入站 Webhook 的并发上限各自独立。配置不合法时会在创建对象时抛出错误。
+
+| 字段 | 默认值 | 含义 |
+| --- | --- | --- |
+| `max_concurrency` | 6 | 同时进行的 HTTP 请求数。 |
+| `connector_limit` | 8 | 默认 HTTP 连接池的大小，必须大于 `max_concurrency`。 |
+| `max_pending` | 32 | 排队中与进行中的请求总数，至少为 `max_concurrency`。 |
+| `webhook_max_concurrency` | 16 | Webhook 同时处理的 HTTP 回调数和独立在途任务数，两者分别受此上限限制。 |
+| `body_timeout` | 5.0 | 读取 Webhook 入站请求体的超时秒数。 |
+| `handler_timeout` | 5.0 | 共享 Webhook 接收任务的超时秒数，重试不会延长这个时间。 |
+
+HTTP 请求自身的 `timeout` 保持不变。所有时长字段都必须是正的有限数值。
+
+```python
+from qq_v2_sdk import TransportConfig
+
+transport = TransportConfig(max_concurrency=4, connector_limit=8)
+```
+
 ::: qq_v2_sdk.transport
     options:
-      members: [HTTPTransport, HTTPResult, GatewayGroup, IdentifyBudget, ShardIngress, Gateway, GatewayClosed, Webhook]
+      members: [TransportConfig, HTTPTransport, HTTPResult, GatewayGroup, IdentifyBudget, ShardIngress, Gateway, GatewayClosed, Webhook]
       show_docstring_description: false
       show_docstring_parameters: false
       show_docstring_returns: false

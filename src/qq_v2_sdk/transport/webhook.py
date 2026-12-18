@@ -15,6 +15,7 @@ from .._timeout import timeout
 from ..errors import V2Error
 from ..ports import EventReceiver, StreamingRequest
 from ..protocol import ExpiringSet, RawEnvelope
+from .config import TransportConfig
 
 logger = logging.getLogger(__name__)
 
@@ -37,9 +38,11 @@ def signing_key(secret: str) -> Ed25519PrivateKey:
 
 
 async def bounded_body(
-    request: Request | StreamingRequest, limit: int = 1024 * 1024
+    request: Request | StreamingRequest,
+    limit: int = 1024 * 1024,
+    timeout_seconds: float = 5.0,
 ) -> bytes:
-    """Read the raw Webhook body within the byte limit and a five-second deadline."""
+    """Read the raw Webhook body within the byte limit and the configured deadline."""
     try:
         length = request.headers.get("content-length")
         if length is not None and (int(length) < 0 or int(length) > limit):
@@ -53,7 +56,7 @@ async def bounded_body(
     else:
         chunks = request.content.iter_chunked(65536)
     body = bytearray()
-    async with timeout(5):
+    async with timeout(timeout_seconds):
         async for chunk in chunks:
             if len(body) + len(chunk) > limit:
                 raise V2Error(
@@ -74,6 +77,7 @@ class Webhook:
         *,
         guard: Callable[[], None] = lambda: None,
         clock: Callable[[], float] = time.time,
+        transport_config: TransportConfig | None = None,
     ) -> None:
         """Bind the Webhook to one application and its event receiver."""
         self.appid, self.ingress, self.guard, self.clock = appid, ingress, guard, clock
@@ -81,6 +85,7 @@ class Webhook:
         self.replays = ExpiringSet(capacity=4096, ttl=300, clock=clock)
         self.last_authenticated = None
         self.challenge_answered = False
+        self.transport_config = transport_config or TransportConfig()
         self.active = 0
         self.stopped = False
         self.tasks = set()
@@ -124,7 +129,7 @@ class Webhook:
         """
         if self.stopped:
             return {"code": "service_stopped"}, 503
-        if self.active >= 16:
+        if self.active >= self.transport_config.webhook_max_concurrency:
             return {"code": "callback_capacity"}, 503
         self.active += 1
         task = asyncio.current_task()
@@ -141,7 +146,9 @@ class Webhook:
                     "Callback AppID does not match this instance.",
                     status=401,
                 )
-            body = await bounded_body(request)
+            body = await bounded_body(
+                request, timeout_seconds=self.transport_config.body_timeout
+            )
             self.guard()
             if self.stopped:
                 raise V2Error("service_stopped", "Webhook is stopped.", status=503)
@@ -222,7 +229,7 @@ class Webhook:
     async def _deliver(self, key: bytes, envelope: RawEnvelope) -> None:
         flight = self.in_flight.get(key)
         if flight is None:
-            if len(self.in_flight) >= 16:
+            if len(self.in_flight) >= self.transport_config.webhook_max_concurrency:
                 raise V2Error(
                     "callback_capacity",
                     "Too many callbacks are in flight.",
@@ -245,7 +252,7 @@ class Webhook:
 
     async def _receive(self, key: bytes, envelope: RawEnvelope) -> None:
         try:
-            async with timeout(5):
+            async with timeout(self.transport_config.handler_timeout):
                 await self.ingress.accept(envelope)
             self.guard()
             if self.stopped:

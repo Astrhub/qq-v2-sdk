@@ -6,7 +6,7 @@ from aiohttp import web
 from test_transport_http import MappedSession, upstream
 from test_transport_receive import HELLO, READY, gateway_document, signed
 
-from qq_v2_sdk import EVENT_INTENTS, Client, Intents, RawEnvelope
+from qq_v2_sdk import EVENT_INTENTS, Client, Intents, RawEnvelope, TransportConfig
 
 
 def test_intent_families_and_mask_operations():
@@ -90,3 +90,10 @@ async def test_ready_handler_can_close_its_own_gateway():
 
         await asyncio.wait_for(bot.start(), 3)
         assert finished.is_set() and bot.http.session.closed
+
+
+async def test_client_shares_transport_config_with_webhook():
+    shared = TransportConfig(webhook_max_concurrency=2)
+    async with Client("app", "fixture-secret", transport_config=shared) as client:
+        assert client.http.transport_config is shared
+        assert client.create_webhook().transport_config is shared

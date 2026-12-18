@@ -37,6 +37,7 @@ from .transport import (
     HTTPTransport,
     IdentifyBudget,
     ShardIngress,
+    TransportConfig,
     Webhook,
 )
 from .types import CallOptions, ProfileResult
@@ -78,6 +79,7 @@ __all__ = (
     "RobotKey",
     "ShardIngress",
     "Subscription",
+    "TransportConfig",
     "TransportIdentity",
     "TypedNotice",
     "V2Error",

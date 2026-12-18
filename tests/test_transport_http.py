@@ -9,6 +9,7 @@ from aiohttp import web
 
 from qq_v2_sdk import QQAPI, V2Error
 from qq_v2_sdk.protocol import RequestSpec
+from qq_v2_sdk.transport.config import TransportConfig
 from qq_v2_sdk.transport.http import HTTPTransport
 
 
@@ -504,3 +505,60 @@ async def test_oversized_json_rejected_before_token_or_request(config):
         assert http.session is None and http._refresh is None
     finally:
         await http.close()
+
+
+def test_transport_config_rejects_invalid_values():
+    with pytest.raises(ValueError):
+        TransportConfig(max_concurrency=True)
+    with pytest.raises(ValueError):
+        TransportConfig(connector_limit=6)
+    with pytest.raises(ValueError):
+        TransportConfig(max_concurrency=4, max_pending=2)
+    with pytest.raises(ValueError):
+        TransportConfig(body_timeout=float("nan"))
+    with pytest.raises(ValueError):
+        TransportConfig(handler_timeout=-1)
+    assert TransportConfig().max_pending == 32
+
+
+async def test_http_transport_applies_configured_concurrency(config):
+    entered = asyncio.Event()
+    release = asyncio.Event()
+    running, peak = 0, 0
+
+    async def handler(request):
+        nonlocal running, peak
+        if request.path == "/app/getAppAccessToken":
+            return web.json_response({"access_token": "t", "expires_in": 7200})
+        running += 1
+        peak = max(peak, running)
+        entered.set()
+        await release.wait()
+        running -= 1
+        return web.json_response({"id": "ok"})
+
+    async with upstream(handler) as base:
+        http = HTTPTransport(
+            config["identity"],
+            config["secret"],
+            session_factory=lambda: MappedSession(base),
+            transport_config=TransportConfig(
+                max_concurrency=1, connector_limit=2, max_pending=2
+            ),
+        )
+        try:
+            tasks = [
+                asyncio.create_task(http.request(spec(config, "GET", "/items")))
+                for _ in range(2)
+            ]
+            await asyncio.wait_for(entered.wait(), 1)
+            with pytest.raises(V2Error) as error:
+                await http.request(spec(config, "GET", "/items"))
+            assert error.value.code == "request_capacity"
+            assert peak == 1
+            release.set()
+            await asyncio.gather(*tasks)
+            assert peak == 1
+        finally:
+            release.set()
+            await http.close()
