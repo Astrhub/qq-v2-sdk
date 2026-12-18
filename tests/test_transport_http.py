@@ -427,6 +427,82 @@ async def test_native_tuwen_card_is_sent_and_invalid_bodies_stay_offline(config)
 
 
 @pytest.mark.filterwarnings("error::ResourceWarning")
+async def test_direct_upload_encodes_once_within_slot_and_pending_limit(
+    config, monkeypatch
+):
+    import json as json_module
+
+    from qq_v2_sdk.media_types import _DirectFileBody
+
+    original = json_module.dumps
+    dumps = []
+
+    def counting_dumps(value, *args, **kwargs):
+        if isinstance(value, _DirectFileBody):
+            dumps.append(True)
+        return original(value, *args, **kwargs)
+
+    monkeypatch.setattr(json_module, "dumps", counting_dumps)
+    entered, release = asyncio.Event(), asyncio.Event()
+    auth, bodies = [], []
+    tokens = 0
+
+    async def handler(request):
+        nonlocal tokens
+        if request.path == "/app/getAppAccessToken":
+            tokens += 1
+            return web.json_response(
+                {"access_token": f"token-{tokens}", "expires_in": 7200}
+            )
+        auth.append(request.headers["Authorization"])
+        if request.path == "/items":
+            entered.set()
+            await release.wait()
+            return web.json_response({"ok": True})
+        bodies.append(await request.read())
+        if len(bodies) == 1:
+            return web.json_response({"message": "unauthorized"}, status=401)
+        return web.json_response({"file_info": "fixture-file", "ttl": 0})
+
+    async with upstream(handler) as base:
+        http = HTTPTransport(
+            config["identity"],
+            config["secret"],
+            session_factory=lambda: MappedSession(base),
+            transport_config=TransportConfig(
+                max_concurrency=1, connector_limit=2, max_pending=2
+            ),
+        )
+        api = QQAPI(http)
+        try:
+            assert (await http.token()) == "token-1"
+            get_task = asyncio.create_task(http.request(spec(config)))
+            await asyncio.wait_for(entered.wait(), 5)
+            upload = asyncio.create_task(
+                api.post_group_file(
+                    "g", 4, file_name="big.bin", file_data=b"x" * (5 * 1024 * 1024)
+                )
+            )
+            await asyncio.sleep(0)
+            with pytest.raises(V2Error) as capacity:
+                await api.post_c2c_file("u", 4, file_name="s.bin", file_data=b"s")
+            assert capacity.value.code == "request_capacity"
+            assert dumps == []
+            release.set()
+            assert (await asyncio.wait_for(get_task, 5)).data == {"ok": True}
+            assert await asyncio.wait_for(upload, 10) == {
+                "file_info": "fixture-file",
+                "ttl": 0,
+            }
+            assert auth == ["QQBot token-1", "QQBot token-1", "QQBot token-2"]
+            assert len(bodies) == 2 and bodies[0] == bodies[1]
+            assert len(dumps) == 1
+        finally:
+            release.set()
+            await http.close()
+
+
+@pytest.mark.filterwarnings("error::ResourceWarning")
 async def test_direct_media_upload_allows_base64_payload_within_limit(config):
     payload = bytes(range(256)) * 20480
     uploaded = []

@@ -10,7 +10,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ### Fixed
 
-- Allow validated `file_data` uploads up to 5 MiB to pass the JSON request size check.
+- Allow validated `file_data` uploads up to 5 MiB to pass the JSON request size check and encode the body once per request, reusing it across the Access Token retry.
 - Coalesce concurrent Webhook retries with the same signature into one handler call. Closing the Webhook cancels slow body reads, and a successful delivery keeps the Webhook online after all waiters cancel.
 - Describe unsupported capabilities without prototype wording and clarify the sandbox rejection message; use `inspect.iscoroutinefunction` for subscription callbacks.
 

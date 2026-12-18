@@ -206,7 +206,14 @@ class HTTPTransport:
             self.session = self._factory()
 
     async def _exchange(
-        self, method, url, *, headers=None, json_body=None, multipart=None
+        self,
+        method,
+        url,
+        *,
+        headers=None,
+        json_body=None,
+        multipart=None,
+        direct_body: bytes | None = None,
     ):
         validate_openapi_url(url, self.identity.robot.environment)
         self.start()
@@ -215,9 +222,8 @@ class HTTPTransport:
             "headers": {"Accept-Encoding": "identity", **(headers or {})},
             "allow_redirects": False,
         }
-        if isinstance(json_body, _DirectFileBody):
-            encoded = json.dumps(json_body, allow_nan=False).encode()
-            kwargs["data"] = io.BytesIO(encoded)
+        if direct_body is not None:
+            kwargs["data"] = io.BytesIO(direct_body)
             kwargs["headers"]["Content-Type"] = "application/json"
         elif json_body is not None:
             kwargs["json"] = json_body
@@ -436,20 +442,16 @@ class HTTPTransport:
             )
         url = spec.url
         validate_openapi_url(url, self.identity.robot.environment)
-        if spec.json_body is not None:
-            direct_upload = isinstance(spec.json_body, _DirectFileBody)
-            limit = 1024 * 1024
-            if direct_upload:
-                limit += 4 * ((MAX_DIRECT_FILE_BYTES + 2) // 3)
+        direct_upload = isinstance(spec.json_body, _DirectFileBody)
+        if spec.json_body is not None and not direct_upload:
             try:
-                if len(json.dumps(spec.json_body, allow_nan=False)) > limit:
+                if len(json.dumps(spec.json_body, allow_nan=False)) > 1024 * 1024:
                     raise ValueError
             except (TypeError, ValueError):
-                if direct_upload:
-                    message = "Direct file upload JSON exceeds its size limit."
-                else:
-                    message = "JSON must be finite and no larger than 1 MiB."
-                raise V2Error("invalid_request", message) from None
+                raise V2Error(
+                    "invalid_request",
+                    "JSON must be finite and no larger than 1 MiB.",
+                ) from None
         if len(self._active) >= self.transport_config.max_pending:
             raise V2Error(
                 "request_capacity", "Too many outstanding QQ requests.", status=429
@@ -459,6 +461,20 @@ class HTTPTransport:
         request_phase = "not_sent"
         try:
             async with timeout(self.timeout * 5), self._slots:
+                direct_body = None
+                if direct_upload:
+                    limit = 1024 * 1024 + 4 * ((MAX_DIRECT_FILE_BYTES + 2) // 3)
+                    try:
+                        direct_body = json.dumps(
+                            spec.json_body, allow_nan=False
+                        ).encode()
+                        if len(direct_body) > limit:
+                            raise ValueError
+                    except (TypeError, ValueError):
+                        raise V2Error(
+                            "invalid_request",
+                            "Direct file upload JSON exceeds its size limit.",
+                        ) from None
                 try:
                     token = await self.token()
                 except V2Error as exc:
@@ -488,8 +504,9 @@ class HTTPTransport:
                                 "Authorization": f"QQBot {token}",
                                 "X-Union-Appid": self.identity.robot.appid,
                             },
-                            json_body=spec.json_body,
+                            json_body=None if direct_upload else spec.json_body,
                             multipart=spec.multipart,
+                            direct_body=direct_body,
                         )
                         safe = self._safe_headers(headers)
                         # Retrying on error text alone could duplicate a successful write.

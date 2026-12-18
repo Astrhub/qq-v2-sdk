@@ -10,7 +10,7 @@
 
 ### 修复
 
-- 允许已校验且不超过 5 MiB 的 `file_data` 上传通过请求 JSON 大小检查。
+- 允许已校验且不超过 5 MiB 的 `file_data` 上传通过请求 JSON 大小检查；直传请求体每次请求只编码一次，Token 刷新重试复用同一份字节。
 - Webhook 同签名的并发重试只调用一次事件回调。关闭 Webhook 时会取消慢读体请求，成功投递后即使所有等待者已取消，Webhook 仍保持在线。
 - 不支持能力的提示文案去掉原型字样，沙箱拒绝提示说明当前 SDK 不支持沙箱；订阅回调改用 `inspect.iscoroutinefunction`。
 
