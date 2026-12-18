@@ -395,6 +395,7 @@ class Gateway:
             elif op == 0:
                 ready = payload.get("t") == "READY"
                 resumed = payload.get("t") == "RESUMED"
+                session_id = self.session_id
                 if ready:
                     data = payload.get("d")
                     if (
@@ -405,17 +406,18 @@ class Gateway:
                         raise V2Error(
                             "invalid_ready", "QQ READY lacks a session ID.", status=502
                         )
+                    session_id = data["session_id"]
                     self.ingress.last_sequence = None
                 envelope = replace(
                     envelope,
                     transport="websocket",
                     shard=self.shard,
-                    session_id=data["session_id"] if ready else self.session_id,
+                    session_id=session_id,
                     generation=getattr(self.http.identity, "generation", None),
                 )
                 await self.ingress.accept(envelope)
                 if ready:
-                    self.session_id = data["session_id"]
+                    self.session_id = envelope.session_id
                 if ready or resumed:
                     if resumed and self.session_id is None:
                         raise V2Error(

@@ -126,8 +126,9 @@ class Client:
                     envelope, payload=copy.deepcopy(envelope.payload)
                 )
                 await raw_hook(raw_envelope)
+                # Events skipped here were never handled, so they must stay unacknowledged.
                 if self._closed:
-                    return
+                    raise asyncio.CancelledError
             if handler is not None:
                 await handler(envelope)
         finally:

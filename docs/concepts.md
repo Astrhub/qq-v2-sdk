@@ -23,9 +23,11 @@ print(int(selected))
 
 The client passes one `RawEnvelope` to each async handler. For example, `on_ready` handles `READY`. If you register a function with `@client.event`, it takes precedence over the subclass method of the same name on that instance.
 
-To observe every `op=0` dispatch, including `READY`, `RESUMED` and unknown future events, register an async `on_raw_event(envelope)` with `@client.event` or as a subclass method. The SDK awaits it before the dedicated handler; it receives a deep copy of the payload, so changes do not affect later handlers, session state or acknowledgements. Exceptions and cancellation propagate and stop the shard sequence from advancing or the webhook from acknowledging.
+To observe every `op=0` dispatch, including `READY`, `RESUMED` and unknown future events, register an async `on_raw_event(envelope)` with `@client.event` or as a subclass method. The SDK awaits it before the dedicated handler; it receives a deep copy of the payload, so changes do not affect later handlers, session state or acknowledgements. If it raises an exception or is cancelled, or if you close the client inside the hook, that event is not acknowledged.
 
 The SDK waits for the handler to return successfully before it advances the shard’s sequence number or acknowledges a webhook. Concurrent retries with the same signature share one handler call on the same `Webhook` instance. If you need durable delivery, save the event before returning and process it separately.
+
+In a single WebSocket shard, an exception from a callback propagates to the caller. With multiple shards, an ordinary exception from a raw or named callback stops only that shard; `GatewayGroup.status()` marks it `handler_failed` and `reload_required`, and the SDK does not automatically replay the event. If every shard fails, the group fails. Cancellation and gateway authentication errors are not isolated.
 
 In automatic mode, the client uses the shard count QQ recommends. If that count exceeds `max_auto_shards` (32 by default), the client raises `shard_capacity` before opening any WebSocket connections. To run a single shard manually, set `shard=(index, count)` with a zero-based index. Each shard tracks its own sequence number, but all shards in the group share QQ’s Identify rate limit.
 

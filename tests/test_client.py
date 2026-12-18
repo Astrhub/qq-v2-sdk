@@ -202,6 +202,34 @@ async def test_raw_event_hook_failure_withholds_webhook_ack():
         assert len(calls) == 2 and len(hook.replays.items) == 1
 
 
+async def test_raw_event_hook_can_close_client_before_dispatch():
+    seen = []
+
+    async with Client("app", "fixture-secret", intents=Intents.none()) as client:
+
+        @client.event
+        async def on_raw_event(_envelope):
+            await client.close()
+
+        @client.event
+        async def on_ready(_envelope):
+            seen.append(True)
+
+        ingress = ShardIngress(client)
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(
+                ingress.accept(
+                    RawEnvelope(
+                        {"op": 0, "s": 4, "t": "READY", "d": {}},
+                        time.time(),
+                        "websocket",
+                    )
+                ),
+                2,
+            )
+        assert not seen and ingress.last_sequence is None
+
+
 def test_intents_from_raw_preserves_unknown_bits_and_defaults():
     flags = Intents.from_raw((1 << 31) | 1)
     assert int(flags) == (1 << 31) | 1
