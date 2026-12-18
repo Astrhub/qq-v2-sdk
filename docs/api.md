@@ -24,14 +24,16 @@
 
 `proxy` defaults to `None` and accepts an HTTP(S) proxy URL for the Token, OpenAPI, WebSocket and presigned upload connections the SDK creates itself. Presigned uploads send no QQ credentials or cookies and do not follow redirects; their pool is separate from the shared HTTP pool and reuses its TLS context and connection limit. WebSocket connections use the `ssl_context` passed to `GatewayGroup`, which is shared when you use `Client`. Inbound Webhooks are not affected by `proxy`.
 
+`max_concurrency` and `max_pending` limit `HTTPTransport.request()` only. Presigned PUT uploads use a separate pool and are still bounded by `connector_limit`; `close()` cancels and waits for uploads in progress.
+
 A custom `session_factory` and a `ws_session` you pass in configure their proxy and TLS themselves, and `HTTPTransport` still closes sessions created by the factory.
 
 | Field | Default | Meaning |
 | --- | --- | --- |
-| `max_concurrency` | 6 | HTTP requests in progress at the same time. |
+| `max_concurrency` | 6 | `HTTPTransport.request()` calls in progress at the same time. |
 | `connector_limit` | 8 | Size of the default HTTP connection pool; must be greater than `max_concurrency`. |
 | `proxy` | `None` | HTTP or HTTPS proxy URL for connections the SDK creates. |
-| `max_pending` | 32 | Requests waiting or in progress; at least `max_concurrency`. |
+| `max_pending` | 32 | `HTTPTransport.request()` calls waiting or in progress; at least `max_concurrency`. |
 | `webhook_max_concurrency` | 16 | In-flight tasks and HTTP callback requests handled by the Webhook, each limited to this many at a time. |
 | `body_timeout` | 5.0 | Seconds allowed for reading an inbound Webhook request body. |
 | `handler_timeout` | 5.0 | Seconds allowed for the shared Webhook receive task; retries do not extend it. |

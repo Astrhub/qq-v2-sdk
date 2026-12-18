@@ -88,14 +88,16 @@ async def reply(client, event):
 
 可选的 `proxy` 字段默认为 `None`，可填写 HTTP 或 HTTPS 代理地址，SDK 会把它用于自建的 Token、OpenAPI、WebSocket 和预签名上传连接。预签名上传不发送 QQ 凭据或 Cookie，也不跟随重定向；上传连接池独立于共享 HTTP 连接池，并复用它的 TLS 上下文和连接上限。WebSocket 连接使用传给 `GatewayGroup` 的 `ssl_context`，通过 `Client` 创建时两者共享同一个上下文。Webhook 入站请求不受 `proxy` 影响。
 
+`max_concurrency` 和 `max_pending` 只限制 `HTTPTransport.request()`。预签名 PUT 上传使用独立连接池，仍受 `connector_limit` 限制；调用 `close()` 时会取消并等待在途上传结束。
+
 自定义的 `session_factory` 和传入的 `ws_session` 由提供方自行配置代理和 TLS，`HTTPTransport` 仍会关闭 factory 创建的会话。
 
 | 字段 | 默认值 | 含义 |
 | --- | --- | --- |
-| `max_concurrency` | 6 | 同时进行的 HTTP 请求数。 |
+| `max_concurrency` | 6 | 同时进行的 `HTTPTransport.request()` 请求数。 |
 | `connector_limit` | 8 | 默认 HTTP 连接池的大小，必须大于 `max_concurrency`。 |
 | `proxy` | `None` | SDK 自建连接使用的 HTTP 或 HTTPS 代理地址。 |
-| `max_pending` | 32 | 排队中与进行中的请求总数，至少为 `max_concurrency`。 |
+| `max_pending` | 32 | 排队中与进行中的 `HTTPTransport.request()` 请求总数，至少为 `max_concurrency`。 |
 | `webhook_max_concurrency` | 16 | Webhook 同时处理的 HTTP 回调数和独立在途任务数，两者分别受此上限限制。 |
 | `body_timeout` | 5.0 | 读取 Webhook 入站请求体的超时秒数。 |
 | `handler_timeout` | 5.0 | 共享 Webhook 接收任务的超时秒数，重试不会延长这个时间。 |

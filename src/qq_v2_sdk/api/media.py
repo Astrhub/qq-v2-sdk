@@ -7,8 +7,6 @@ import math
 from typing import TypeVar
 from uuid import uuid4
 
-import aiohttp
-
 from ..errors import V2Error
 from ..identifiers import child_operation_id, text_id
 from ..media_types import (
@@ -17,6 +15,7 @@ from ..media_types import (
     _DirectFileBody,
     media_url,
 )
+from ..transport.http import HTTPTransport
 from .messages import fields, segment
 
 FILE_TYPES = {"image": 1, "video": 2, "record": 3, "file": 4}
@@ -142,28 +141,8 @@ class NativeUploadHandle:
                 )
             url = self.parts[index - self.index_base]
             try:
-                async with self.view.http._get_upload_session().put(
-                    url,
-                    data=data,
-                    allow_redirects=False,
-                ) as response:
-                    if not 200 <= response.status < 300:
-                        raise V2Error(
-                            "upload_failed",
-                            "Part upload failed.",
-                            phase="result_unknown",
-                            status=502,
-                            http_status=response.status,
-                        )
+                await self.view.http._put_upload_part(url, data)
                 self.put_done.add(index)
-            except (aiohttp.ClientError, OSError, asyncio.TimeoutError):
-                self.close()
-                raise V2Error(
-                    "upload_failed",
-                    "Part upload was interrupted.",
-                    phase="result_unknown",
-                    status=502,
-                ) from None
             except BaseException:
                 self.close()
                 raise
@@ -245,6 +224,8 @@ class NativeMediaMixin:
     For direct uploads, supply `file_data` and `file_name`; use a URL or multipart
     upload for files larger than 5 MiB.
     """
+
+    http: HTTPTransport
 
     async def _native_file(
         self,

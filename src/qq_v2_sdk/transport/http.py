@@ -130,6 +130,7 @@ class HTTPTransport:
         self._expires = 0
         self._refresh = None
         self._active = set()
+        self._upload_tasks = set()
         # Reserve pool capacity for WebSocket traffic and Access Token refreshes.
         self._slots = asyncio.Semaphore(self.transport_config.max_concurrency)
         self.closed = False
@@ -163,6 +164,31 @@ class HTTPTransport:
                 proxy=self.transport_config.proxy,
             )
         return self._upload_session
+
+    async def _put_upload_part(self, url: str, data: memoryview) -> None:
+        """Upload one presigned part outside the shared request limits."""
+        session = self._get_upload_session()
+        task = asyncio.current_task()
+        self._upload_tasks.add(task)
+        try:
+            async with session.put(url, data=data, allow_redirects=False) as response:
+                if not 200 <= response.status < 300:
+                    raise V2Error(
+                        "upload_failed",
+                        "Part upload failed.",
+                        phase="result_unknown",
+                        status=502,
+                        http_status=response.status,
+                    )
+        except (asyncio.TimeoutError, aiohttp.ClientError, OSError):
+            raise V2Error(
+                "upload_failed",
+                "Part upload was interrupted.",
+                phase="result_unknown",
+                status=502,
+            ) from None
+        finally:
+            self._upload_tasks.discard(task)
 
     def check(self) -> None:
         """Reject requests after shutdown or when the environment is unsupported."""
@@ -575,7 +601,7 @@ class HTTPTransport:
         await asyncio.shield(self._closing)
 
     async def _close_owned(self, caller):
-        tasks = set(self._active)
+        tasks = self._active | self._upload_tasks
         if self._refresh is not None:
             tasks.add(self._refresh)
         tasks.discard(caller)

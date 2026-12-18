@@ -649,3 +649,65 @@ async def test_close_closes_upload_session_when_main_close_raises(config):
         assert not main.closed
     finally:
         await main.inner.close()
+
+
+async def test_close_cancels_presigned_part_upload(config):
+    entered = asyncio.Event()
+    finished = asyncio.Event()
+
+    async def proxy(reader, writer):
+        try:
+            header = await reader.readuntil(b"\r\n\r\n")
+            assert header.startswith(b"CONNECT ")
+            entered.set()
+            await reader.read()
+        finally:
+            writer.close()
+            await writer.wait_closed()
+            finished.set()
+
+    server = await asyncio.start_server(proxy, "127.0.0.1", 0)
+    port = server.sockets[0].getsockname()[1]
+
+    async def handler(request):
+        if request.path == "/app/getAppAccessToken":
+            return web.json_response({"access_token": "t", "expires_in": 7200})
+        return web.json_response(
+            {
+                "upload_id": "up",
+                "block_size": "4",
+                "parts": [
+                    {
+                        "index": 1,
+                        "block_size": "4",
+                        "presigned_url": f"https://127.0.0.1:{port}/part",
+                    }
+                ],
+            }
+        )
+
+    async with upstream(handler) as base:
+        http = HTTPTransport(
+            config["identity"],
+            config["secret"],
+            session_factory=lambda: MappedSession(base),
+            transport_config=TransportConfig(proxy=f"http://127.0.0.1:{port}"),
+        )
+        try:
+            handle = await QQAPI(http).begin_upload("group", "g", b"data")
+            part = asyncio.create_task(handle.put_part(1))
+            await asyncio.wait_for(entered.wait(), 5)
+            await http.close()
+            assert part.cancelled()
+            await asyncio.wait_for(finished.wait(), 2)
+            with pytest.raises(asyncio.CancelledError):
+                await part
+            assert (
+                handle.closed
+                and not handle.put_done
+                and not http._upload_tasks
+                and not http._active
+            )
+        finally:
+            server.close()
+            await server.wait_closed()
