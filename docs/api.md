@@ -86,6 +86,8 @@ reply = await message.reply(file=MediaInput.from_bytes(data, name="photo.png"))
 
 Pass either text or a file when replying to a group or C2C message, notification or interaction. `reply_private()` also supports files. Only `msg_id` replies reserve a sequence, after upload. Do not mix `msg_id` and `event_id`. Omit both for proactive messages.
 
+Both send methods return `SentMessage`. You can still import it from `qq_v2_sdk`, `qq_v2_sdk.models` or `qq_v2_sdk.models.sent`.
+
 `SentMessage.upload` retains the upload receipt and `raw` contains the message response. If the second step fails, inspect `V2Error.upload` and `phase`. Do not repeat an ambiguous write. Low-level calls still return dictionaries; see `MessageResponse` and `FileResponse` in `qq_v2_sdk.responses`.
 
 If a media reference expires while the SDK waits for a reply sequence, an HTTP slot or a token, the send fails with `media_expired`. The phase is `not_sent` before the first attempt or `rejected` after a 401. The SDK keeps the receipt, does not reupload, and does not reuse a reserved sequence.
@@ -96,11 +98,15 @@ Set `TransportConfig(media_cache_capacity=128)` to cache up to 128 upload receip
 
 The SDK counts `ttl` in seconds from the successful upload, not from when a waiting caller resumes. Zero means no time limit, but the least recently used entry can still be evicted. Only concurrent uploads are combined, never sends. Cancelling one caller leaves the others running; cancelling the last stops the upload. Failed uploads immediately release their slots and are not cached. Closing the transport clears the cache.
 
+If the transport stops a shared upload, callers still waiting receive `V2Error` with code `stale_generation` and status 409. Check `phase` for the upload outcome. A caller that cancels its own wait still receives `CancelledError`.
+
 ## Presigned uploads
 
-Use `MediaInput.from_path()` for local files and `MediaInput.from_bytes()` for bytes. `begin_upload()` uses the basename for a `Path` and `upload` for bytes unless you pass `name` explicitly. A `MediaInput` supplies its own name. Keep the file unchanged throughout the upload. The SDK reads and hashes up to 256 KiB at a time in worker threads. Files must contain 1 to 200,000,000 bytes.
+Use `MediaInput.from_path()` for local files. `begin_upload()` uses the basename for a `Path` and `upload` for byte buffers unless you pass `name` explicitly. A `MediaInput` supplies its own name. Keep the file unchanged throughout the upload. The SDK reads and hashes up to 256 KiB at a time in worker threads. Files must contain 1 to 200,000,000 bytes.
 
-Each transport admits up to `max_pending` local preparations, including queued callers. Further requests fail with `media_busy` before any file access. Preparations and presigned PUTs have separate concurrency limits, both set by `upload_concurrency`.
+`MediaInput.from_bytes()` and `begin_upload()` accept `bytes`, `bytearray` and `memoryview`. They reuse immutable bytes and copy other buffers. A manually constructed `NativeUploadHandle` takes its snapshot at construction. Media sends reject streams without reading or closing them.
+
+Each transport admits up to `max_pending` local preparations, including queued callers. Further requests fail with `media_busy` before any file access. Cancellation stops subsequent blocks. A file operation holds its slot until it finishes, even if its caller cancels. If work outlives the one-second shutdown deadline, `close()` reports `http_cleanup_incomplete`.
 
 Choose either `upload_all()` or manual `put_part()` and `finish_part()` calls. Call `complete()` only after every part is confirmed. A failed or cancelled batch closes the handle without merging.
 
@@ -117,9 +123,10 @@ async with await api.begin_upload("group", group_openid, file) as upload:
 
 Pass a builder directly in the corresponding field or call `.to_dict()` for a plain dictionary; dictionaries remain supported. Invalid fields raise `ValidationError('invalid_message', ...)`.
 
-- `Markdown(content=None, *, template_id=None, custom_template_id=None, params=None, force_verify_image_resource=None)`: Use native Markdown in group and C2C chats, where QQ has deprecated templates. `content` and the template fields are mutually exclusive. Choose either `template_id` or `custom_template_id`; `params` maps strings to lists of strings.
+- `Markdown(content=None, *, template_id=None, custom_template_id=None, params=None, force_verify_image_resource=None)`: Set `msg_type=2` for group and C2C messages. Prefer native Markdown because QQ has deprecated templates for these chats. Use either `content` or one template ID. `params` maps keys to nonempty sequences of strings.
 - `TuwenCard(title, description, url, pic_url)`: Use for a type 8 image-text card.
 - `Embed(title, *, prompt=None, thumbnail=None, fields=None)` and `Ark(template_id, kv)`: Use Embed and Ark in guild channels and guild direct messages.
+  `fields` takes a sequence of strings; `kv` maps keys to strings or sequences of string mappings. Use lists or tuples, not bare strings or byte buffers, for sequence fields.
 - `Button(label, data, *, type, id=None, style=0, visited_label=None, enter=None, reply=None, permission=None, unsupport_tips=None)`: Types 0, 1 and 2 are link, callback and command buttons. `enter=True` applies only to C2C chats. Set `unsupport_tips` to a non-empty message for clients that cannot perform the action. Omit it to leave the field out of the request.
 - `KeyboardBuilder(*, id=None).row(*buttons)`: Chain up to 5 rows of 5 buttons. The default permission type is 2; custom permission dictionaries are accepted. Identity-group permissions apply only to guild subchannels.
 
@@ -198,7 +205,7 @@ A custom `session_factory` and a `ws_session` you pass in configure their proxy 
 | `max_pending` | 32 | `HTTPTransport.request()` calls waiting or in progress; at least `max_concurrency`. |
 | `gateway_queue_size` | 64 | Positive integer; Dispatch events per WebSocket shard that can wait to be processed, excluding the event currently being received. |
 | `webhook_max_concurrency` | 16 | In-flight tasks and HTTP callback requests handled by the Webhook, each limited to this many at a time. |
-| `upload_concurrency` | 3 | Separate per-instance caps for local file preparation and presigned PUT requests; each `upload_all()` task further limits concurrency to the smaller of this value and the server's `upload_config.concurrency` (default 1). |
+| `upload_concurrency` | 3 | Separate per-instance limits for metadata checks, checksums, part reads and presigned PUTs. Each `upload_all()` also uses the smaller of this limit and the server’s `upload_config.concurrency` (default 1). |
 | `media_cache_capacity` | 0 | Maximum cached upload receipts. Zero disables caching and sharing. `max_pending` bounds distinct in-flight uploads when enabled. |
 | `body_timeout` | 5.0 | Seconds allowed for reading an inbound Webhook request body. |
 | `handler_timeout` | 5.0 | Seconds allowed for the shared Webhook receive task; retries do not extend it. |

@@ -15,7 +15,7 @@
 - Inline type hints and a `py.typed` marker for type checkers.
 - An immutable `TransportConfig` to tune HTTP connection pooling, concurrency limits, timeouts and an optional HTTP(S) proxy.
 - Use typed builders for Markdown, templates, image-text cards, Embed, Ark, buttons and keyboards. Pass them directly or call `.to_dict()`. Buttons can include a hint for older clients.
-- Send images, audio, video and files by URL, bytes or path with `send_group_media()`, `send_c2c_media()` or `reply(file=...)`. Local files stream in bounded chunks.
+- Send images, audio, video and files by URL, byte buffer or local path with `send_group_media()`, `send_c2c_media()` or `reply(file=...)`. The SDK snapshots mutable buffers and reads files in bounded chunks.
 - Compute the checksum once for concurrent uploads of the same file. Optionally reuse upload receipts for the same destination while sending each message separately.
 
 ## Installation
