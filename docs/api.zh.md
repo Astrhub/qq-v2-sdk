@@ -1,6 +1,6 @@
 # 接口参考
 
-以下类都可以从 `qq_v2_sdk` 直接导入。接口签名由 SDK 源码生成，可用于查阅参数名、默认值和返回类型。
+以下类均可以直接从 `qq_v2_sdk` 导入。各节末尾的接口签名由 SDK 源码自动生成，便于查阅参数名、默认值与返回类型。
 
 ::: qq_v2_sdk
     options:
@@ -9,31 +9,34 @@
 
 ## 客户端
 
-每个 `Client` 实例负责一个机器人的 HTTP 连接池和 WebSocket 分片，也可以为同一个机器人创建 Webhook。
+每个 `Client` 实例管理一个机器人的 HTTP 连接池、WebSocket 分片以及可选的 Webhook 传输。
 
 | 参数 | 用途 |
 | --- | --- |
 | `app_id`、`app_secret` | QQ 开放平台分配的应用 ID 和密钥。请将应用 ID 作为字符串传入。 |
-| `intents` | 指定要通过 WebSocket 订阅的事件，默认使用 `Intents.default()`。 |
-| `shard_mode`、`shard` | 默认自动分片。选择手动模式时，用 `(index, count)` 指定分片编号和总数。 |
-| `max_auto_shards` | 自动分片数量的上限，默认为 32。 |
+| `intents` | 通过 WebSocket 订阅的事件族，默认使用 `Intents.default()`。 |
+| `shard_mode`、`shard` | 分片模式，默认为 `auto`。选择 `manual` 时，用从 0 开始的 `(index, count)` 指定分片编号和总数。 |
+| `max_auto_shards` | 自动分片数量上限，默认为 32。 |
 | `ssl_context` | HTTP 和 WebSocket 共用的 TLS 上下文。 |
-| `environment` | 默认使用生产环境 `production`。当前版本不支持沙箱请求，选择 `sandbox` 后发起连接会抛出 `unsupported_environment`。 |
-| `transport_config` | 传给该客户端的传输配置，默认使用 `TransportConfig()`。客户端的 HTTP 传输和 Webhook 共用这份配置。 |
+| `environment` | 运行环境，默认使用 `production`。当前 SDK 不支持沙箱请求，选择 `sandbox` 后发起连接会抛出 `unsupported_environment`。 |
+| `transport_config` | 传输配置，默认使用 `TransportConfig()`。客户端创建的 HTTP 传输与 Webhook 共用这份配置。 |
+| `event_mode` | 回调参数模式，默认为 `raw`（传入 `RawEnvelope`）；设为 `typed` 后，具名回调接收类型化事件模型。 |
+| `reply_sequencer` | 共享的回复序号分配器（`ReplySequenceStore`），默认使用内存实现 `ReplySequencer()`。 |
 
-你可以用 `@client.event` 注册异步回调，也可以在子类中覆写对应的 `on_*` 方法。默认情况下，专用回调接收 `RawEnvelope`，可通过 `event.payload` 读取原始事件。设置 `event_mode="typed"` 后，专用回调会收到类型化模型。关于客户端的启动和关闭，请参阅[核心概念](concepts.md)。
+你可以使用 `@client.event` 注册异步回调，也可以在子类中覆写对应的 `on_*` 方法。关于生命周期钩子、分片隔离和独立监听，请参阅[核心概念](concepts.md)。
 
 ::: qq_v2_sdk.Client
     options:
       show_docstring_description: false
       show_docstring_parameters: false
       show_docstring_returns: false
+      show_docstring_raises: false
 
 ## 解析事件
 
-`parse_event(envelope, client.api)` 可以把 `op=0` 事件解析为模型。模型的 `author.id` 在群聊中取自 `author.member_openid`，在单聊中取自 `author.user_openid`，频道和频道私信则使用原始的 `author.id`。`event.raw` 的每一层都只读。需要修改时，用 `event.to_dict()` 或 `event.envelope.payload` 获取独立副本。未知事件或结构异常的事件返回 `GenericEvent`，可通过 `schema_missing` 和 `schema_invalid` 查看字段问题。
+`parse_event(envelope, client.api)` 将 `op=0` 分发事件解析为类型化模型。模型的 `author.id` 在群聊中取自 `author.member_openid`，在单聊中取自 `author.user_openid`，在频道和频道私信中沿用原始 `author.id`。`event.raw` 及其内部所有嵌套容器都是只读的；需要修改数据时，请调用 `event.to_dict()` 或读取 `event.envelope.payload` 获取独立的可变副本。
 
-事件含有非有限数值或超过结构上限时，独立调用 `parse_event(envelope, client.api)` 仍会抛出 `ValidationError`。回调收到的 `payload_omitted=True` 对象通过 `raw`、`to_dict()` 和 `envelope.payload` 只能取得信封头；普通字段异常的事件保留原始载荷。
+未知事件或缺少必需字段、字段类型异常的已知事件会返回 `GenericEvent`，并把字段诊断结果记录在 `schema_missing` 和 `schema_invalid` 中。独立调用 `parse_event()` 时，遇到非有限数值或超过结构上限的载荷仍会抛出 `ValidationError`。在类型化客户端分发中，注册 `on_unknown_event` 后会收到 `payload_omitted=True` 的 `GenericEvent`，此时 `raw`、`to_dict()` 和 `envelope.payload` 仅包含合法的信封头字段；普通字段异常的事件仍保留完整原始载荷。
 
 ```python
 from qq_v2_sdk import GroupMessage, parse_event
@@ -45,14 +48,13 @@ if isinstance(event, GroupMessage):
 
 ## 回复消息
 
-调用 `await message.reply(text)` 可回复原会话。如果要私聊回复群消息，请把原发送者的单聊 OpenID 传给 `await message.reply_private(user_openid, text)`。对方必须是机器人好友。频道回复使用 `channel_id`，频道私信使用 `guild_id`，两者都不传 `msg_seq`。
+调用 `await message.reply(text)` 即可回复原会话；如果要私聊回复一条群消息，请把发送者的单聊 OpenID 传给 `await message.reply_private(user_openid, text)`（对方须与机器人互为好友）。频道回复使用 `channel_id`，频道私信回复使用 `guild_id`，两者均不使用 `msg_seq`。
 
-同一 `QQAPI` 实例及其 `with_options()` 视图按机器人、环境和原始 `msg_id` 分配序号。群内回复和转私聊共用同一序列。序号从 1 开始，显式传入的序号必须递增，否则会报 `sequence_conflict`。发送失败后不回收序号。QQ 的回复额度另行计算。
+同一个 `QQAPI` 实例及其 `with_options()` 视图按机器人、环境和原始 `msg_id` 共享回复序号，群内回复和转私聊回复共用同一序列。自动分配的序号从 1 开始，显式传入的序号必须严格递增（否则会报 `sequence_conflict`），发送失败后不会回收已预留的序号。QQ 平台侧的被动回复次数额度另行计算。
 
-自定义存储必须返回 1 到 2,147,483,647 之间的整数。
-`ReplySequencer` 默认最多记录 32,768 个来源，从首次预留序号起保留一小时。容量用尽时，只有新来源会在发送前返回 `reply_capacity`，阶段为 `not_sent`。可向 `Client` 或 `QQAPI` 传入 `reply_sequencer=ReplySequencer(capacity=...)` 或共享的 `ReplySequenceStore`。直接调用底层接口时，序号由调用方管理。
+自定义 `ReplySequenceStore` 必须返回 `1` 到 `2,147,483,647` 之间的整数。默认内存实现 `ReplySequencer` 最多记录 32,768 个来源，并在首次预留后保留 1 小时；容量用尽时，只有新来源会在发送前失败，错误码为 `reply_capacity`、阶段为 `not_sent`。向 `Client` 或 `QQAPI` 传入 `reply_sequencer=ReplySequencer(capacity=...)` 或自定义存储即可调整容量或跨进程共享。直接调用底层 `post_*_message()` 接口时，序号由调用方自行管理。
 
-`SentMessage.id` 是刚发出的回复 ID，`ref_idx` 用于引用这条回复。调用 `await sent.recall()` 可撤回回复。群聊和单聊的撤回时限为 2 分钟。
+`SentMessage.id` 表示已发送回复的消息 ID，`SentMessage.ref_idx` 可用于引用该回复，调用 `await sent.recall()` 可以撤回消息。QQ 允许在 2 分钟内撤回群聊和单聊消息。
 
 ```python
 event = parse_event(envelope, client.api)
@@ -62,9 +64,9 @@ if isinstance(event, GroupMessage):
 
 ## 单聊流式回复
 
-`await message.reply_stream(content)` 发送索引为 0 的单聊首片。返回的 `StreamReply` 在后续分片中沿用同一个流式消息 ID 和 `msg_seq`。默认的 `append` 模式会追加文本。使用 `input_mode="replace"` 时，请传入全文并保留 QQ 已经下发的前缀。发送 Markdown 时设置 `content_type="markdown"`。
+调用 `await message.reply_stream(content)` 发送索引为 0 的单聊流式首片。返回的 `StreamReply` 会在后续分片中沿用同一个流式消息 ID 和 `msg_seq`。默认的 `input_mode="append"` 模式会向后追加文本；使用 `input_mode="replace"` 模式时，请传入完整正文并保留 QQ 已经下发的前缀。需要输出 Markdown 时，请将 `content_type` 设为 `"markdown"`。
 
-请等待 `stream.send(content)` 返回后再发下一片，并发发送会报 `stream_busy`。只有收到成功回执，`stream.index` 才会递增。如果在请求发出前或被明确拒绝后取消，可以手动重试同一片。结束片发送成功或发送结果未知时，流会关闭，后续调用会报 `stream_closed`。
+每次调用 `stream.send(content)` 后都应等待其返回再发下一片，并发调用会报 `stream_busy`。只有收到成功回执后，`stream.index` 才会递增。如果请求在发出前取消或被平台明确拒绝，可以手动重试同一分片。发送完结束片（`final=True`）或写入结果未知时，流会关闭，后续调用将报 `stream_closed`。
 
 ```python
 stream = await message.reply_stream("你好")
@@ -74,7 +76,7 @@ await stream.send("！", final=True)
 
 ## 发送媒体
 
-使用 `api.send_group_media()` 或 `api.send_c2c_media()` 上传并发送文件。QQ 负责下载 URL 指向的资源。SDK 直接上传不超过 5 MiB 的字节数据，较大的字节数据和本地文件使用分片上传。
+调用 `api.send_group_media()` 或 `api.send_c2c_media()` 可完成两段式媒体发送：先上传资源，再用返回的 `file_info` 单独发出一条 `msg_type=7` 消息。URL 来源交由 QQ 平台下载；字节缓冲区不超过 5 MiB 时由 SDK 直接上传，更大的字节缓冲区和本地文件则走预签名分片上传。
 
 ```python
 from qq_v2_sdk import MediaInput
@@ -84,31 +86,29 @@ sent = await api.send_group_media(group_openid, image)
 reply = await message.reply(file=MediaInput.from_bytes(data, name="photo.png"))
 ```
 
-回复群聊和单聊的消息、通知或互动时，文本与文件二选一。`reply_private()` 也支持文件。只有按 `msg_id` 回复时，SDK 才在上传成功后预留序号。`msg_id` 和 `event_id` 不能同时传入，主动发送时两者都不传。
+回复群聊或单聊的消息、通知或互动事件时，文本与 `file` 二选一（`reply_private()` 同样支持 `file`）。只有按 `msg_id` 回复时，SDK 才会在上传成功后预留序号；`msg_id` 与 `event_id` 不能同时传入，主动发送时两者都不传。
 
-两个发送方法都返回 `SentMessage`。仍可从 `qq_v2_sdk`、`qq_v2_sdk.models` 或 `qq_v2_sdk.models.sent` 导入这个类。
+这两个发送方法都返回 `SentMessage`，该类可从 `qq_v2_sdk`、`qq_v2_sdk.models`、`qq_v2_sdk.models.sent` 或 `qq_v2_sdk.responses` 导入。`SentMessage.upload` 保存上传回执（`MediaUpload`），`SentMessage.raw` 保存消息发送回执。如果第二步发送消息失败，请检查 `V2Error.upload` 和 `phase`，不要重放结果未知的写请求。底层 `post_*` 方法仍返回原始字典，对应类型标注见 `qq_v2_sdk.responses` 中的 `MessageResponse` 和 `FileResponse`。
 
-`SentMessage.upload` 保留上传回执，`raw` 保留消息发送回执。第二步失败时，可以查看 `V2Error.upload` 和 `phase`，结果未知时不要重发。底层接口仍返回字典，类型标注见 `qq_v2_sdk.responses` 中的 `MessageResponse` 和 `FileResponse`。
-
-如果回执在等待回复序号、HTTP 并发名额或令牌时过期，SDK 会报 `media_expired`。首次发送前的阶段为 `not_sent`，收到 401 后为 `rejected`。SDK 会保留上传回执，不自动重新上传，也不复用已经预留的序号。
+如果上传回执在等待回复序号、HTTP 并发名额或 Access Token 期间过期，发送会失败并抛出 `code="media_expired"`（首次尝试前 `phase` 为 `not_sent`，收到 HTTP 401 后为 `rejected`）。SDK 会把上传回执保留在异常上，不会自动重新上传，也不会复用已预留的序号。
 
 ### 复用已上传的媒体
 
-设置 `TransportConfig(media_cache_capacity=128)` 后，同一个 HTTP 传输实例最多缓存 128 条上传回执，默认不启用。只有机器人、环境、场景、目标、媒体类型、文件名和内容都相同时，多个 API 视图才会复用上传结果。URL 按完整地址匹配，资源变化时请更换地址。同一路径、同一版本的文件可以共享正在计算的摘要，计算完成后不保留摘要缓存。
+设置 `TransportConfig(media_cache_capacity=128)` 后，同一个 `HTTPTransport` 实例最多缓存 128 条上传回执（默认值为 `0`，不启用）。只有当机器人、环境、场景、发送目标、媒体类型、文件名和内容标识完全一致时，多个 `QQAPI` 视图才会复用上传回执。URL 按完整字符串匹配，远程资源更新后请更换 URL。同一路径且同一版本的本地文件会共享正在进行的摘要计算，计算完成后不保留摘要缓存。
 
-SDK 从上传成功时开始计算 `ttl`（秒），等待调用方恢复执行不会延长有效期。`0` 表示没有时间限制，容量满时仍会淘汰最久未使用的回执。并发请求只合并上传，每条消息单独发送。取消一个等待者不会影响其他调用方，最后一个等待者取消后才停止上传。上传失败时立即释放名额，不缓存失败结果。关闭传输实例时清空缓存。
+SDK 从上传成功时刻开始按 `ttl`（秒）计算过期时间，等待调用方恢复调度不会延长有效期；`ttl` 为 `0` 时不做时间过期限制，但在缓存满时仍会按 LRU 策略淘汰。缓存仅合并并发上传，每条消息仍各自独立发送。取消单个等待者不会中断其他等待者的上传，只有最后一个等待者取消后才会中止上传。失败的上传会立即释放名额且不写入缓存，关闭传输实例时会清空缓存。
 
-如果传输实例关闭导致共享上传中止，仍在等待的调用方会收到 `V2Error`，错误码为 `stale_generation`，状态码为 409。可通过 `phase` 判断上传阶段。主动取消等待的调用方仍会收到 `CancelledError`。
+如果传输实例关闭导致共享上传中止，仍在等待的调用方会收到 `V2Error`（错误码为 `stale_generation`，状态码为 `409`，保留各自的 `operation_id` 和上传 `phase`）；主动取消等待的调用方仍会收到 `CancelledError`。
 
 ## 预签名上传
 
-本地文件用 `MediaInput.from_path()`。调用 `begin_upload()` 时，`Path` 默认使用原文件名，字节缓冲区默认使用 `upload`。显式传入 `name` 时使用指定的名称。传入 `MediaInput` 时使用它自带的名称。上传期间请保持文件不变。SDK 在线程中分块读取文件并计算校验值，每次最多读取 256 KiB。文件大小须为 1 至 200,000,000 字节。
+构造本地上传输入时，本地文件请使用 `MediaInput.from_path()`，字节缓冲区请使用 `MediaInput.from_bytes()`。调用 `begin_upload()` 时，如果未显式传入 `name`，`Path` 默认取原文件名，字节缓冲区默认使用 `"upload"`；如果直接传入 `MediaInput`，则沿用其自带的文件名。上传期间请保持本地文件不变。工作线程会以每次最多 256 KiB 的分块读取文件并计算校验值，文件大小须在 1 到 200,000,000 字节之间。
 
-`MediaInput.from_bytes()` 和 `begin_upload()` 接受 `bytes`、`bytearray` 和 `memoryview`。SDK 复用不可变字节，为其他缓冲区创建快照。手动创建 `NativeUploadHandle` 时，构造器会立即保存快照。媒体发送接口拒绝流对象，不会读取或关闭它们。
+`MediaInput.from_bytes()` 和 `begin_upload()` 接受 `bytes`、`bytearray` 和 `memoryview`，其中不可变 `bytes` 直接复用，其余可变缓冲区会生成字节快照。手动实例化 `NativeUploadHandle` 时，构造器会立即保存缓冲区快照。媒体发送和上传接口会直接拒绝流对象，不会读取或关闭调用方传入的流。
 
-每个传输实例最多接纳 `max_pending` 个正在准备或排队等待的调用。超过上限时，SDK 会在访问文件前返回 `media_busy`。取消后不再读取后续块，正在执行的文件操作完成后才释放名额。如果文件操作在关闭时等待一秒后仍未结束，`close()` 会报告 `http_cleanup_incomplete`。
+每个传输实例最多接纳 `max_pending` 个本地文件准备请求（含排队中的调用），超出上限时会在访问文件系统前返回 `media_busy`。调用取消后不会继续读取后续分块，已经进入线程的文件操作会在结束后才释放并发名额。调用 `close()` 时，传输层会等待在途任务最多 1 秒并关闭 HTTP 会话；如果此后仍有任务或文件操作未完成，`close()` 会抛出 `http_cleanup_incomplete`。
 
-可以调用 `upload_all()`，也可以逐片调用 `put_part()` 和 `finish_part()`。全部分片确认后，再调用 `complete()` 合并。批量上传失败或取消时，SDK 会关闭上传句柄，不会合并分片。
+取得上传句柄后，可以调用 `upload_all()` 按并发上限自动上传并确认所有分片，也可以手动逐片调用 `put_part()` 和 `finish_part()`，全部分片确认后再调用 `complete()` 合并。如果批量上传失败或被取消，SDK 会关闭句柄而不会发起合并。
 
 ```python
 from qq_v2_sdk import MediaInput
@@ -121,14 +121,13 @@ async with await api.begin_upload("group", group_openid, file) as upload:
 
 ## 消息构造器
 
-对应字段可以直接传入构造器，也可以调用 `.to_dict()` 取得普通字典；字典仍然可用。字段不合法时抛出 `ValidationError('invalid_message', ...)`。
+所有消息构造器既可以直接传给消息发送方法的对应字段，也可以调用 `.to_dict()` 生成普通字典；原有字典输入继续有效。参数不合法时会抛出 `ValidationError("invalid_message", ...)`。
 
-- `Markdown(content=None, *, template_id=None, custom_template_id=None, params=None, force_verify_image_resource=None)`：群聊和单聊需要设置 `msg_type=2`。QQ 已废弃这两种场景下的模板，建议使用原生 Markdown。`content` 不能与 `template_id`、`custom_template_id` 或 `params` 同时使用。使用模板时，`template_id` 和 `custom_template_id` 必须二选一。`params` 仅用于模板，将参数名映射到非空的字符串序列。
-- `TuwenCard(title, description, url, pic_url)`：用于类型 8 的图文卡片。
-- `Embed(title, *, prompt=None, thumbnail=None, fields=None)` 和 `Ark(template_id, kv)`：在频道和频道私信中使用 Embed 和 Ark。
-  `fields` 接受字符串序列，`kv` 的值可以是字符串，也可以是由字符串键值映射组成的序列。需要序列时，可以传入列表、元组等，不能直接传入字符串或字节缓冲区。
-- `Button(label, data, *, type, id=None, style=0, visited_label=None, enter=None, reply=None, permission=None, unsupport_tips=None)`：类型 0、1、2 分别为跳转、回调和指令按钮。`enter=True` 仅适用于单聊。可以用非空字符串 `unsupport_tips` 设置旧版客户端不支持该操作时的提示。省略时，SDK 不发送这个字段。
-- `KeyboardBuilder(*, id=None).row(*buttons)`：链式添加行，最多 5 行、每行 5 个按钮。默认权限类型为 2，支持自定义权限字典。身份组权限仅适用于子频道。
+- `Markdown(content=None, *, template_id=None, custom_template_id=None, params=None, force_verify_image_resource=None)`：群聊和单聊发送时必须设置 `msg_type=2`。QQ 已废弃这两种场景下的模板，建议优先使用原生 Markdown。`content` 不能与 `template_id`、`custom_template_id` 或 `params` 同时使用；模板模式下必须在 `template_id` 和 `custom_template_id` 中二选一，且只有模板模式接受 `params`（将参数名映射到非空字符串序列）。
+- `TuwenCard(title, description, url, pic_url)`：构造 `msg_type=8` 图文卡片，并复用 `official_tuwen_card()` 完成校验。
+- `Embed(title, *, prompt=None, thumbnail=None, fields=None)` 和 `Ark(template_id, kv)`：用于频道和频道私信。`fields` 接受字符串序列，`kv` 的值可以是字符串，也可以是由字符串键值映射组成的序列。需要序列参数时，可以传入列表、元组等集合，不能直接传入字符串或字节缓冲区。
+- `Button(label, data, *, type, id=None, style=0, visited_label=None, enter=None, reply=None, permission=None, unsupport_tips=None)`：类型 `0`、`1`、`2` 分别对应跳转、回调和指令按钮。`enter=True` 仅适用于单聊。可通过非空字符串 `unsupport_tips` 为旧版客户端提供提示文案，省略时不发送该字段。
+- `KeyboardBuilder(*, id=None).row(*buttons)`：支持链式添加按钮行，最多 5 行、每行最多 5 个按钮。默认权限类型为 `2`，也接受自定义权限字典。身份组权限（`type=3`）仅适用于子频道。
 
 ```python
 from qq_v2_sdk import Button, KeyboardBuilder, Markdown
@@ -147,13 +146,13 @@ await api.post_group_message(
 host, port = await client.start_webhook()
 ```
 
-`start_webhook()` 返回实际绑定的 `(host, port)`，`port=0` 会选择空闲端口。服务端 TLS 上下文通过 `ssl_context` 单独传入。同一个客户端不能同时启动 Webhook 服务和网关的 `start()`。`run_webhook()` 接受相同参数并阻塞运行，不能在已运行的事件循环中调用。`await client.close()` 会释放内置服务；嵌入外部应用时继续使用 `create_webhook()`，它不会关闭调用方的服务器。
+`start_webhook()` 启动内置服务器并返回实际绑定的 `(host, port)`，传入 `port=0` 时由系统分配空闲端口。直连 HTTPS 时请传入服务端 `ssl_context`，也可以由反向代理终结 TLS。同一个客户端不能同时运行内置 Webhook 服务和 WebSocket 网关（`start()`）。`run_webhook()` 接受相同参数并阻塞运行，须在尚未运行事件循环的同步入口中调用。调用 `await client.close()` 会关闭内置服务；若要嵌入外部 Web 框架，请改用 `create_webhook()`，关闭客户端不会停止外部服务器。
 
 ## 互动应答
 
-`GROUP_ADD_ROBOT`、`GROUP_MSG_RECEIVE`、`FRIEND_ADD`、`C2C_MSG_RECEIVE` 以及群聊和单聊互动支持 `reply()`。回复使用外层 `id` 作为 `event_id`，不占用消息序号。如果缺少外层 ID，`Interaction.reply()` 会报 `invalid_source`，`ack()` 仍可使用 `d.id` 应答。
+群聊和单聊互动，以及 `GROUP_ADD_ROBOT`、`GROUP_MSG_RECEIVE`、`FRIEND_ADD`、`C2C_MSG_RECEIVE` 事件均支持被动 `reply()`。这类回复使用外层信封 `id` 作为 `event_id`，不占用回复序号。如果互动事件缺少外层 `id`，`Interaction.reply()` 会抛出 `invalid_source`，而 `ack()` 仍使用 `d.id` 正常应答。
 
-Webhook 的 `op=12` 只确认投递。类型为 11 或 12 的互动还需要单独调用 `ack()`，使用 `d.id` 应答，结果码为 0 到 5。收到指令回调后，请在 3 秒内应答，再做耗时操作。
+Webhook 返回 `op=12` 仅确认回调投递。对于类型为 11 或 12 的互动事件，还需要单独调用 `await event.ack(code)`（结果码 `0` 到 `5`，使用 `d.id`）。收到指令回调后请在 3 秒内先应答，再执行耗时操作。
 
 ```python
 from qq_v2_sdk import Client, Interaction
@@ -167,11 +166,11 @@ async def on_interaction_create(event: Interaction) -> None:
         await event.ack()
 ```
 
-同一 `QQAPI` 实例及其 `with_options()` 视图共享应答记录，结果保留 300 秒。成功后用相同结果码重复应答不会再次发送，改用其他结果码会报 `interaction_conflict`。前一次应答尚未完成时会报 `interaction_in_progress`。应答结果未知时，后续调用会报 `interaction_ack_unknown`。取消后，只有确定请求尚未发出或已被明确拒绝时，才可手动重试。
+同一个 `QQAPI` 实例及其 `with_options()` 视图会缓存互动应答结果 300 秒。用相同的成功结果码重复应答会直接返回而不再发请求；改用不同结果码会报 `interaction_conflict`，并发重叠调用会报 `interaction_in_progress`，前一次应答结果未知时后续调用会报 `interaction_ack_unknown`。任务取消后，只有在确认请求尚未发出或被明确拒绝时才可手动重试。
 
 ## 事件订阅
 
-从 `Intents.none()`、`Intents.default()` 或 `Intents.all()` 开始，按需把下列属性设为 `True` 或 `False`。如果已经知道要处理的 QQ 事件名，也可以直接调用 `Intents.from_events()` 来选择对应的事件族。
+从 `Intents.none()`、`Intents.default()` 或 `Intents.all()` 开始，按需把下列布尔属性设为 `True` 或 `False`；如果已知具体事件名，也可以直接调用 `Intents.from_events()` 选中对应事件族。
 
 | 事件族属性 | 订阅内容 |
 | --- | --- |
@@ -186,7 +185,7 @@ async def on_interaction_create(event: Interaction) -> None:
 | `audio_or_live_channel_member`、`audio_action` | 成员进出音视频频道、音频控制和麦克风事件 |
 | `message_audit` | 消息审核结果 |
 
-`Intents.from_raw(mask)` 可以用 `0..2**32-1` 范围内的整数显式构造订阅掩码；`|` 和 `&` 按整个 32 位掩码做并集或交集，其中也包括未知位；`~` 只返回 SDK 已知事件族中的补集，因此两次取反不会恢复未知位。要移除指定订阅位并保留其余未知位，请用减法。其他构造函数仍会拒绝未知位。
+`Intents.from_raw(mask)` 支持用 `0..2**32-1` 范围内的整数显式构造 32 位订阅掩码。`|` 和 `&` 作用于整个 32 位掩码并保留未知位，`~` 只对 SDK 已知事件族求补，因此两次取反不会恢复未知位；移除特定订阅位并保留其余未知位时请使用减法 `-`。其他构造方法仍会拒绝未知位。
 
 ::: qq_v2_sdk.Intents
     options:
@@ -197,13 +196,15 @@ async def on_interaction_create(event: Interaction) -> None:
 
 ## 异常
 
-`V2Error` 及其子类可以从 `qq_v2_sdk` 直接导入：`APIError`、`AuthError`、`ForbiddenError`、`NotFoundError`、`BadRequestError`、`RateLimitError`、`PassiveReplyError`、`ServerError`、`NetworkError` 和 `ValidationError`。原先捕获 `V2Error` 的代码也能捕获这些新子类。Token 错误的新子类不会改写旧的 `code` 和 `status`。各类别对应的场景见[核心概念](concepts.md)。`retry_after_seconds` 是只读属性，把 `Retry-After` 的秒数或 HTTP 日期转换为秒，响应头缺失或无法解析时返回 `None`；`retry_after` 保留原始响应头值。
+`V2Error` 及其全部子类均从 `qq_v2_sdk` 导出：`APIError`、`AuthError`、`ForbiddenError`、`NotFoundError`、`BadRequestError`、`RateLimitError`、`PassiveReplyError`、`ServerError`、`NetworkError` 和 `ValidationError`。原有捕获 `V2Error` 的代码会自动覆盖所有子类，且 Access Token 错误子类保持原有的 `code` 和 `status` 字段。完整分类表见[核心概念](concepts.md)。
+
+只读属性 `retry_after_seconds` 会把 `Retry-After` 响应头中的秒数或 HTTP 日期解析为非负秒数（缺失或无法解析时返回 `None`），`retry_after` 保留原始响应头字符串。
 
 ## 原生接口
 
-通过 `client.api` 可以直接调用 QQ 接口。如果应用已经创建了 `HTTPTransport`，也可以把它传给 `QQAPI`。调用异步方法时用 `await` 等待结果，遍历分页结果时用 `async for`。
+通过 `client.api` 可以直接调用 QQ 接口；如果应用自行创建了 `HTTPTransport`，也可以直接传给 `QQAPI`。单次接口用 `await` 调用，分页辅助方法用 `async for` 遍历。
 
-~~~python
+```python
 async def reply(client, event):
     data = event.payload["d"]
     return await client.api.post_group_message(
@@ -212,11 +213,15 @@ async def reply(client, event):
         msg_id=data["id"],
         msg_seq=1,
     )
-~~~
+```
 
-上例用 `msg_id` 指定要回复的消息。如果要发送多条回复，请为每条回复指定不同的 `msg_seq`。`operation_id` 仅用于追踪写入错误，应用仍需自行去重。上传媒体和发送图文卡片的示例见[快速开始](quickstart.md)。
+上例在低层接口中手动传入 `msg_id` 与 `msg_seq`。对同一条消息发送多条回复时请使用不同的 `msg_seq`；`operation_id` 仅用于关联写入错误，业务去重仍由应用负责。媒体上传与图文卡片示例见[快速开始](quickstart.md)。
 
-尚未封装成方法的 QQ OpenAPI 接口可以用 `QQAPI.request(method, path, *, params=None, json_body=None, multipart=None, operation_id=None)` 调用。`method` 使用大写的 HTTP 方法，`path` 必须以 `/` 开头，表示相对 QQ OpenAPI 的路径。调用时的鉴权、并发限制、超时和写入语义与其他方法一致，返回 `HTTPResult`。传输层会在等待并发名额或令牌之前保存查询参数、普通 JSON 请求体和表单字段的快照。收到 401 后重试时沿用这份快照。请求结束前，请确保 `FilePart` 引用的媒体仍可读取。
+### 原始请求与字段扩展
+
+对于尚未封装成类型化方法的 QQ OpenAPI 接口，可调用 `QQAPI.request(method, path, *, params=None, json_body=None, multipart=None, operation_id=None)`，传入大写 HTTP 方法和以 `/` 开头的相对路径。该入口复用与类型化方法相同的鉴权、并发限制、超时与写入语义，并返回包含 `data`、`status` 和 `trace_id` 的 `HTTPResult`。
+
+传输层会在等待并发名额或 Access Token 之前对查询参数、普通 JSON 请求体和表单字段做快照，并在 HTTP 401 重试时复用该快照。使用 `FilePart` 时，请在请求完成前保持底层媒体源可读。
 
 ```python
 from urllib.parse import quote
@@ -229,9 +234,7 @@ result = await client.api.request(
 print(result.data, result.status, result.trace_id)
 ```
 
-`post_group_message`、`post_c2c_message`、`post_c2c_stream_message`、`post_message`、`post_dms` 和 `post_keyboard_message` 可以用 `extra_body` 补充请求体字段，`get_group_announces` 可以用 `extra_query` 补充查询参数。
-
-只传入 QQ 已经为该接口开放的字段；其他接口和字段改用 `request()`。扩展键如果与方法的任一标准参数同名（包括未传入、仍取默认值的参数），会在发送前抛出 `V2Error`，错误码为 `invalid_request`。覆盖鉴权、身份、回复来源或受校验字段的扩展键同样会被拒绝。
+部分消息和查询方法支持传入 QQ 新开放的扩展字段：`post_group_message`、`post_c2c_message`、`post_c2c_stream_message`、`post_message`、`post_dms` 和 `post_keyboard_message` 接受 `extra_body`，`get_group_announces` 接受 `extra_query`。请只传入 QQ 已为该接口开放的字段；任何与方法标准参数同名（包括保持默认值的参数），或试图覆盖鉴权、身份、回复来源及受校验字段的扩展键，都会在发送前抛出 `V2Error`（错误码为 `invalid_request`）。
 
 ::: qq_v2_sdk.QQAPI
     options:
@@ -239,38 +242,39 @@ print(result.data, result.status, result.trace_id)
       show_docstring_description: false
       show_docstring_parameters: false
       show_docstring_returns: false
+      show_docstring_raises: false
       show_docstring_yields: false
 
-`HTTP_TARGETS` 中每个 `Endpoint.source` 是 QQ 文档或官方 botpy 的 URL，`Endpoint.since` 是 SDK 引入该接口的版本，`Endpoint.deprecated` 表示 QQ 已废弃该接口；这些字段与权限和实测状态相互独立。
+在 `HTTP_TARGETS` 中，每个 `Endpoint.source` 记录 QQ 官方文档或 `botpy` 源码 URL，`Endpoint.since` 记录引入该接口的 SDK 版本，`Endpoint.deprecated` 标记已废弃接口；这些元数据独立于机器人权限与实测状态。
 
 ## 底层传输
 
-- `HTTPTransport` 管理 Access Token 和 HTTP 连接池。调用 `request()` 后，可以从返回的 `HTTPResult` 中读取响应数据、HTTP 状态码和跟踪号。如果自行创建了 `HTTPTransport`，请在使用完毕后调用 `await http.close()`。
-- `GatewayGroup` 管理一组 WebSocket 连接。`IdentifyBudget` 负责并发建连频控（Identify 速率限制），`ShardIngress` 则记录各分片最近一次成功处理的事件序号。
-- `Webhook.handle(request)` 用原始请求体验签，分发事件后返回响应体和 HTTP 状态码。请将请求直接传入，不要预先读取或改写请求体。
+- `HTTPTransport` 管理 Access Token 刷新和出站 HTTP 连接池。调用 `request()` 返回包含响应数据、HTTP 状态码与跟踪号的 `HTTPResult`。自行创建 `HTTPTransport` 时，请在退出时调用 `await http.close()`。
+- `GatewayGroup` 管理一组 WebSocket 分片。`IdentifyBudget` 协调跨分片的 `IDENTIFY` 建连频控，`ShardIngress` 记录各分片最近一次确认处理的事件序号。
+- `Webhook.handle(request)` 对原始请求体做 Ed25519 验签，分发事件后返回 `(body, status)`。请将原始请求直接传入，不要预先读取或修改请求体。
 
-`Client`、`HTTPTransport` 和 `Webhook` 都可以通过 `transport_config` 参数接收不可变的 `TransportConfig`。配置不合法时会在创建对象时抛出错误。`Client` 会把自己的配置传给由它创建的 HTTP 传输和 Webhook，两者共用同一份配置。连接池仅供出站 HTTP 使用，入站 Webhook 的并发上限各自独立。
+### 传输配置
 
-可选的 `proxy` 字段默认为 `None`，可填写 HTTP 或 HTTPS 代理地址，SDK 会把它用于自建的 Token、OpenAPI、WebSocket 和预签名上传连接。预签名上传不发送 QQ 凭据或 Cookie，也不跟随重定向；上传连接池独立于共享 HTTP 连接池，并复用它的 TLS 上下文和连接上限。WebSocket 连接使用传给 `GatewayGroup` 的 `ssl_context`，通过 `Client` 创建时两者共享同一个上下文。Webhook 入站请求不受 `proxy` 影响。
+`Client`、`HTTPTransport` 和 `Webhook` 均可通过 `transport_config` 参数接收不可变的 `TransportConfig`，并在构造配置时立即校验全部字段。`Client` 会把同一份配置传给它创建的 `HTTPTransport` 和 `Webhook`。出站 HTTP 连接池与入站 Webhook 并发上限彼此独立。
 
-`max_concurrency` 和 `max_pending` 只限制 `HTTPTransport.request()`。预签名 PUT 上传使用独立连接池，仍受 `connector_limit` 限制；调用 `close()` 时会取消并等待在途上传结束。
+`proxy` 默认为 `None`，接受 HTTP 或 HTTPS 代理地址，作用于 SDK 自建的 Access Token、OpenAPI、WebSocket 及预签名上传连接。预签名上传使用独立连接池，不附带 QQ 凭据或 Cookie，也不跟随重定向，同时复用共享的 TLS 上下文和 `connector_limit`。WebSocket 连接使用传给 `GatewayGroup` 的 `ssl_context`（使用 `Client` 时自动共享）。入站 Webhook 不受 `proxy` 影响。
 
-自定义的 `session_factory` 和传入的 `ws_session` 由提供方自行配置代理和 TLS，`HTTPTransport` 仍会关闭 factory 创建的会话。
+`max_concurrency` 限制同时进行的 `HTTPTransport.request()` 请求数；`max_pending` 限制排队中与进行中的 `HTTPTransport.request()` 总数，并分别复用作本地文件准备以及启用缓存时在途不同上传资源的排队上限。预签名 PUT 使用独立连接池，受 `upload_concurrency` 和 `connector_limit` 限制；调用 `close()` 会取消并等待在途上传结束。自定义的 `session_factory` 和外部传入的 `ws_session` 需自行配置代理和 TLS，`HTTPTransport` 仍负责关闭由 `session_factory` 创建的会话。
 
 | 字段 | 默认值 | 含义 |
 | --- | --- | --- |
 | `max_concurrency` | 6 | 同时进行的 `HTTPTransport.request()` 请求数。 |
-| `connector_limit` | 8 | 默认 HTTP 连接池的大小，必须大于 `max_concurrency`。 |
-| `proxy` | `None` | SDK 自建连接使用的 HTTP 或 HTTPS 代理地址。 |
-| `max_pending` | 32 | 排队中与进行中的 `HTTPTransport.request()` 请求总数，至少为 `max_concurrency`。 |
-| `gateway_queue_size` | 64 | 正整数，每个 WebSocket 分片可等待处理的 Dispatch 数，不含正在接收的那条。 |
-| `webhook_max_concurrency` | 16 | Webhook 同时处理的 HTTP 回调数和独立在途任务数，两者分别受此上限限制。 |
-| `upload_concurrency` | 3 | 每个实例分别限制文件元数据检查、摘要计算、分片读取和预签名 PUT 的并发数。每次 `upload_all()` 再取该值与服务端 `upload_config.concurrency`（默认 1）的较小值。 |
-| `media_cache_capacity` | 0 | 上传回执缓存条数。设为 0 时不缓存也不合并上传。启用后，同时上传的不同资源数受 `max_pending` 限制。 |
-| `body_timeout` | 5.0 | 读取 Webhook 入站请求体的超时秒数。 |
-| `handler_timeout` | 5.0 | 共享 Webhook 接收任务的超时秒数，重试不会延长这个时间。 |
+| `connector_limit` | 8 | 默认出站 HTTP 连接池大小，必须大于 `max_concurrency`。 |
+| `max_pending` | 32 | 排队中与进行中的 `HTTPTransport.request()` 请求总数（至少为 `max_concurrency`）；同时分别作为本地文件准备和启用缓存时在途不同上传资源的上限。 |
+| `gateway_queue_size` | 64 | 正整数，每个 WebSocket 分片可排队等待处理的 Dispatch 事件数（不含当前正在接收的一条）。 |
+| `webhook_max_concurrency` | 16 | Webhook 并发处理的入站 HTTP 请求数和共享在途处理任务数，两者分别受此上限限制。 |
+| `upload_concurrency` | 3 | 每个实例分别限制文件元数据检查、摘要计算、分片读取和预签名 PUT 的并发数；每次 `upload_all()` 再取该值与服务端 `upload_config.concurrency`（默认 1）的较小值。 |
+| `media_cache_capacity` | 0 | 单个传输实例缓存的上传回执条数。设为 0 时关闭缓存与上传合并。 |
+| `body_timeout` | 5.0 | 读取入站 Webhook 请求体的超时秒数。 |
+| `handler_timeout` | 5.0 | 共享 Webhook 接收任务的超时秒数，并发重投不会延长该时限。 |
+| `proxy` | `None` | SDK 自建出站连接使用的 HTTP 或 HTTPS 代理地址。 |
 
-HTTP 请求自身的 `timeout` 保持不变。所有时长字段都必须是正的有限数值。
+`HTTPTransport` 上单次 HTTP 请求的 `timeout` 参数保持不变。所有时长字段都必须是正的有限数值。
 
 ```python
 from qq_v2_sdk import Client, TransportConfig
