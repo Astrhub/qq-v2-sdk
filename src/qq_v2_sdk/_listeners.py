@@ -114,10 +114,12 @@ class _Listeners(EventBus):
 
     async def close(self) -> None:
         """Close the bus, then cancel and drain pending error reports."""
-        await super().close()
-        current = asyncio.current_task()
-        reports = [task for task in self._reports if task is not current]
-        for task in reports:
-            task.cancel()
-        if reports:
-            await asyncio.gather(*reports, return_exceptions=True)
+        try:
+            await super().close()
+        finally:
+            current = asyncio.current_task()
+            reports = [task for task in self._reports if task is not current]
+            for task in reports:
+                task.cancel()
+            if reports:
+                await asyncio.gather(*reports, return_exceptions=True)

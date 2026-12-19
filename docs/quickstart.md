@@ -14,6 +14,16 @@ With `event_mode="typed"`, `await event.reply(text)` sends a reply to the origin
 --8<-- "examples/ws_bot.py"
 ~~~
 
+## Built-in Webhook server
+
+Run `client.run_webhook()` to serve until shutdown. In an existing event loop, `await client.start_webhook()` returns the bound `(host, port)`. By default the server accepts POST requests at `http://127.0.0.1:8080/qq`.
+
+Publish it over HTTPS through a reverse proxy, or pass a server `ssl_context`. QQ requires the public callback port to be 80, 443, 8080 or 8443; the local bind address is not restricted.
+
+~~~python
+--8<-- "examples/webhook_bot.py"
+~~~
+
 ## Webhook
 
 Run `python examples/webhook_aiohttp.py` and configure a reverse proxy to forward HTTPS POST requests to `http://127.0.0.1:8080/qq`. Register the public HTTPS URL in the QQ Bot developer console. The proxy must preserve the headers and raw request body so the SDK can verify the signature.

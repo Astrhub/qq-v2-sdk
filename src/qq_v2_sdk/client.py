@@ -6,12 +6,14 @@ import asyncio
 import copy
 import ssl
 from collections.abc import Awaitable, Callable
+from contextlib import AsyncExitStack
 from contextvars import ContextVar
 from dataclasses import replace
 from types import TracebackType
 from typing import Any, Literal, TypeVar
 
 from ._listeners import _Listeners
+from ._webhook_server import _WebhookServer
 from .api import QQAPI
 from .catalog import EVENT_NAMES
 from .errors import V2Error
@@ -116,11 +118,15 @@ class Client:
             max_auto_shards=max_auto_shards,
         )
         self._webhook: Webhook | None = None
+        self._server: _WebhookServer | None = None
         self._runner: asyncio.Task[None] | None = None
         self._readers: set[asyncio.Task] = set()
         self._event_mode = event_mode
         self._listeners = _Listeners(self)
         self._closed = False
+        self._setup_lock = asyncio.Lock()
+        self._setup_owner: asyncio.Task | None = None
+        self._ready = False
 
     @property
     def http(self) -> HTTPTransport:
@@ -204,6 +210,8 @@ class Client:
         timeout: float | None = None,
     ) -> Event | RawEnvelope:
         """Wait for one matching event from a non-blocking context."""
+        if self._setup_owner is asyncio.current_task():
+            raise RuntimeError("Cannot use wait_for inside setup_hook")
         self._check_open()
         if _RECEIVING.get() is self:
             raise RuntimeError(
@@ -231,6 +239,8 @@ class Client:
         op = envelope.payload.get("op")
         if type(op) is not int or op != 0:
             return
+        if envelope.transport == "webhook" and not self._ready:
+            await self._ensure_setup()
         raw_hook = getattr(self, "on_raw_event", None)
         event_name = envelope.payload.get("t")
         name = _HANDLERS.get(event_name) if isinstance(event_name, str) else None
@@ -316,6 +326,32 @@ class Client:
         if self._closed:
             raise RuntimeError("Client is closed")
 
+    async def setup_hook(self) -> None:
+        """Override to initialize this client once after the HTTP pool opens."""
+
+    async def _ensure_setup(self) -> None:
+        self._check_open()
+        if self._ready:
+            return
+        if self._setup_owner is asyncio.current_task():
+            raise RuntimeError("Cannot restart the client inside setup_hook")
+        async with self._setup_lock:
+            self._check_open()
+            if self._ready:
+                return
+            self._setup_owner = asyncio.current_task()
+            try:
+                self._http.start()
+                await self.setup_hook()
+                self._check_open()
+                self._ready = True
+            except BaseException:
+                if not self._closed:
+                    await self.close()
+                raise
+            finally:
+                self._setup_owner = None
+
     def create_webhook(self) -> Webhook:
         """Return the shared Webhook without opening a WebSocket connection."""
         self._check_open()
@@ -330,8 +366,7 @@ class Client:
 
     async def __aenter__(self: _ClientT) -> _ClientT:
         """Open the HTTP pool without starting the WebSocket gateway."""
-        self._check_open()
-        self._http.start()
+        await self._ensure_setup()
         return self
 
     async def __aexit__(
@@ -345,8 +380,8 @@ class Client:
 
     async def start(self) -> None:
         """Run the WebSocket gateway until shutdown, cancellation or a terminal failure."""
-        self._check_open()
-        if self._runner is not None:
+        await self._ensure_setup()
+        if self._runner is not None or self._server is not None:
             raise RuntimeError("Client is already running")
         self._runner = asyncio.create_task(self._gateway.run(), name="qq-v2-gateway")
         try:
@@ -361,20 +396,77 @@ class Client:
         """Stop the Webhook and gateway and close the HTTP pool."""
         self._closed = True
         self._secret = ""
+        owner = self._setup_owner
+        if owner is not None and owner is not asyncio.current_task():
+            owner.cancel()
         runner = self._runner
         try:
-            if self._webhook is not None:
-                await self._webhook.aclose()
-            await self._listeners.close()
+            # Keep draining the remaining resources if a close step fails or is cancelled.
+            async with AsyncExitStack() as cleanup:
+                cleanup.push_async_callback(self._http.close)
+                cleanup.push_async_callback(self._listeners.close)
+                if self._server is not None:
+                    cleanup.push_async_callback(self._server.close)
+                if self._webhook is not None:
+                    await self._webhook.aclose()
         finally:
+            if runner is not None and not runner.done():
+                # Cancel last so a reader can finish closing its own client.
+                runner.cancel()
+                if asyncio.current_task() not in self._readers:
+                    await asyncio.wait({runner})
+
+    async def start_webhook(
+        self,
+        *,
+        host: str = "127.0.0.1",
+        port: int = 8080,
+        path: str = "/qq",
+        ssl_context: ssl.SSLContext | None = None,
+    ) -> tuple[str, int]:
+        """Start the built-in Webhook server and return its bound host and port.
+
+        Use port zero for a free local port. Pass a server SSL context for direct
+        HTTPS or terminate TLS at a reverse proxy. Call `close()` to stop serving.
+        """
+        await self._ensure_setup()
+        if self._runner is not None or self._server is not None:
+            raise RuntimeError("Client is already running")
+        self._server = _WebhookServer(self.create_webhook())
+        try:
+            address = await self._server.start(host, port, path, ssl_context)
+            self._check_open()
+            return address
+        except BaseException:
+            await self.close()
+            raise
+
+    def run_webhook(
+        self,
+        *,
+        host: str = "127.0.0.1",
+        port: int = 8080,
+        path: str = "/qq",
+        ssl_context: ssl.SSLContext | None = None,
+    ) -> None:
+        """Serve callbacks in a new event loop until the client closes."""
+
+        async def serve() -> None:
             try:
-                await self._http.close()
+                await self.start_webhook(
+                    host=host, port=port, path=path, ssl_context=ssl_context
+                )
+                assert self._server is not None
+                await self._server.stopped.wait()
             finally:
-                if runner is not None and not runner.done():
-                    # Cancel last so a reader can finish closing its own client.
-                    runner.cancel()
-                    if asyncio.current_task() not in self._readers:
-                        await asyncio.wait({runner})
+                await self.close()
+
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            asyncio.run(serve())
+        else:
+            raise RuntimeError("Use await client.start_webhook() inside an event loop")
 
     def run(self) -> None:
         """Run the client in a new event loop.

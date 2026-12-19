@@ -72,6 +72,14 @@ await stream.send("，世界")
 await stream.send("！", final=True)
 ```
 
+## Webhook 服务
+
+```python
+host, port = await client.start_webhook()
+```
+
+`start_webhook()` 返回实际绑定的 `(host, port)`，`port=0` 会选择空闲端口。服务端 TLS 上下文通过 `ssl_context` 单独传入。同一个客户端不能同时启动 Webhook 服务和网关的 `start()`。`run_webhook()` 接受相同参数并阻塞运行，不能在已运行的事件循环中调用。`await client.close()` 会释放内置服务；嵌入外部应用时继续使用 `create_webhook()`，它不会关闭调用方的服务器。
+
 ## 互动应答
 
 `GROUP_ADD_ROBOT`、`GROUP_MSG_RECEIVE`、`FRIEND_ADD`、`C2C_MSG_RECEIVE` 以及群聊和单聊互动支持 `reply()`。回复使用外层 `id` 作为 `event_id`，不占用消息序号。如果缺少外层 ID，`Interaction.reply()` 会报 `invalid_source`，`ack()` 仍可使用 `d.id` 应答。

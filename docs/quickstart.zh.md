@@ -14,6 +14,16 @@
 --8<-- "examples/ws_bot.py"
 ~~~
 
+## 内置 Webhook 服务
+
+用 `client.run_webhook()` 启动服务并阻塞运行。如果已有事件循环，请用 `await client.start_webhook()`，绑定成功后会返回 `(host, port)`。服务默认在 `http://127.0.0.1:8080/qq` 接收 POST 请求。
+
+请通过反向代理公开 HTTPS 地址，或传入服务端 `ssl_context`。QQ 的公网回调端口只支持 80、443、8080 或 8443，内网绑定地址不受此限制。
+
+~~~python
+--8<-- "examples/webhook_bot.py"
+~~~
+
 ## Webhook 回调接入
 
 运行 `python examples/webhook_aiohttp.py`，通过反向代理把公网 HTTPS 地址收到的 POST 请求转发到 `http://127.0.0.1:8080/qq`，再到 QQ 开放平台登记公网地址。为了让 SDK 正确验签，代理需要保留请求头和原始请求体。

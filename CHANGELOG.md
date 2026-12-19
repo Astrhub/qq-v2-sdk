@@ -6,6 +6,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ### Added
 
+- Add `Client.setup_hook()`, `Client.start_webhook()` and `Client.run_webhook()` for running the built-in webhook server.
 - Add independent event listeners with `Client.listen()`, `add_listener()`, `remove_listener()` and `wait_for()`.
 - Add `TransportConfig.gateway_queue_size` and a per-shard WebSocket dispatch queue that fails with `gateway_queue_full` when full.
 - Add `QQAPI.request()` for QQ endpoints without a typed method, and keyword extensions `extra_body` on message methods and `extra_query` on `get_group_announces`.

@@ -72,6 +72,14 @@ await stream.send(", world")
 await stream.send("!", final=True)
 ```
 
+## Webhook server
+
+```python
+host, port = await client.start_webhook()
+```
+
+`start_webhook()` returns the bound `(host, port)`, and `port=0` picks a free port. Pass a server-side TLS context separately with `ssl_context`. The webhook server and the gateway `start()` cannot run on the same client at the same time. `run_webhook()` blocks with the same arguments and must be called outside a running event loop. `await client.close()` stops the built-in server. To embed the webhook in an external application, use `create_webhook()` instead, which leaves the caller's server running.
+
 ## Interaction acknowledgement
 
 Use `reply()` on `GROUP_ADD_ROBOT`, `GROUP_MSG_RECEIVE`, `FRIEND_ADD`, `C2C_MSG_RECEIVE` and group or C2C interactions. Replies use the outer `id` as `event_id` and do not reserve a message sequence. Without the outer ID, `Interaction.reply()` raises `invalid_source`, but `ack()` still uses `d.id`.
