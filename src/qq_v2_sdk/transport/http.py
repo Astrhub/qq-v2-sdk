@@ -653,6 +653,8 @@ class HTTPTransport:
         pending = set()
         for task in tasks:
             task.cancel()
+        # Cancelling the caller cannot stop a file operation already running in a thread.
+        tasks.update(self._preparations.running)
         try:
             if tasks:
                 done, pending = await asyncio.wait(tasks, timeout=1)
@@ -670,7 +672,7 @@ class HTTPTransport:
         if any(not task.done() for task in pending):
             raise V2Error(
                 "http_cleanup_incomplete",
-                "Some HTTP callers did not stop within the deadline.",
+                "Some HTTP callers or file operations did not stop within the deadline.",
                 status=503,
             )
 

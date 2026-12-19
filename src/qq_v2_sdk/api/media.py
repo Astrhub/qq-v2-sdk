@@ -81,20 +81,29 @@ class NativeUploadHandle:
     ) -> None:
         """Validate the server's part list against the local file size."""
         self.view, self.scene, self.target = view, scene, target
-        self.file, self.parent_id = file, parent_id
+        self.parent_id = parent_id
+        if source is None:
+            if not isinstance(file, MediaInput):
+                raise ValidationError(
+                    "invalid_media_input", "A MediaInput snapshot is required."
+                )
+            snapshot = file._for_upload()
+            if not isinstance(snapshot.value, bytes):
+                raise ValidationError(
+                    "invalid_media_input",
+                    "Direct upload handles require non-empty byte data.",
+                )
+            self.file = snapshot
+            self._size = len(snapshot.value)
+            self._source = None
+        else:
+            self.file = file
+            self._source = source
+            self._size = source.size
         try:
             self.upload_id = text_id(response.get("upload_id"))
         except ValidationError as exc:
             raise _invalid_upload_response(self.parent_id, exc) from None
-        self._source = source
-        if source is not None:
-            self._size = source.size
-        elif isinstance(file.value, bytes):
-            self._size = len(file.value)
-        else:
-            raise ValidationError(
-                "invalid_media_input", "A local upload source is required."
-            )
         block = response.get("block_size")
         if (
             not isinstance(block, str)
@@ -184,19 +193,30 @@ class NativeUploadHandle:
         offset = position * self.block
         return offset, min(self.block, self._size - offset)
 
+    async def _ensure_source(self) -> tuple[MediaInput, UploadSource]:
+        file = self.file
+        if file is None:
+            raise ValidationError("invalid_part_state", "The upload task is closed.")
+        if self._source is None:
+            source = await _prepare_source(self.view.http, file.value)
+            if self.closed:
+                raise ValidationError(
+                    "invalid_part_state", "The upload task is closed."
+                )
+            self._source = source
+        return file, self._source
+
     async def _put(self, index: int) -> None:
         self._check_part(index)
         if index in self.put_done:
             raise V2Error(
                 "operation_already_attempted", "This part was already uploaded."
             )
-        file = self.file
-        if file is None:
-            raise ValidationError("invalid_part_state", "The upload task is closed.")
-        if self._source is None:
-            self._source = await _prepare_source(self.view.http, file.value)
+        file, source = await self._ensure_source()
         offset, size = self._offset_size(index)
-        part = UploadPart(self._source, offset, size)
+        part = UploadPart(
+            source, offset, size, pool=self.view.http._preparations.part_reads
+        )
         payload = FilePart(part, file.name, "application/octet-stream").payload()
         try:
             await self.view.http._put_upload_part(
@@ -266,6 +286,11 @@ class NativeUploadHandle:
                 raise ValidationError(
                     "invalid_part_state", "The upload task has already started."
                 )
+            try:
+                await self._ensure_source()
+            except BaseException:
+                self.close()
+                raise
             iterator = iter(range(self.index_base, self.index_base + len(self.parts)))
             workers = min(len(self.parts), self.concurrency)
 
@@ -658,7 +683,7 @@ class NativeMediaMixin:
         self,
         scene: str,
         target: str,
-        file: bytes | Path | MediaInput,
+        file: bytes | bytearray | memoryview | Path | MediaInput,
         *,
         kind: str = "image",
         name: str | None = None,
@@ -668,9 +693,9 @@ class NativeMediaMixin:
 
         Args:
             scene: Use `group` for a group OpenID or `c2c` for a user OpenID.
-            file: Supply bytes, a local `Path`, or a non-URL `MediaInput`.
+            file: Supply bytes, a buffer, a local `Path`, or a non-URL `MediaInput`.
             kind: Choose `image`, `video`, `record` or `file`.
-            name: Default to the path basename or `upload` for bytes.
+            name: Default to the path basename or `upload` for byte data.
             operation_id: Derive related IDs for preparation, confirmation and merge.
 
         Returns:
@@ -681,13 +706,8 @@ class NativeMediaMixin:
         text_id(target)
         self.http.check()
         if isinstance(file, MediaInput):
-            media = file.validate()
-            if not isinstance(media.value, (bytes, Path)):
-                raise ValidationError(
-                    "invalid_media_input",
-                    "Supply bytes or a Path for upload preparation.",
-                )
-        elif isinstance(file, bytes):
+            media = file._for_upload()
+        elif isinstance(file, (bytes, bytearray, memoryview)):
             media = MediaInput.from_bytes(
                 file, kind=kind, name="upload" if name is None else name
             )
@@ -695,7 +715,8 @@ class NativeMediaMixin:
             media = MediaInput.from_path(file, kind=kind, name=name)
         else:
             raise ValidationError(
-                "invalid_media_input", "Supply bytes, a Path, or a local MediaInput."
+                "invalid_media_input",
+                "Supply bytes, a buffer, a Path, or a local MediaInput.",
             )
         parent = self._operation_id(operation_id) or uuid4().hex
         source = await _prepare_source(self.http, media.value)

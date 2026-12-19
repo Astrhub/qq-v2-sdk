@@ -27,6 +27,11 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ### Fixed
 
+- Preserve existing `SentMessage` imports and use the same receipt type for media sends and replies.
+- Snapshot mutable upload buffers and reject invalid sources before file preparation.
+- Report shared upload shutdown as `stale_generation` without cancelling waiting callers.
+- Share in-progress checksums with late arrivals and retain file slots until the underlying work finishes.
+- Accept read-only mappings and sequences in message builders and explain when Markdown needs `msg_type=2`.
 - Preserve explicit upload names and stop media sends when the reference expires before dispatch.
 - Bound local file preparation and share concurrent checksum work for the same file version.
 - Release shared upload slots on completion and count receipt lifetimes from upload success.

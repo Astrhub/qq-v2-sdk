@@ -1,5 +1,7 @@
 import asyncio
 import hashlib
+import threading
+from io import BytesIO
 
 import pytest
 from aiohttp import web
@@ -12,6 +14,7 @@ from qq_v2_sdk import (
     HTTPTransport,
     MediaInput,
     MediaUpload,
+    NativeUploadHandle,
     RobotKey,
     TransportConfig,
     TransportIdentity,
@@ -319,3 +322,171 @@ async def test_expired_cached_media_is_not_sent_after_reservation():
         finally:
             await http.close()
     assert requests == ["upload", "message", "upload", "message"]
+
+
+async def test_manual_handle_snapshots_mutable_buffers_before_checking_parts():
+    part = {"index": 1, "block_size": "3", "presigned_url": "https://example.org/p"}
+    response = {"upload_id": "u", "block_size": "3", "parts": [part]}
+    async with Client("app", "fixture-secret") as client:
+        for data in (b"", bytearray(), memoryview(b"")):
+            with pytest.raises(ValidationError) as error:
+                NativeUploadHandle(
+                    client.api, "group", "g", MediaInput("file", data), "job", {}
+                )
+            assert error.value.code == "invalid_media_input"
+            assert error.value.phase == "not_sent"
+
+        original = bytearray(b"abc")
+        file = MediaInput("file", memoryview(original).toreadonly())
+        async with NativeUploadHandle(
+            client.api, "group", "g", file, "job", response
+        ) as handle:
+            original[:] = b"xyz"
+            assert handle.file.value == b"abc"
+
+
+async def test_media_rejects_streams_before_admission(monkeypatch):
+    stream = BytesIO(b"abc")
+    file = MediaInput("file", stream).validate()
+    async with Client("app", "fixture-secret") as client:
+        monkeypatch.setattr(client.http._preparations, "_limit", 0)
+        with pytest.raises(ValidationError) as error:
+            await client.api.send_group_media("g", file, msg_id="m")
+        assert error.value.code == "invalid_media_input"
+        assert not stream.closed and stream.tell() == 0
+        assert not client.api.reply_sequencer
+
+
+async def test_shared_upload_observes_close_before_cleanup():
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def token_provider(*, rejected=None):
+        started.set()
+        await release.wait()
+        return "fixture"
+
+    http = HTTPTransport(
+        TransportIdentity(RobotKey("app")),
+        "fixture-secret",
+        token_provider=token_provider,
+        transport_config=TransportConfig(media_cache_capacity=1),
+    )
+    api = QQAPI(http)
+    file = MediaInput.from_url("https://example.org/a.png")
+    jobs = [
+        asyncio.create_task(api.send_group_media("g", file, operation_id=key))
+        for key in ("first", "second")
+    ]
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        # Queue the upload ahead of cleanup so it sees the closed transport first.
+        release.set()
+        await http.close()
+        first, second = await asyncio.gather(*jobs, return_exceptions=True)
+        assert first is not second
+        for exc, key in ((first, "first"), (second, "second")):
+            assert isinstance(exc, V2Error)
+            assert (exc.code, exc.status) == ("stale_generation", 409)
+            assert (exc.operation_id, exc.phase) == (key, "not_sent")
+    finally:
+        await http.close()
+
+
+async def test_transport_close_is_not_a_caller_cancellation():
+    started, release = asyncio.Event(), asyncio.Event()
+    uploads = []
+
+    async def serve(request):
+        if request.path.endswith("/getAppAccessToken"):
+            return web.json_response({"access_token": "fixture", "expires_in": 7200})
+        await request.read()
+        uploads.append(request.path)
+        started.set()
+        await release.wait()
+        return web.json_response({"file_info": "unused", "ttl": 60})
+
+    config = TransportConfig(media_cache_capacity=1)
+    async with upstream(serve) as base:
+        client = Client("app", "fixture-secret", transport_config=config)
+        client.http._factory = lambda: MappedSession(base)
+        async with client:
+            file = MediaInput.from_url("https://example.org/a.png")
+            jobs = [
+                asyncio.create_task(
+                    client.api.send_group_media("g", file, operation_id=k)
+                )
+                for k in ("first", "second", "third")
+            ]
+            try:
+                await asyncio.wait_for(started.wait(), 2)
+                jobs[0].cancel()
+                await client.http.close()
+                with pytest.raises(asyncio.CancelledError):
+                    await jobs[0]
+                for task, key in zip(jobs[1:], ("second", "third"), strict=True):
+                    with pytest.raises(V2Error) as error:
+                        await task
+                    exc = error.value
+                    assert (exc.code, exc.status) == ("stale_generation", 409)
+                    assert exc.operation_id == key and exc.phase == "result_unknown"
+            finally:
+                release.set()
+    assert uploads == ["/v2/groups/g/files"]
+
+
+@pytest.mark.parametrize("cancel_first", [False, True])
+async def test_prepare_cancellation_preserves_shared_reader_and_slot(
+    tmp_path, monkeypatch, cancel_first
+):
+    first = tmp_path / "first.bin"
+    second = tmp_path / "second.bin"
+    first_data, second_data = b"first payload", b"second payload"
+    first.write_bytes(first_data)
+    second.write_bytes(second_data)
+    loop = asyncio.get_running_loop()
+    started, second_open = asyncio.Event(), asyncio.Event()
+    release = threading.Event()
+    opened = []
+    original = type(first).open
+
+    def open_file(file, *args, **kwargs):
+        if file not in (first, second):
+            return original(file, *args, **kwargs)
+        opened.append(file)
+        if len(opened) == 1:
+            loop.call_soon_threadsafe(started.set)
+            assert release.wait(5)
+        else:
+            loop.call_soon_threadsafe(second_open.set)
+        return original(file, *args, **kwargs)
+
+    monkeypatch.setattr(type(first), "open", open_file)
+    config = TransportConfig(upload_concurrency=1)
+    async with Client("app", "fixture-secret", transport_config=config) as client:
+        pool = client.http._preparations
+        first_task = asyncio.create_task(pool.prepare(first))
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            if cancel_first:
+                second_task = asyncio.create_task(pool.prepare(second))
+                first_task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await asyncio.wait_for(first_task, 2)
+                with pytest.raises(asyncio.TimeoutError):
+                    await asyncio.wait_for(second_open.wait(), 0.1)
+                release.set()
+                prepared = await asyncio.wait_for(second_task, 2)
+                assert prepared.md5 == hashlib.md5(second_data).hexdigest()
+            else:
+                second_task = asyncio.create_task(pool.prepare(first))
+                with pytest.raises(asyncio.TimeoutError):
+                    await asyncio.wait_for(second_open.wait(), 0.1)
+                release.set()
+                first_source, second_source = await asyncio.wait_for(
+                    asyncio.gather(first_task, second_task), 2
+                )
+                assert first_source is second_source
+                assert first_source.md5 == hashlib.md5(first_data).hexdigest()
+        finally:
+            release.set()
+    assert opened == ([first, second] if cancel_first else [first])

@@ -1,110 +1,13 @@
-"""Send passive replies and keep the receipt needed to recall each one."""
-
-import json
-from collections.abc import Mapping
-from dataclasses import dataclass, field
-from typing import Any, Literal
+"""Send passive text or media replies."""
 
 from ..api import QQAPI
-from ..api.messages import source_fields
-from ..errors import APIError, V2Error, ValidationError
-from ..events import freeze
+from ..api._send import _receipt, reserve_reply
+from ..errors import ValidationError
 from ..identifiers import text_id
 from ..media_types import MediaInput
-from ..replies import MAX_SEQUENCE
-from ..responses import MediaUpload
+from ..responses import Scene, SentMessage
 
-Scene = Literal["group", "c2c", "channel", "dm"]
-_JSON_LIMIT = 1024 * 1024
-
-
-@dataclass(frozen=True, slots=True, kw_only=True)
-class SentMessage:
-    """Keep the message ID, destination and original write receipt."""
-
-    id: str
-    scene: Scene
-    target_id: str
-    msg_seq: int | None
-    raw: Mapping[str, Any]
-    _api: QQAPI = field(repr=False, compare=False)
-    upload: MediaUpload | None = field(default=None, repr=False)
-
-    @property
-    def ref_idx(self) -> str | None:
-        """Return the reference index for quoting this reply."""
-        info = self.raw.get("ext_info")
-        value = info.get("ref_idx") if isinstance(info, Mapping) else None
-        return value if isinstance(value, str) else None
-
-    async def recall(self, *, operation_id: str | None = None) -> dict | None:
-        """Recall the reply in its original conversation."""
-        method = {
-            "group": self._api.recall_group_message,
-            "c2c": self._api.recall_c2c_message,
-            "channel": self._api.recall_message,
-            "dm": self._api.recall_dms,
-        }[self.scene]
-        return await method(self.target_id, self.id, operation_id=operation_id)
-
-
-def _receipt(
-    api: QQAPI,
-    scene: Scene,
-    target_id: str,
-    result: Mapping[str, Any] | None,
-    msg_seq: int | None,
-    operation_id: str | None,
-    *,
-    upload: MediaUpload | None = None,
-) -> SentMessage:
-    try:
-        message_id = text_id(result.get("id") if result else None)
-    except ValidationError:
-        raise APIError(
-            "invalid_native_response",
-            "QQ returned no usable message ID.",
-            status=502,
-            phase="result_unknown",
-            operation_id=operation_id,
-        ) from None
-    return SentMessage(
-        id=message_id,
-        scene=scene,
-        target_id=target_id,
-        msg_seq=msg_seq,
-        raw=freeze(result),
-        upload=upload,
-        _api=api,
-    )
-
-
-async def reserve_reply(
-    api: QQAPI,
-    msg_id: str,
-    msg_seq: int | None,
-    operation_id: str | None,
-    body: dict[str, Any],
-) -> int:
-    """Validate the reply before reserving a number, including for custom stores."""
-    api.http.check()
-    if msg_seq is not None:
-        source_fields({"msg_seq": msg_seq})
-    # Escaping one Unicode character takes at most twelve ASCII bytes in JSON.
-    chars = len(msg_id) + sum(len(v) for v in body.values() if isinstance(v, str))
-    if "media" in body or chars > (_JSON_LIMIT - 512) // 12:
-        candidate = dict(body, msg_id=msg_id, msg_seq=msg_seq or MAX_SEQUENCE)
-        if len(json.dumps(candidate, allow_nan=False)) > _JSON_LIMIT:
-            raise ValidationError("invalid_request", "Reply JSON exceeds 1 MiB.")
-    try:
-        sequence = await api.reply_sequencer.reserve(
-            api.http.identity.robot, msg_id, msg_seq=msg_seq
-        )
-        source_fields({"msg_seq": sequence})
-        return sequence
-    except V2Error as exc:
-        exc.operation_id = operation_id
-        raise
+__all__ = ("SentMessage", "send_text")
 
 
 async def send_text(

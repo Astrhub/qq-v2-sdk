@@ -19,6 +19,30 @@ _Result = TypeVar("_Result")
 class Flight(Generic[_Result]):
     task: asyncio.Task[_Result]
     waiters: int = 0
+    stopped: bool = False
+    phase: str = "not_sent"
+
+
+def _waiter_result(task: asyncio.Task[_Result], operation_id: str | None) -> _Result:
+    try:
+        return task.result()
+    except V2Error as exc:
+        if exc.code != "stale_generation" or operation_id is None:
+            raise
+        # A shared upload can observe shutdown before the transport cancels it.
+        raise V2Error(
+            exc.code,
+            str(exc),
+            retcode=exc.retcode,
+            status=exc.status,
+            business_code=exc.business_code,
+            trace_id=exc.trace_id,
+            retry_after=exc.retry_after,
+            phase=exc.phase,
+            http_status=exc.http_status,
+            operation_id=operation_id,
+            details=exc.details,
+        ) from None
 
 
 async def share(
@@ -28,12 +52,18 @@ async def share(
     *,
     limit: int,
     name: str,
+    operation_id: str | None = None,
 ) -> _Result:
     """Release capacity before waiters resume, even on failure."""
 
     async def run() -> _Result:
         try:
             return await work()
+        except asyncio.CancelledError as exc:
+            current = flights.get(key)
+            if current is not None and current.task is asyncio.current_task():
+                current.phase = getattr(exc, "phase", "result_unknown")
+            raise
         finally:
             current = flights.get(key)
             if current is not None and current.task is asyncio.current_task():
@@ -45,13 +75,21 @@ async def share(
             raise V2Error("media_busy", "Too many active media jobs.", status=429)
         task = asyncio.create_task(run(), name=name)
         if task.done():
-            return task.result()
+            return _waiter_result(task, operation_id)
         flight = flights[key] = Flight(task)
     flight.waiters += 1
     try:
         # Waiting for completion does not transfer a caller's cancellation.
         await asyncio.wait((flight.task,))
-        return flight.task.result()
+        if flight.stopped and flight.task.cancelled():
+            raise V2Error(
+                "stale_generation",
+                "Transport closed during a shared upload.",
+                status=409,
+                phase=flight.phase,
+                operation_id=operation_id,
+            )
+        return _waiter_result(flight.task, operation_id)
     finally:
         flight.waiters -= 1
         if not flight.waiters:
@@ -88,7 +126,11 @@ class MediaCache:
         self._flights: dict[MediaKey, Flight[TimedUpload]] = {}
 
     async def get(
-        self, key: MediaKey, upload: Callable[[], Coroutine[Any, Any, MediaUpload]]
+        self,
+        key: MediaKey,
+        upload: Callable[[], Coroutine[Any, Any, MediaUpload]],
+        *,
+        operation_id: str | None = None,
     ) -> TimedUpload:
         entry = self._entries.get(key)
         if entry is not None:
@@ -110,11 +152,12 @@ class MediaCache:
             store,
             limit=self._max_pending,
             name="qq-v2-media-upload",
+            operation_id=operation_id,
         )
 
     def close(self) -> set[asyncio.Task[TimedUpload]]:
-        """Detach outstanding jobs for the transport to cancel and drain."""
-        tasks = {flight.task for flight in self._flights.values()}
-        self._flights.clear()
+        """Mark jobs for shutdown so their waiters can distinguish caller cancellation."""
+        for flight in self._flights.values():
+            flight.stopped = True
         self._entries.clear()
-        return tasks
+        return {flight.task for flight in self._flights.values()}

@@ -5,11 +5,11 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 from ..api import QQAPI
+from ..api._send import reserve_reply
 from ..errors import APIError, V2Error, ValidationError
 from ..events import freeze
 from ..identifiers import text_id
 from ..replies import _write_not_applied
-from .sent import reserve_reply
 
 InputMode = Literal["append", "replace"]
 ContentType = Literal["text", "markdown"]

@@ -50,10 +50,13 @@ def _message_fields(scene: str, **values: Any) -> dict:
         if isinstance(value, (Ark, Embed)) and scene in ("group", "c2c"):
             raise ValidationError("invalid_message", "Use Ark or Embed in a guild.")
         if isinstance(value, Markdown):
+            if scene in ("group", "c2c") and values["msg_type"] != 2:
+                raise ValidationError(
+                    "invalid_message",
+                    "Markdown requires msg_type=2 in group and C2C messages.",
+                )
             conflicts = ("content", "ark", "embed", "media", "input_notify", "image")
-            if values.get("msg_type", 2) != 2 or any(
-                values.get(field) is not None for field in conflicts
-            ):
+            if any(values.get(field) is not None for field in conflicts):
                 raise ValidationError("invalid_message", "Use Markdown on its own.")
         payload = value.to_dict()
         if isinstance(value, KeyboardBuilder):

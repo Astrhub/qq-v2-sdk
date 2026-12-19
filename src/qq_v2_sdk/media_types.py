@@ -1,13 +1,37 @@
 """Describe media sources and validate upload URLs."""
 
 import inspect
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from urllib.parse import urlsplit
 
 from .errors import ValidationError
 
 MAX_DIRECT_FILE_BYTES = 5 * 1024 * 1024
+
+
+def _buffer_size(value: bytes | bytearray | memoryview) -> int:
+    if isinstance(value, (bytes, bytearray)):
+        size = len(value)
+    elif isinstance(value, memoryview):
+        try:
+            size = value.nbytes
+        except ValueError:
+            raise ValidationError(
+                "invalid_media_input", "Media buffer has been released."
+            ) from None
+    else:
+        raise ValidationError(
+            "invalid_media_input", "Media data must be bytes, bytearray or memoryview."
+        )
+    if not 1 <= size <= 200_000_000:
+        raise ValidationError("invalid_media_input", "Expected 1..200000000 bytes.")
+    return size
+
+
+def _buffer_bytes(value: bytes | bytearray | memoryview) -> bytes:
+    _buffer_size(value)
+    return value if type(value) is bytes else bytes(value)
 
 
 class _DirectFileBody(dict[str, object]):
@@ -39,12 +63,14 @@ class MediaInput:
 
     @classmethod
     def from_bytes(
-        cls, data: bytes, *, kind: str = "image", name: str = "upload"
+        cls,
+        data: bytes | bytearray | memoryview,
+        *,
+        kind: str = "image",
+        name: str = "upload",
     ) -> "MediaInput":
-        """Create a media input backed by raw bytes."""
-        if not isinstance(data, bytes):
-            raise ValidationError("invalid_media_input", "Media data must be bytes.")
-        return cls(kind=kind, value=data, name=name).validate()
+        """Create a media input backed by a bytes snapshot."""
+        return cls(kind=kind, value=_buffer_bytes(data), name=name).validate()
 
     @classmethod
     def from_url(
@@ -69,7 +95,8 @@ class MediaInput:
         elif isinstance(self.value, str):
             valid = bool(self.value) and len(self.value) <= 12 * 1024 * 1024
         elif isinstance(self.value, (bytes, bytearray, memoryview)):
-            valid = 0 < len(self.value) <= 200_000_000
+            _buffer_size(self.value)
+            valid = True
         else:
             valid = callable(
                 getattr(self.value, "read", None)
@@ -90,6 +117,21 @@ class MediaInput:
                 "Use a bounded filename without path separators or control characters.",
             )
         return self
+
+    def _for_upload(self, *, allow_url: bool = False) -> "MediaInput":
+        """Normalize a validated source to a path, bytes snapshot or allowed URL."""
+        self.validate()
+        value = self.value
+        if isinstance(value, Path) or type(value) is bytes:
+            return self
+        if isinstance(value, (bytes, bytearray, memoryview)):
+            return replace(self, value=bytes(value))
+        if isinstance(value, str) and allow_url:
+            media_url(value)
+            return self
+        raise ValidationError(
+            "invalid_media_input", "Expected a path, buffer or allowed URL."
+        )
 
 
 @dataclass(frozen=True)
