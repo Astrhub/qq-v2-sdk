@@ -144,6 +144,7 @@ class HTTPTransport:
         self._refresh = None
         self._active = set()
         self._upload_tasks = set()
+        self._upload_slots = asyncio.Semaphore(self.transport_config.upload_concurrency)
         # Reserve pool capacity for WebSocket traffic and Access Token refreshes.
         self._slots = asyncio.Semaphore(self.transport_config.max_concurrency)
         self.closed = False
@@ -178,21 +179,27 @@ class HTTPTransport:
             )
         return self._upload_session
 
-    async def _put_upload_part(self, url: str, data: memoryview) -> None:
+    async def _put_upload_part(
+        self, url: str, data: memoryview | aiohttp.payload.Payload
+    ) -> None:
         """Upload one presigned part outside the shared request limits."""
         session = self._get_upload_session()
         task = asyncio.current_task()
         self._upload_tasks.add(task)
         try:
-            async with session.put(url, data=data, allow_redirects=False) as response:
-                if not 200 <= response.status < 300:
-                    raise APIError(
-                        "upload_failed",
-                        "Part upload failed.",
-                        phase="result_unknown",
-                        status=502,
-                        http_status=response.status,
-                    )
+            async with self._upload_slots:
+                self.check()
+                async with session.put(
+                    url, data=data, allow_redirects=False
+                ) as response:
+                    if not 200 <= response.status < 300:
+                        raise APIError(
+                            "upload_failed",
+                            "Part upload failed.",
+                            phase="result_unknown",
+                            status=502,
+                            http_status=response.status,
+                        )
         except (asyncio.TimeoutError, aiohttp.ClientError, OSError):
             raise NetworkError(
                 "upload_failed",

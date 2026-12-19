@@ -72,6 +72,21 @@ await stream.send("，世界")
 await stream.send("！", final=True)
 ```
 
+## 预签名上传
+
+本地文件用 `MediaInput.from_path()`，字节数据用 `MediaInput.from_bytes()`。`begin_upload()` 也可以直接接收字节数据或 `Path`。上传期间请保持文件不变。SDK 在线程中分块读取文件并计算校验值，每次最多读取 256 KiB。文件大小须为 1 至 200,000,000 字节。
+
+可以调用 `upload_all()`，也可以逐片调用 `put_part()` 和 `finish_part()`。全部分片确认后，再调用 `complete()` 合并。批量上传失败或取消时，SDK 会关闭上传句柄，不会合并分片。
+
+```python
+from qq_v2_sdk import MediaInput
+
+file = MediaInput.from_path("report.pdf", kind="file")
+async with await api.begin_upload("group", group_openid, file) as upload:
+    await upload.upload_all()
+    receipt = await upload.complete()
+```
+
 ## 消息构造器
 
 对应字段可以直接传入构造器，也可以调用 `.to_dict()` 取得普通字典；字典仍然可用。字段不合法时抛出 `ValidationError('invalid_message', ...)`。
@@ -217,6 +232,7 @@ print(result.data, result.status, result.trace_id)
 | `max_pending` | 32 | 排队中与进行中的 `HTTPTransport.request()` 请求总数，至少为 `max_concurrency`。 |
 | `gateway_queue_size` | 64 | 正整数，每个 WebSocket 分片可等待处理的 Dispatch 数，不含正在接收的那条。 |
 | `webhook_max_concurrency` | 16 | Webhook 同时处理的 HTTP 回调数和独立在途任务数，两者分别受此上限限制。 |
+| `upload_concurrency` | 3 | 每个实例同时进行的预签名 PUT 上限；每个 `upload_all()` 任务再取该值与服务端 `upload_config.concurrency`（默认 1）的较小值。 |
 | `body_timeout` | 5.0 | 读取 Webhook 入站请求体的超时秒数。 |
 | `handler_timeout` | 5.0 | 共享 Webhook 接收任务的超时秒数，重试不会延长这个时间。 |
 

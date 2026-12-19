@@ -59,6 +59,7 @@ class TransportConfig:
     max_pending: int = 32
     gateway_queue_size: int = 64
     webhook_max_concurrency: int = 16
+    upload_concurrency: int = 3
     body_timeout: float = 5.0
     handler_timeout: float = 5.0
     proxy: str | None = field(default=None, repr=False)
@@ -70,6 +71,7 @@ class TransportConfig:
             "max_pending",
             "gateway_queue_size",
             "webhook_max_concurrency",
+            "upload_concurrency",
         )
         for name in counts:
             _positive_int(getattr(self, name), name)

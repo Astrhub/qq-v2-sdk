@@ -15,6 +15,7 @@
 - Inline type hints and a `py.typed` marker for type checkers.
 - An immutable `TransportConfig` to tune HTTP connection pooling, concurrency limits, timeouts and an optional HTTP(S) proxy.
 - Build Markdown, templates, image-text cards, Embed, Ark, buttons and keyboards with typed builders accepted directly by message methods or via `.to_dict()`.
+- Upload local files with `MediaInput.from_path()` or bytes with `MediaInput.from_bytes()`, then `await upload.complete()` after `upload_all()`; non-URL sources use `begin_upload()`.
 
 ## Installation
 

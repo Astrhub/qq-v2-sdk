@@ -72,6 +72,21 @@ await stream.send(", world")
 await stream.send("!", final=True)
 ```
 
+## Presigned uploads
+
+Use `MediaInput.from_path()` for local files and `MediaInput.from_bytes()` for bytes. `begin_upload()` also accepts bytes or a `Path` directly. Keep the file unchanged throughout the upload. The SDK reads and hashes up to 256 KiB at a time in worker threads. Files must contain 1 to 200,000,000 bytes.
+
+Choose either `upload_all()` or manual `put_part()` and `finish_part()` calls. Call `complete()` only after every part is confirmed. A failed or cancelled batch closes the handle without merging.
+
+```python
+from qq_v2_sdk import MediaInput
+
+file = MediaInput.from_path("report.pdf", kind="file")
+async with await api.begin_upload("group", group_openid, file) as upload:
+    await upload.upload_all()
+    receipt = await upload.complete()
+```
+
 ## Message builders
 
 Pass a builder directly in the corresponding field or call `.to_dict()` for a plain dictionary; dictionaries remain supported. Invalid fields raise `ValidationError('invalid_message', ...)`.
@@ -157,6 +172,7 @@ A custom `session_factory` and a `ws_session` you pass in configure their proxy 
 | `max_pending` | 32 | `HTTPTransport.request()` calls waiting or in progress; at least `max_concurrency`. |
 | `gateway_queue_size` | 64 | Positive integer; Dispatch events per WebSocket shard that can wait to be processed, excluding the event currently being received. |
 | `webhook_max_concurrency` | 16 | In-flight tasks and HTTP callback requests handled by the Webhook, each limited to this many at a time. |
+| `upload_concurrency` | 3 | Per-instance cap on concurrent presigned PUT requests; each `upload_all()` task further limits concurrency to the smaller of this value and the server's `upload_config.concurrency` (default 1). |
 | `body_timeout` | 5.0 | Seconds allowed for reading an inbound Webhook request body. |
 | `handler_timeout` | 5.0 | Seconds allowed for the shared Webhook receive task; retries do not extend it. |
 
