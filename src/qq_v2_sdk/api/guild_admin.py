@@ -3,7 +3,7 @@
 from ..errors import APIError, ValidationError
 from ..identifiers import text_id
 from .group_admin import ids
-from .messages import segment
+from .messages import _NativeWrites, segment
 
 
 def patch_fields(fields: dict, allowed: set[str]) -> dict:
@@ -106,7 +106,7 @@ def mute_batch_response(data: dict, requested: list[str]) -> None:
         )
 
 
-class NativeGuildAdminMixin:
+class NativeGuildAdminMixin(_NativeWrites):
     """Manage guild resources on behalf of the bot."""
 
     async def create_channel(

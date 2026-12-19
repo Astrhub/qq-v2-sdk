@@ -205,3 +205,35 @@ async def test_raw_request_snapshots_fields_before_token_and_retry(config, multi
     expected = ("original", b"original") if multipart else {"values": ["original"]}
     assert tokens == 2
     assert sent == [(["a", "b"], expected)] * 2
+
+
+async def test_guild_cursors_use_last_validated_id(config):
+    queries = []
+
+    async def serve(request):
+        if request.path == "/app/getAppAccessToken":
+            return web.json_response({"access_token": "fixture", "expires_in": 7200})
+        queries.append(dict(request.query))
+        if request.path == "/users/@me/guilds":
+            rows = [] if "before" in request.query else [{"id": "1"}, {"id": "g+2"}]
+        else:
+            rows = [{"user": {"id": "u+1"}}]
+        return web.json_response(rows)
+
+    async with upstream(serve) as base:
+        http, api = build_api(config, base)
+        try:
+            guilds = [row async for row in api.iter_me_guilds(limit=2, desc=True)]
+            assert [row["id"] for row in guilds] == ["1", "g+2"]
+            with pytest.raises(V2Error) as error:
+                async for _ in api.iter_guild_members("g", limit=1):
+                    pass
+            assert error.value.code == "pagination_incomplete"
+        finally:
+            await http.close()
+    assert queries == [
+        {"limit": "2"},
+        {"limit": "2", "before": "g+2"},
+        {"limit": "1", "after": "0"},
+        {"limit": "1", "after": "u+1"},
+    ]

@@ -3,7 +3,7 @@
 from ..errors import ValidationError
 from ..identifiers import text_id
 from .media import filename
-from .messages import fields, segment
+from .messages import _NativeWrites, fields, segment
 
 IMAGE_CONTENT_TYPES = frozenset({"image/png", "image/jpeg", "image/gif", "image/webp"})
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
@@ -20,7 +20,7 @@ def hex_digest(value: str, name: str, width: int) -> str:
     return value
 
 
-class NativeMaterialMixin:
+class NativeMaterialMixin(_NativeWrites):
     """Manage images referenced by qqbot-media URLs."""
 
     async def post_media_image_prepare(

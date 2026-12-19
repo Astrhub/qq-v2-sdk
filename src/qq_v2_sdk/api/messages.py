@@ -10,9 +10,10 @@ from ..cards import official_tuwen_card
 from ..errors import APIError, V2Error, ValidationError
 from ..identifiers import text_id
 from ..media_types import FilePart, media_url
-from ..protocol import RequestSpec
+from ..protocol import RequestSpec, TransportIdentity
 from ..responses import MessageResponse
 from ..transport.http import HTTPTransport
+from ..types import CallOptions
 from ._extensions import merge_extra
 
 
@@ -208,55 +209,16 @@ def validate_response(kind: str, result: object) -> None:
         )
 
 
-class NativeMessageMixin:
-    """Send and manage messages in groups, C2C chats and guilds.
-
-    A write with an unknown outcome is never retried automatically.
-    """
+class _NativeWrites:
+    """Share validated requests and operation IDs across native write endpoints."""
 
     http: HTTPTransport
+    identity: TransportIdentity
+    options: CallOptions
 
-    async def _send_chat(
-        self, scene, target, body, *, operation_id=None, before_send=None
-    ) -> MessageResponse:
-        resource = "groups" if scene == "group" else "users"
-        return await self._native_send(
-            f"/v2/{resource}/{segment(target)}/messages",
-            body,
-            operation_id=operation_id,
-            before_send=before_send,
-        )
-
-    async def _native_send(
-        self, path, body, *, operation_id=None, file_image=None, before_send=None
-    ):
-        source_fields(body)
-        if file_image is None:
-            return await self._native_write(
-                "POST",
-                path,
-                body,
-                kind="message",
-                operation_id=operation_id,
-                before_send=before_send,
-            )
-        if not isinstance(file_image, (bytes, FilePart)):
-            raise ValidationError(
-                "invalid_media_input", "file_image requires bytes or a FilePart."
-            )
-        form = {
-            k: v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
-            for k, v in body.items()
-        }
-        form["file_image"] = file_image
-        return await self._native_write(
-            "POST",
-            path,
-            None,
-            kind="message",
-            multipart=form,
-            operation_id=operation_id,
-        )
+    def _operation_id(self, value: str | None) -> str | None:
+        value = self.options.operation_id if value is None else value
+        return text_id(value) if value is not None else None
 
     async def _native_write(
         self,
@@ -291,6 +253,55 @@ class NativeMessageMixin:
         except V2Error as exc:
             exc.operation_id = operation_id
             raise
+
+
+class NativeMessageMixin(_NativeWrites):
+    """Send and manage messages in groups, C2C chats and guilds.
+
+    A write with an unknown outcome is never retried automatically.
+    """
+
+    async def _send_chat(
+        self, scene, target, body, *, operation_id=None, before_send=None
+    ) -> MessageResponse:
+        resource = "groups" if scene == "group" else "users"
+        return await self._native_send(
+            f"/v2/{resource}/{segment(target)}/messages",
+            body,
+            operation_id=operation_id,
+            before_send=before_send,
+        )
+
+    async def _native_send(
+        self, path, body, *, operation_id=None, file_image=None, before_send=None
+    ):
+        source_fields(body)
+        if file_image is None:
+            return await self._native_write(
+                "POST",
+                path,
+                body,
+                kind="message",
+                operation_id=operation_id,
+                before_send=before_send,
+            )
+        if not isinstance(file_image, (bytes, FilePart)):
+            raise ValidationError(
+                "invalid_media_input", "file_image requires bytes or a FilePart."
+            )
+        form: dict[str, str | bytes | FilePart] = {
+            k: v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
+            for k, v in body.items()
+        }
+        form["file_image"] = file_image
+        return await self._native_write(
+            "POST",
+            path,
+            None,
+            kind="message",
+            multipart=form,
+            operation_id=operation_id,
+        )
 
     async def post_group_message(
         self,
