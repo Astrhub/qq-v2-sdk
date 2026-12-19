@@ -48,6 +48,7 @@ from .models import (
     Message,
     Notification,
     SentMessage,
+    StreamReply,
     User,
     parse_event,
 )
@@ -134,6 +135,7 @@ __all__ = (
     "SentMessage",
     "ServerError",
     "ShardIngress",
+    "StreamReply",
     "Subscription",
     "TransportConfig",
     "TransportIdentity",

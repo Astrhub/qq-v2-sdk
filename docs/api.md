@@ -57,6 +57,18 @@ if isinstance(event, GroupMessage):
     sent = await event.reply("Hello!")
 ```
 
+## C2C streams
+
+`await message.reply_stream(content)` sends the first C2C fragment at index 0. The returned `StreamReply` reuses its stream ID and `msg_seq` for every fragment. The default `append` mode adds text. With `input_mode="replace"`, send the full text and preserve the prefix QQ has already delivered. Use `content_type="markdown"` for Markdown.
+
+Await each `stream.send(content)` before sending the next fragment. Concurrent sends fail with `stream_busy`. Only a successful receipt advances `stream.index`. After a successful final fragment, cancellation during a send or an uncertain outcome, the stream closes and later calls fail with `stream_closed`.
+
+```python
+stream = await message.reply_stream("Hello")
+await stream.send(", world")
+await stream.send("!", final=True)
+```
+
 ## Intents
 
 `Intents.from_raw(mask)` builds an `Intents` from an explicit integer in `0..2**32-1`; `|` and `&` combine the whole 32-bit mask, including unknown bits, while `~` returns only the complement within the SDK-known event families, so flipping twice does not restore unknown bits. To remove specified subscription bits and keep the remaining unknown bits, use subtraction. Other constructors keep rejecting unknown bits.

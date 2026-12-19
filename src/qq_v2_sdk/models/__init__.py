@@ -19,6 +19,7 @@ from .message import (
 )
 from .parser import parse_event
 from .sent import SentMessage
+from .stream import StreamReply
 
 __all__ = (
     "C2CMessage",
@@ -34,6 +35,7 @@ __all__ = (
     "Message",
     "Notification",
     "SentMessage",
+    "StreamReply",
     "User",
     "parse_event",
 )

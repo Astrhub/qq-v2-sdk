@@ -6,6 +6,7 @@ from typing import Any
 
 from .base import Event
 from .sent import SentMessage, send_text
+from .stream import ContentType, InputMode, StreamReply
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -106,6 +107,27 @@ class C2CMessage(Message):
             self.author.id,
             content,
             msg_id=self.id,
+            msg_seq=msg_seq,
+            operation_id=operation_id,
+        )
+
+    async def reply_stream(
+        self,
+        content: str,
+        *,
+        input_mode: InputMode = "append",
+        content_type: ContentType = "text",
+        msg_seq: int | None = None,
+        operation_id: str | None = None,
+    ) -> StreamReply:
+        """Start a streamed reply in the direct conversation."""
+        return await StreamReply._start(
+            self._api,
+            self.author.id,
+            self.id,
+            content,
+            input_mode=input_mode,
+            content_type=content_type,
             msg_seq=msg_seq,
             operation_id=operation_id,
         )

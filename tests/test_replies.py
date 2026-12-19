@@ -107,3 +107,57 @@ async def test_replies_share_numbers_and_recall_only_sent_messages():
             assert (await c2c.reply("next")).msg_seq == 4
         finally:
             await client.close()
+
+
+async def test_stream_waits_for_receipts_and_stops_on_mismatched_ids():
+    seen = []
+    started, release = asyncio.Event(), asyncio.Event()
+    ids = iter(["s1", "s1", "s1", "s2", "mismatch"])
+
+    async def serve(request):
+        data = await request.json()
+        if request.path == "/app/getAppAccessToken":
+            return web.json_response({"access_token": "fixture", "expires_in": 7200})
+        assert request.path == "/v2/users/u/stream_messages"
+        seen.append(data)
+        if len(seen) == 2:
+            started.set()
+            await release.wait()
+        return web.json_response({"id": next(ids)})
+
+    client = Client("app", "fixture-secret")
+    async with upstream(serve) as base:
+        client.http._factory = lambda: MappedSession(base)
+        try:
+            body = dict(DOCUMENTED)["C2C_MESSAGE_CREATE"]
+            payload = {"op": 0, "t": "C2C_MESSAGE_CREATE", "d": body}
+            event = parse_event(RawEnvelope(payload, 100), client.api)
+            stream = await event.reply_stream("a")
+            pending = asyncio.create_task(stream.send("b"))
+            try:
+                await asyncio.wait_for(started.wait(), 2)
+                with pytest.raises(V2Error) as busy:
+                    await stream.send("racing")
+                assert busy.value.code == "stream_busy" and stream.index == 0
+            finally:
+                release.set()
+                await pending
+            await stream.send("c", final=True)
+            assert stream.closed and stream.index == 2
+            with pytest.raises(V2Error) as closed:
+                await stream.send("d")
+            assert closed.value.code == "stream_closed"
+            assert [r["index"] for r in seen] == [0, 1, 2]
+            assert [r["input_state"] for r in seen] == [1, 1, 10]
+            assert [r["content_raw"] for r in seen] == ["a", "b", "c"]
+            assert [r.get("stream_msg_id") for r in seen] == [None, "s1", "s1"]
+            assert {(r["msg_id"], r["msg_seq"]) for r in seen} == {("m", 1)}
+
+            other = await event.reply_stream("new")
+            with pytest.raises(APIError) as unknown:
+                await other.send("bad")
+            assert unknown.value.phase == "result_unknown"
+            assert other.closed and other.index == 0 and other.msg_seq == 2
+            assert len(seen) == 5
+        finally:
+            await client.close()

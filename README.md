@@ -8,7 +8,7 @@
 - Fully asynchronous HTTP requests and automatic sharding for WebSocket connections.
 - Ed25519 signature verification for incoming webhooks.
 - A high-level `Client` for event handlers and direct access to `QQAPI` and `HTTPTransport` for framework integrations.
-- Use `parse_event()` to read typed messages and notifications without losing unknown fields.
+- Use `parse_event()` to read typed messages and notifications without losing unknown fields, and `C2CMessage.reply_stream()` for streamed C2C replies.
 - Call new QQ OpenAPI endpoints with `QQAPI.request()` and pass new fields to supported methods with `extra_body` or `extra_query`.
 - Inline type hints and a `py.typed` marker for type checkers.
 - An immutable `TransportConfig` to tune HTTP connection pooling, concurrency limits, timeouts and an optional HTTP(S) proxy.

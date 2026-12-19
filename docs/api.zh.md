@@ -57,6 +57,18 @@ if isinstance(event, GroupMessage):
     sent = await event.reply("你好")
 ```
 
+## 单聊流式回复
+
+`await message.reply_stream(content)` 发送索引为 0 的单聊首片。返回的 `StreamReply` 在后续分片中沿用同一个流式消息 ID 和 `msg_seq`。默认的 `append` 模式会追加文本。使用 `input_mode="replace"` 时，请传入全文并保留 QQ 已经下发的前缀。发送 Markdown 时设置 `content_type="markdown"`。
+
+请等待 `stream.send(content)` 返回后再发下一片，并发发送会报 `stream_busy`。只有收到成功回执，`stream.index` 才会递增。结束片发送成功、发送中被取消或发送结果未知时，流会关闭，后续调用会报 `stream_closed`。
+
+```python
+stream = await message.reply_stream("你好")
+await stream.send("，世界")
+await stream.send("！", final=True)
+```
+
 ## 事件订阅
 
 从 `Intents.none()`、`Intents.default()` 或 `Intents.all()` 开始，按需把下列属性设为 `True` 或 `False`。如果已经知道要处理的 QQ 事件名，也可以直接调用 `Intents.from_events()` 来选择对应的事件族。
