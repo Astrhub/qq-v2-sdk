@@ -6,6 +6,7 @@
 
 ### 新增
 
+- 新增独立事件监听 `Client.listen()`、`add_listener()`、`remove_listener()` 和 `wait_for()`。
 - 新增 `TransportConfig.gateway_queue_size` 和每个 WebSocket 分片的独立分发队列，队列满时报 `gateway_queue_full`。
 - 新增 `QQAPI.request()`，用于调用未内置方法的 QQ 接口；消息发送方法接受 `extra_body`、`get_group_announces` 接受 `extra_query` 扩展关键字。
 - 新增 `Client` 原始事件钩子 `on_raw_event`，在每个 `op=0` 分发事件进入专用回调前调用；新增 `Intents.from_raw()` 显式构造 32 位订阅掩码，并支持用减法移除订阅位。

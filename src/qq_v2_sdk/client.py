@@ -6,16 +6,18 @@ import asyncio
 import copy
 import ssl
 from collections.abc import Awaitable, Callable
+from contextvars import ContextVar
 from dataclasses import replace
 from types import TracebackType
 from typing import Any, Literal, TypeVar
 
+from ._listeners import _Listeners
 from .api import QQAPI
 from .catalog import EVENT_NAMES
 from .errors import V2Error
-from .events import _is_async_callback, _UnsafeEventPayload
+from .events import Subscription, _is_async_callback, _UnsafeEventPayload
 from .intents import Intents
-from .models import GenericEvent, parse_event
+from .models import Event, GenericEvent, parse_event
 from .models.parser import _parse_unhandled
 from .protocol import RawEnvelope, RobotKey, TransportIdentity
 from .replies import ReplySequenceStore
@@ -27,6 +29,8 @@ from .transport import (
     TransportConfig,
     Webhook,
 )
+
+_RECEIVING: ContextVar[object] = ContextVar("qq_receiving", default=None)
 
 _ClientT = TypeVar("_ClientT", bound="Client")
 _Handler = TypeVar("_Handler", bound=Callable[[Any], Awaitable[None]])
@@ -53,6 +57,11 @@ def _copy_payload(payload: dict) -> dict:
                 pending.append(copies[identity])
             target[key] = copies[identity]
     return result
+
+
+def _clone_envelope(envelope: RawEnvelope) -> RawEnvelope:
+    """Copy an envelope payload so callbacks cannot share mutable data."""
+    return replace(envelope, payload=_copy_payload(envelope.payload))
 
 
 class Client:
@@ -110,6 +119,7 @@ class Client:
         self._runner: asyncio.Task[None] | None = None
         self._readers: set[asyncio.Task] = set()
         self._event_mode = event_mode
+        self._listeners = _Listeners(self)
         self._closed = False
 
     @property
@@ -135,12 +145,78 @@ class Client:
         name = handler.__name__
         if (
             name != "on_raw_event"
+            and name != "on_error"
             and name not in _HANDLERS.values()
             and not (self._event_mode == "typed" and name == "on_unknown_event")
         ):
             raise ValueError(f"Unknown QQ event handler: {handler.__name__}")
         setattr(self, handler.__name__, handler)
         return handler
+
+    def add_listener(
+        self,
+        name: str,
+        callback: Callable[[Any], Awaitable[None]],
+        *,
+        capacity: int = 64,
+        timeout: float = 5.0,
+    ) -> Subscription:
+        """Subscribe one async callback to an event name."""
+        self._check_open()
+        if callback is None:
+            raise ValueError("callback must be provided")
+        return self._listeners.subscribe(
+            [name],
+            callback=callback,
+            owner=self,
+            capacity=capacity,
+            timeout=timeout,
+        )
+
+    def listen(
+        self,
+        name: str,
+        *,
+        capacity: int = 64,
+        timeout: float = 5.0,
+    ) -> Callable[[_Handler], _Handler]:
+        """Decorate an async callback as an event listener."""
+
+        def decorator(callback: _Handler) -> _Handler:
+            self.add_listener(name, callback, capacity=capacity, timeout=timeout)
+            return callback
+
+        return decorator
+
+    def remove_listener(
+        self,
+        name: str,
+        callback: Callable[[Any], Awaitable[None]],
+    ) -> bool:
+        """Remove a listener callback from an event name."""
+        return self._listeners.remove(name, callback)
+
+    async def wait_for(
+        self,
+        name: str,
+        *,
+        check: Callable[[Any], bool] | None = None,
+        timeout: float | None = None,
+    ) -> Event | RawEnvelope:
+        """Wait for one matching event from a non-blocking context."""
+        self._check_open()
+        if _RECEIVING.get() is self:
+            raise RuntimeError(
+                "Use wait_for from a listener, not a blocking event handler"
+            )
+        return await self._listeners.wait(name, check, timeout)
+
+    async def _invoke(self, handler, event) -> None:
+        token = _RECEIVING.set(self)
+        try:
+            await handler(event)
+        finally:
+            _RECEIVING.reset(token)
 
     async def accept(self, envelope: RawEnvelope) -> None:
         """Wait for the raw hook and matching handler before acknowledging delivery.
@@ -164,41 +240,54 @@ class Client:
             if self._event_mode == "typed"
             else None
         )
-        if raw_hook is None and handler is None and generic_handler is None:
+        targets = self._listeners.matching(event_name)
+        if (
+            raw_hook is None
+            and handler is None
+            and generic_handler is None
+            and not targets
+        ):
             return
         reader = asyncio.current_task() if envelope.transport == "websocket" else None
         if reader is not None:
             self._readers.add(reader)
         try:
             if raw_hook is not None:
-                raw_envelope = replace(
-                    envelope, payload=_copy_payload(envelope.payload)
-                )
-                await raw_hook(raw_envelope)
+                await self._invoke(raw_hook, _clone_envelope(envelope))
                 # Events skipped here were never handled, so they must stay unacknowledged.
                 if self._closed:
                     raise asyncio.CancelledError
             if self._event_mode == "raw":
+                snapshot = (
+                    _clone_envelope(envelope)
+                    if targets and handler is not None
+                    else envelope
+                )
                 if handler is not None:
-                    await handler(envelope)
+                    await self._invoke(handler, envelope)
+                if targets:
+                    self._listeners.deliver(
+                        targets, snapshot, snapshot.payload, _clone_envelope
+                    )
                 return
-            if handler is None and generic_handler is None:
+            if handler is None and generic_handler is None and not targets:
                 return
             try:
-                if handler is None:
+                if handler is None and not targets:
                     event = _parse_unhandled(envelope, self._api)
                     if event is None:
                         return
                 else:
                     event = parse_event(envelope, self._api)
             except _UnsafeEventPayload:
-                if generic_handler is None:
+                if generic_handler is None and handler is not None:
                     raise
                 event = GenericEvent._limited(envelope, self._api)
             if isinstance(event, GenericEvent):
+                targets = tuple(sub for sub in targets if "*" in sub.names)
                 if generic_handler is not None:
-                    await generic_handler(event)
-                else:
+                    await self._invoke(generic_handler, event)
+                elif handler is not None:
                     raise V2Error(
                         "invalid_typed_event",
                         f"Expected a typed model for {name}, got GenericEvent.",
@@ -209,9 +298,16 @@ class Client:
                             "invalid": list(event.schema_invalid),
                         },
                     )
+                if targets:
+                    payload = (
+                        dict(event.raw) if event.payload_omitted else envelope.payload
+                    )
+                    self._listeners.deliver(targets, event, payload)
                 return
             if handler is not None:
-                await handler(event)
+                await self._invoke(handler, event)
+            if targets:
+                self._listeners.deliver(targets, event, envelope.payload)
         finally:
             if reader is not None:
                 self._readers.discard(reader)
@@ -269,6 +365,7 @@ class Client:
         try:
             if self._webhook is not None:
                 await self._webhook.aclose()
+            await self._listeners.close()
         finally:
             try:
                 await self._http.close()

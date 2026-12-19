@@ -76,6 +76,16 @@ async def serve():
 
 Call `client.run()` from a synchronous entry point. If an event loop is already running, use `await client.start()` as shown above. Entering `async with` opens the HTTP pool without starting the gateway. Leaving the block closes the client and its Webhook, so create a new client if you need to reconnect after shutdown.
 
+## Event listeners
+
+Register an independent listener with `@client.listen("READY")` or `client.add_listener("READY", handler, capacity=64, timeout=5)`. The latter returns a `Subscription`. Use `await subscription.close()` or `client.remove_listener("READY", handler)` to unsubscribe. Each listener processes accepted events in order without holding up acknowledgement. Raw listeners receive independent copies; typed listeners share a read-only model. Use `"*"` to include unknown or malformed events.
+
+Use `await client.wait_for(name, check=predicate, timeout=seconds)` in a listener, not a blocking primary handler. The predicate is synchronous. The temporary subscription ends on a match, timeout (`asyncio.TimeoutError`), cancellation or shutdown (`service_stopped`). A primary handler calling `wait_for` raises `RuntimeError`.
+
+Up to 32 subscriptions, including waits, share a 16 MiB queue budget. Each queue holds up to 64 events. Register `async def on_error(name, error)` with `@client.event` to handle listener exceptions, timeouts and queue overflow. Overflow closes that subscription with `subscription_gap`. The default listener timeout is 5 seconds (maximum 60). The example allows 45 seconds for a 30-second wait and the reply.
+
+[See the complete listener example.](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/listeners.py)
+
 ## Errors
 
 `V2Error` keeps the fields `code`, `http_status`, `business_code`, `trace_id`, `retry_after` and `as_dict()`. `retry_after_seconds` is a read-only property that converts the `Retry-After` delay or HTTP date to seconds, and returns `None` when the header is missing or unparseable. Its subclasses group common failures:

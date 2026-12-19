@@ -78,6 +78,16 @@ async def serve():
 
 在同步程序中调用 `client.run()` 即可启动机器人。如果已有事件循环，请像上例那样使用 `await client.start()`。进入 `async with` 时，客户端只打开 HTTP 连接池，不会自动启动 WebSocket。退出时，客户端和它创建的 Webhook 都会关闭；如果要重新启动，请新建客户端。
 
+## 独立监听
+
+用 `@client.listen("READY")` 或 `client.add_listener("READY", handler, capacity=64, timeout=5)` 注册独立监听器。后者返回 `Subscription`。用 `await subscription.close()` 或 `client.remove_listener("READY", handler)` 取消订阅。每个监听器按顺序处理已经接收的事件，不阻塞投递确认。原始模式下各监听器拿到独立副本，类型化模式下共用只读模型。用 `"*"` 还可以接收未知或异常事件。
+
+在独立监听器中用 `await client.wait_for(name, check=predicate, timeout=seconds)` 等待下一条匹配事件，条件函数必须是同步函数。匹配成功、超时（`asyncio.TimeoutError`）、取消或客户端关闭（`service_stopped`）时，SDK 会移除临时订阅。在阻塞接收的主回调中调用 `wait_for` 会抛出 `RuntimeError`。
+
+每个客户端最多有 32 个订阅（含等待项），共用 16 MiB 队列容量，每个订阅最多排队 64 条事件。用 `@client.event` 注册 `async def on_error(name, error)` 可接收监听器异常、超时和队列溢出通知。溢出时 SDK 会关闭对应订阅并报告 `subscription_gap`。监听器默认超时 5 秒，最长 60 秒。下面的示例给监听器留出 45 秒，用于等待 30 秒并发送回复。
+
+[查看完整的监听器示例。](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/listeners.py)
+
 ## 异常
 
 `V2Error` 保留 `code`、`http_status`、`business_code`、`trace_id`、`retry_after` 字段和 `as_dict()` 方法。`retry_after_seconds` 是只读属性，把 `Retry-After` 的秒数或 HTTP 日期转换为秒，响应头缺失或无法解析时返回 `None`。常见错误按类别细分为子类：
