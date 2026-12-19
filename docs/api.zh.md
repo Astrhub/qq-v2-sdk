@@ -33,6 +33,8 @@
 
 `parse_event(envelope, client.api)` 可以把 `op=0` 事件解析为模型。模型的 `author.id` 在群聊中取自 `author.member_openid`，在单聊中取自 `author.user_openid`，频道和频道私信则使用原始的 `author.id`。`event.raw` 的每一层都只读。需要修改时，用 `event.to_dict()` 或 `event.envelope.payload` 获取独立副本。未知事件或结构异常的事件返回 `GenericEvent`，可通过 `schema_missing` 和 `schema_invalid` 查看字段问题。
 
+事件超过结构上限时，独立调用 `parse_event(envelope, client.api)` 仍会抛出 `ValidationError`。回调收到的 `payload_omitted=True` 对象通过 `raw`、`to_dict()` 和 `envelope.payload` 只能取得信封头；普通字段异常的事件保留原始载荷。
+
 ```python
 from qq_v2_sdk import GroupMessage, parse_event
 

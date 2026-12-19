@@ -42,20 +42,38 @@ class Event:
 
     @property
     def envelope(self) -> RawEnvelope:
-        """Rebuild a detachable copy of the original envelope."""
+        """Rebuild a detachable copy of the available envelope payload."""
         return replace(self._metadata, payload=self.to_dict())
 
     def to_dict(self) -> dict[str, Any]:
-        """Return the complete envelope as independent mutable containers."""
+        """Return the available envelope as independent mutable containers."""
         return thaw(self.raw)
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class GenericEvent(Event):
-    """Keep the parsed shape of an unknown or structurally unexpected event."""
+    """Keep the parsed shape of an unknown, malformed or payload-omitted event."""
 
     schema_missing: tuple[str, ...] = ()
     schema_invalid: tuple[str, ...] = ()
+    payload_omitted: bool = False
+
+    @classmethod
+    def _limited(cls, envelope: RawEnvelope, api: QQAPI) -> "GenericEvent":
+        """Project only the valid header fields without touching the payload body."""
+        payload = envelope.payload
+        header = {}
+        for key, kind in (("op", int), ("t", str), ("id", str), ("s", int)):
+            value = payload.get(key)
+            if type(value) is kind:
+                header[key] = value
+        return cls(
+            raw=MappingProxyType(header),
+            _metadata=replace(envelope, payload={}),
+            _api=api,
+            schema_invalid=("payload",),
+            payload_omitted=True,
+        )
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

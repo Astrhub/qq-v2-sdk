@@ -8,7 +8,8 @@
 - HTTP 请求全程异步，WebSocket 连接支持自动分片。
 - 使用 Ed25519 验证 Webhook 回调签名。
 - 可以用 `Client` 注册事件回调，也可以在框架中直接使用 `QQAPI` 和 `HTTPTransport`。
-- 用 `parse_event()` 把消息和通知解析为类型化对象，同时保留未知字段；单聊消息可用 `C2CMessage.reply_stream()` 流式回复。
+- 用 `parse_event()` 解析事件，在类型化模式下用 `on_unknown_event` 处理未知或异常事件。
+- 用 `C2CMessage.reply_stream()` 发送单聊流式回复。
 - 可以用 `QQAPI.request()` 调用尚未封装的 QQ OpenAPI 接口，也可以用 `extra_body` 或 `extra_query` 给已有方法传入 QQ 新开放的字段。
 - 源码自带类型标注，包内包含供类型检查器识别的 `py.typed` 标记。
 - 用不可变的 `TransportConfig` 调整 HTTP 连接池、并发上限、超时和可选的 HTTP(S) 代理。

@@ -23,7 +23,9 @@ print(int(selected))
 
 默认情况下，`on_ready` 等专用回调会收到 `RawEnvelope`。创建 `Client` 时设置 `event_mode="typed"`，专用回调就会收到类型化模型。两种模式下，`@client.event` 注册的函数都会覆盖当前实例的同名子类方法。
 
-在类型化模式下，SDK 会把未知事件和结构异常的事件封装为 `GenericEvent`，交给 `on_unknown_event`。如果已知事件校验失败，而你只注册了对应的专用回调，SDK 就会抛出错误码为 `invalid_typed_event` 的 `V2Error`，不确认该事件。下面的示例为类型化客户端注册了这两种回调。
+在类型化模式下，SDK 会把未知事件和字段异常的事件封装为 `GenericEvent`，交给 `on_unknown_event`。只注册通用回调时，SDK 会校验已知事件，但不为校验通过的事件构造模型。如果只注册了专用回调，字段校验失败时 SDK 会报 `invalid_typed_event`，不确认该事件。
+
+如果载荷的嵌套深度超过 32 层或节点数超过 4,096 个，`on_unknown_event` 只能收到信封中已有的 `op`、`t`、`id`、`s` 和传输元数据。读取 `event.data` 前可先检查 `event.payload_omitted`。只有回调成功返回，SDK 才确认投递。没有通用回调时，解析超限载荷仍会抛出 `ValidationError`。
 
 ~~~python
 from qq_v2_sdk import Client, GenericEvent, GroupMessage

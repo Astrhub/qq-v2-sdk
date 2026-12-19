@@ -13,9 +13,10 @@ from typing import Any, Literal, TypeVar
 from .api import QQAPI
 from .catalog import EVENT_NAMES
 from .errors import V2Error
-from .events import _is_async_callback
+from .events import _EventLimitExceeded, _is_async_callback
 from .intents import Intents
 from .models import GenericEvent, parse_event
+from .models.parser import _parse_unhandled
 from .protocol import RawEnvelope, RobotKey, TransportIdentity
 from .replies import ReplySequenceStore
 from .transport import (
@@ -30,6 +31,28 @@ from .transport import (
 _ClientT = TypeVar("_ClientT", bound="Client")
 _Handler = TypeVar("_Handler", bound=Callable[[Any], Awaitable[None]])
 _HANDLERS = {name: f"on_{name.lower()}" for name in EVENT_NAMES}
+
+
+def _copy_payload(payload: dict) -> dict:
+    """Isolate the raw hook without recursing through deeply nested JSON."""
+    result = payload.copy()
+    copies: dict[int, Any] = {id(payload): result}
+    pending: list[Any] = [result]
+    while pending:
+        target = pending.pop()
+        items = target.items() if isinstance(target, dict) else enumerate(target)
+        for key, value in items:
+            if type(value) in (str, int, float, bool, type(None)):
+                continue
+            if type(value) not in (dict, list):
+                target[key] = copy.deepcopy(value, copies)
+                continue
+            identity = id(value)
+            if identity not in copies:
+                copies[identity] = value.copy()
+                pending.append(copies[identity])
+            target[key] = copies[identity]
+    return result
 
 
 class Client:
@@ -149,7 +172,7 @@ class Client:
         try:
             if raw_hook is not None:
                 raw_envelope = replace(
-                    envelope, payload=copy.deepcopy(envelope.payload)
+                    envelope, payload=_copy_payload(envelope.payload)
                 )
                 await raw_hook(raw_envelope)
                 # Events skipped here were never handled, so they must stay unacknowledged.
@@ -161,7 +184,17 @@ class Client:
                 return
             if handler is None and generic_handler is None:
                 return
-            event = parse_event(envelope, self._api)
+            try:
+                if handler is None:
+                    event = _parse_unhandled(envelope, self._api)
+                    if event is None:
+                        return
+                else:
+                    event = parse_event(envelope, self._api)
+            except _EventLimitExceeded:
+                if generic_handler is None:
+                    raise
+                event = GenericEvent._limited(envelope, self._api)
             if isinstance(event, GenericEvent):
                 if generic_handler is not None:
                     await generic_handler(event)

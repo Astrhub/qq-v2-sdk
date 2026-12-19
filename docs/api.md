@@ -33,6 +33,8 @@ Pass only fields QQ has opened for that endpoint; call `request()` for endpoints
 
 `parse_event(envelope, client.api)` returns a model for an `op=0` dispatch. The sender’s `author.id` comes from `author.member_openid` in groups, `author.user_openid` in C2C chats and `author.id` in channels and direct messages. `event.raw` is read-only at every level. Use `event.to_dict()` or `event.envelope.payload` for a detached mutable copy. Unknown or malformed events yield `GenericEvent`; check `schema_missing` and `schema_invalid` for field diagnostics.
 
+`parse_event(envelope, client.api)` still raises `ValidationError` when an event exceeds the structure limits. A `payload_omitted=True` object passed to a callback exposes only the envelope header through `raw`, `to_dict()` and `envelope.payload`; events with ordinary field errors keep their original payload.
+
 ```python
 from qq_v2_sdk import GroupMessage, parse_event
 

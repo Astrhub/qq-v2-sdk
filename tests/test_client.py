@@ -16,6 +16,8 @@ from qq_v2_sdk import (
     RawEnvelope,
     ShardIngress,
     TransportConfig,
+    ValidationError,
+    parse_event,
 )
 from qq_v2_sdk.errors import V2Error
 
@@ -321,3 +323,85 @@ async def test_invalid_typed_event_requires_successful_fallback():
 
         await ingress.accept(event)
         assert ingress.last_sequence == 4
+
+
+async def test_generic_only_handler_keeps_field_errors_and_bounds_large_events():
+    seen = []
+    async with Client("app", "fixture-secret", event_mode="typed") as client:
+
+        @client.event
+        async def on_unknown_event(event: GenericEvent):
+            seen.append(event)
+
+        ingress = ShardIngress(client)
+        body = {"id": "m", "author": {"member_openid": "u"}, "group_openid": "g"}
+        payload = {"op": 0, "s": 1, "t": "GROUP_MESSAGE_CREATE", "d": body}
+        await ingress.accept(RawEnvelope(payload, 100))
+        assert not seen and ingress.last_sequence == 1
+
+        bad = dict(payload, s=2, d=dict(body, author={"id": "wrong"}))
+        await ingress.accept(RawEnvelope(bad, 100))
+        assert seen[0].schema_missing == ("author.member_openid",)
+        assert not seen[0].payload_omitted and seen[0].to_dict() == bad
+
+        header = {"op": 0, "s": 3, "t": "FUTURE_EVENT", "id": "outer"}
+        large = dict(header, d=[0] * 4091)
+        await ingress.accept(RawEnvelope(large, 100, "websocket"))
+        assert ingress.last_sequence == 3 and len(seen) == 2
+        event = seen[-1]
+        assert event.payload_omitted and event.schema_invalid == ("payload",)
+        assert event.data is None and event.raw == header
+        assert event.envelope == RawEnvelope(header, 100, "websocket")
+        with pytest.raises(ValidationError):
+            parse_event(RawEnvelope(large, 100), client.api)
+
+
+async def test_deep_dispatch_requires_successful_fallback_for_ack():
+    calls = []
+    async with Client("app", "fixture-secret", event_mode="typed") as client:
+        hook = client.create_webhook()
+        nested = {}
+        for _ in range(32):
+            nested = {"next": nested}
+        payload = {"op": 0, "s": 1, "t": "READY", "d": nested}
+
+        @client.event
+        async def on_ready(event):
+            pytest.fail("A partial event must never reach the dedicated handler")
+
+        ingress = ShardIngress(client)
+        with pytest.raises(ValidationError) as error:
+            await ingress.accept(RawEnvelope(payload, 100))
+        assert error.value.code == "invalid_sdk_event" and ingress.last_sequence is None
+
+        @client.event
+        async def on_unknown_event(event: GenericEvent):
+            calls.append(event)
+            if len(calls) == 1:
+                raise V2Error("unavailable", "try again", status=503)
+
+        request = signed(payload, now=int(time.time()))
+        assert await hook.handle(request) == ({"code": "unavailable"}, 503)
+        assert not hook.replays.items
+        assert await hook.handle(request) == ({"op": 12}, 200)
+        assert len(calls) == 2 and all(e.payload_omitted for e in calls)
+
+
+async def test_raw_hook_can_inspect_deep_json_before_limited_fallback():
+    body = b"[" * 600 + b"0" + b"]" * 600
+    event = RawEnvelope.parse(b'{"op":0,"t":"FUTURE","d":' + body + b"}")
+    calls = []
+    async with Client("app", "fixture-secret", event_mode="typed") as client:
+
+        @client.event
+        async def on_raw_event(envelope):
+            calls.append("raw")
+            envelope.payload["d"][0].clear()
+
+        @client.event
+        async def on_unknown_event(fallback):
+            calls.append("generic")
+            assert fallback.payload_omitted and fallback.data is None
+
+        await client.accept(event)
+        assert calls == ["raw", "generic"] and event.payload["d"][0]

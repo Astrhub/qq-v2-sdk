@@ -22,30 +22,40 @@ _is_async_callback = (
 )
 
 
+class _EventLimitExceeded(ValidationError):
+    """Report a dispatch that exceeds the SDK nesting or node limit."""
+
+
 def validate_event(payload):
     """Reject unsupported values and events that exceed nesting or size limits."""
     if not isinstance(payload, dict):
         raise ValidationError("invalid_sdk_event", "SDK dispatch must be an object.")
-    pending, count = [(payload, 0)], 0
+    pending = [(payload, 0)]
+    nodes = 1
     while pending:
         value, depth = pending.pop()
-        count += 1
-        if depth > 32 or count > 4096:
-            raise ValidationError(
+        if isinstance(value, dict):
+            children = value.values()
+        elif isinstance(value, list):
+            children = value
+        else:
+            if type(value) is float and not math.isfinite(value):
+                raise ValidationError(
+                    "invalid_sdk_event", "SDK dispatch contains a non-finite number."
+                )
+            if type(value) not in (str, int, float, bool, type(None)):
+                raise ValidationError(
+                    "invalid_sdk_event", "SDK dispatch contains an unsupported value."
+                )
+            continue
+
+        # Count children before extending the work list so wide arrays stay bounded.
+        nodes += len(children)
+        if nodes > 4096 or (depth >= 32 and children):
+            raise _EventLimitExceeded(
                 "invalid_sdk_event", "SDK dispatch structure exceeds its bound."
             )
-        if isinstance(value, dict):
-            pending.extend((item, depth + 1) for item in value.values())
-        elif isinstance(value, list):
-            pending.extend((item, depth + 1) for item in value)
-        elif type(value) is float and not math.isfinite(value):
-            raise ValidationError(
-                "invalid_sdk_event", "SDK dispatch contains a non-finite number."
-            )
-        elif type(value) not in (str, int, float, bool, type(None)):
-            raise ValidationError(
-                "invalid_sdk_event", "SDK dispatch contains an unsupported value."
-            )
+        pending.extend((item, depth + 1) for item in children)
 
 
 def freeze(value: Any) -> Any:
