@@ -2,10 +2,22 @@
 
 import os
 
-from qq_v2_sdk import Client, Intents, RawEnvelope
+from qq_v2_sdk import (
+    C2CMessage,
+    Client,
+    ConnectionEvent,
+    GroupMessage,
+    Intents,
+    RawEnvelope,
+)
 
 intents = Intents.from_events("GROUP_AT_MESSAGE_CREATE", "C2C_MESSAGE_CREATE")
-client = Client(os.environ["QQ_APP_ID"], os.environ["QQ_APP_SECRET"], intents=intents)
+client = Client(
+    os.environ["QQ_APP_ID"],
+    os.environ["QQ_APP_SECRET"],
+    intents=intents,
+    event_mode="typed",
+)
 
 
 @client.event
@@ -14,30 +26,18 @@ async def on_raw_event(event: RawEnvelope) -> None:
 
 
 @client.event
-async def on_ready(event: RawEnvelope) -> None:
-    print("Connected to QQ on shard", event.shard)
+async def on_ready(event: ConnectionEvent) -> None:
+    print("Connected to QQ, session", event.session_id)
 
 
 @client.event
-async def on_group_at_message_create(event: RawEnvelope) -> None:
-    data = event.payload["d"]
-    await client.api.post_group_message(
-        data["group_openid"],
-        content="Hello, group!",
-        msg_id=data["id"],
-        msg_seq=1,
-    )
+async def on_group_at_message_create(event: GroupMessage) -> None:
+    await event.reply("Hello, group!")
 
 
 @client.event
-async def on_c2c_message_create(event: RawEnvelope) -> None:
-    data = event.payload["d"]
-    await client.api.post_c2c_message(
-        data["author"]["user_openid"],
-        content="Hello!",
-        msg_id=data["id"],
-        msg_seq=1,
-    )
+async def on_c2c_message_create(event: C2CMessage) -> None:
+    await event.reply("Hello!")
 
 
 if __name__ == "__main__":

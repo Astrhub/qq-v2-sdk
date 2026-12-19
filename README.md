@@ -8,6 +8,8 @@
 - Fully asynchronous HTTP requests and automatic sharding for WebSocket connections.
 - Ed25519 signature verification for incoming webhooks.
 - A high-level `Client` for event handlers and direct access to `QQAPI` and `HTTPTransport` for framework integrations.
+- Parse typed events with `parse_event()` and handle unknown or malformed events with `on_unknown_event` in typed mode.
+- Stream C2C replies with `C2CMessage.reply_stream()`.
 - Call new QQ OpenAPI endpoints with `QQAPI.request()` and pass new fields to supported methods with `extra_body` or `extra_query`.
 - Inline type hints and a `py.typed` marker for type checkers.
 - An immutable `TransportConfig` to tune HTTP connection pooling, concurrency limits, timeouts and an optional HTTP(S) proxy.
@@ -26,25 +28,25 @@ This bot replies when someone mentions it in a group. Set the `QQ_APP_ID` and `Q
 
 ```python
 import os
-from qq_v2_sdk import Client, Intents, RawEnvelope
+from qq_v2_sdk import Client, GroupMessage, Intents
 
 client = Client(
-    os.environ["QQ_APP_ID"], os.environ["QQ_APP_SECRET"], intents=Intents.default()
+    os.environ["QQ_APP_ID"],
+    os.environ["QQ_APP_SECRET"],
+    intents=Intents.default(),
+    event_mode="typed",
 )
 
 
 @client.event
-async def on_group_at_message_create(event: RawEnvelope) -> None:
-    data = event.payload["d"]
-    await client.api.post_group_message(
-        data["group_openid"], content="Hello!", msg_id=data["id"]
-    )
+async def on_group_at_message_create(event: GroupMessage) -> None:
+    await event.reply("Hello!")
 
 
 client.run()
 ```
 
-Each handler receives a `RawEnvelope` containing the original event. If your application already has an event loop, use `await client.start()` instead of `client.run()`. Use `on_raw_event` to inspect every dispatch before event-specific handlers, and `Intents.from_raw()` for an explicit 32-bit mask. For a bot that also replies to direct messages, see [ws_bot.py](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/ws_bot.py).
+By default, each handler receives a `RawEnvelope` containing the original event; `event_mode="typed"` gives dedicated handlers typed objects. If your application already has an event loop, use `await client.start()` instead of `client.run()`. Use `on_raw_event` to inspect every dispatch before event-specific handlers, and `Intents.from_raw()` for an explicit 32-bit mask. For a bot that also replies to direct messages, see [ws_bot.py](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/ws_bot.py).
 
 ## Low-level transports for framework adapters
 
@@ -83,7 +85,7 @@ async def callback(request):
     return web.json_response(body, status=status)
 ```
 
-See [Concepts](https://qq-v2-sdk.astrhub.org/concepts/) for details on event delivery and retry timing. Errors are grouped into `V2Error` subclasses, so you can handle authentication, rate limits and passive replies separately.
+See [Concepts](https://qq-v2-sdk.astrhub.org/concepts/) for details on event delivery and retry timing. Errors are grouped into `V2Error` subclasses, so you can handle authentication, rate limits and passive replies separately. An HTTP acknowledgement confirms delivery only. For interaction events of type 11 or 12, call `await event.ack()` separately.
 
 Maintained by the Astrhub community, `qq-v2-sdk` works with any asyncio application and requires no bot framework.
 

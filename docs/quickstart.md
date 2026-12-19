@@ -8,7 +8,7 @@ Set `QQ_APP_ID` and `QQ_APP_SECRET` in your environment, then enable the events 
 
 Run `python examples/ws_bot.py`, then mention the bot in a group or send it a direct message.
 
-To reply, pass the incoming message ID (`d.id`) as `msg_id`, not the ID of the outer event. Address group replies to `d.group_openid` and direct replies to `d.author.user_openid`.
+With `event_mode="typed"`, `await event.reply(text)` sends a reply to the original group or user. It uses `d.id` as `msg_id` and assigns `msg_seq` automatically.
 
 ~~~python
 --8<-- "examples/ws_bot.py"
@@ -18,7 +18,7 @@ To reply, pass the incoming message ID (`d.id`) as `msg_id`, not the ID of the o
 
 Run `python examples/webhook_aiohttp.py` and configure a reverse proxy to forward HTTPS POST requests to `http://127.0.0.1:8080/qq`. Register the public HTTPS URL in the QQ Bot developer console. The proxy must preserve the headers and raw request body so the SDK can verify the signature.
 
-The web server receives events directly, so you don’t need `client.run()`. An HTTP acknowledgement confirms delivery only. If the event is an interaction, send a separate response to QQ.
+The web server receives events directly, so you don’t need `client.run()`. An HTTP acknowledgement confirms delivery only. For interaction types 11 and 12, use `await event.ack()` in typed mode or `await client.api.on_interaction_result(event.payload["d"]["id"], 0)` in raw mode.
 
 ~~~python
 --8<-- "examples/webhook_aiohttp.py"

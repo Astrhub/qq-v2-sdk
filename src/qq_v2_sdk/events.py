@@ -22,33 +22,43 @@ _is_async_callback = (
 )
 
 
+class _UnsafeEventPayload(ValidationError):
+    """Flag an event body that must be omitted from typed dispatch."""
+
+
 def validate_event(payload):
     """Reject unsupported values and events that exceed nesting or size limits."""
     if not isinstance(payload, dict):
         raise ValidationError("invalid_sdk_event", "SDK dispatch must be an object.")
-    pending, count = [(payload, 0)], 0
+    pending = [(payload, 0)]
+    nodes = 1
     while pending:
         value, depth = pending.pop()
-        count += 1
-        if depth > 32 or count > 4096:
-            raise ValidationError(
+        if isinstance(value, dict):
+            children = value.values()
+        elif isinstance(value, list):
+            children = value
+        else:
+            if type(value) is float and not math.isfinite(value):
+                raise _UnsafeEventPayload(
+                    "invalid_sdk_event", "SDK dispatch contains a non-finite number."
+                )
+            if type(value) not in (str, int, float, bool, type(None)):
+                raise ValidationError(
+                    "invalid_sdk_event", "SDK dispatch contains an unsupported value."
+                )
+            continue
+
+        # Count children before extending the work list so wide arrays stay bounded.
+        nodes += len(children)
+        if nodes > 4096 or (depth >= 32 and children):
+            raise _UnsafeEventPayload(
                 "invalid_sdk_event", "SDK dispatch structure exceeds its bound."
             )
-        if isinstance(value, dict):
-            pending.extend((item, depth + 1) for item in value.values())
-        elif isinstance(value, list):
-            pending.extend((item, depth + 1) for item in value)
-        elif type(value) is float and not math.isfinite(value):
-            raise ValidationError(
-                "invalid_sdk_event", "SDK dispatch contains a non-finite number."
-            )
-        elif type(value) not in (str, int, float, bool, type(None)):
-            raise ValidationError(
-                "invalid_sdk_event", "SDK dispatch contains an unsupported value."
-            )
+        pending.extend((item, depth + 1) for item in children)
 
 
-def freeze(value):
+def freeze(value: Any) -> Any:
     """Make nested event mappings and sequences read-only."""
     if isinstance(value, dict):
         return MappingProxyType({key: freeze(item) for key, item in value.items()})
@@ -135,17 +145,18 @@ class NativeEvent:
         payload = self.raw()
         return cast(TypedNotice, {"t": self.t, "d": payload["d"]})
 
-    def raw(self):
+    def raw(self) -> dict[str, Any]:
         """Copy the entire payload into mutable mappings and lists."""
-        return self._thaw(self._payload)
+        return thaw(self._payload)
 
-    @staticmethod
-    def _thaw(value):
-        if isinstance(value, MappingProxyType):
-            return {key: NativeEvent._thaw(item) for key, item in value.items()}
-        if isinstance(value, tuple):
-            return [NativeEvent._thaw(item) for item in value]
-        return value
+
+def thaw(value: Any) -> Any:
+    """Copy frozen mappings and tuples into mutable mappings and lists."""
+    if isinstance(value, MappingProxyType):
+        return {key: thaw(item) for key, item in value.items()}
+    if isinstance(value, tuple):
+        return [thaw(item) for item in value]
+    return value
 
 
 _STOP = object()

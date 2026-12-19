@@ -10,10 +10,17 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 - Add an immutable `TransportConfig` for HTTP connection pooling, concurrency limits and timeouts; `Client`, `HTTPTransport` and `Webhook` accept it as `transport_config`. Its optional `proxy` field routes the Token, OpenAPI, WebSocket and presigned upload connections the SDK creates through an HTTP(S) proxy.
 - Add `Client` raw event hook `on_raw_event` for every `op=0` dispatch before event-specific handlers, and `Intents.from_raw()` for explicit 32-bit masks, with subtraction to remove subscription bits.
 - Add `V2Error` subclasses covering the `APIError`, `NetworkError` and `ValidationError` categories, plus a read-only `retry_after_seconds` property.
+- Support typed callbacks and `on_unknown_event` with `event_mode="typed"`.
 - Add `tools/protocol_diff.py` to compare the SDK against QQ official API v2 Markdown snapshots, and add `source`, `since` and `deprecated` fields to `Endpoint`.
+- Add `parse_event()` and immutable high-level event models (`Event`, `GenericEvent`, `ConnectionEvent`, `Notification`, `Interaction` and the message models) for decoding `op=0` envelopes outside the client.
+- Add per-message reply helpers on message models (`reply`, `reply_private`) with `ReplySequencer` and `SentMessage.recall`.
+- Add streamed C2C replies: `C2CMessage.reply_stream()` returns a `StreamReply` for continued fragments with `await stream.send(content)`.
+- Add passive event replies and guard against duplicate interaction acknowledgements.
 
 ### Fixed
 
+- Avoid materializing known events for a generic-only callback, and omit payloads that exceed structural limits or contain non-finite numbers in `GenericEvent` with `payload_omitted=True`.
+- Clarify why an interaction without an outer event ID cannot receive a passive reply.
 - Allow validated `file_data` uploads up to 5 MiB to pass the JSON request size check and encode the body once per request, reusing it across the Access Token retry.
 - Preserve request bodies while waiting for a slot or token and across 401 retries.
 - Coalesce concurrent Webhook retries with the same signature into one handler call. Closing the Webhook cancels slow body reads, and a successful delivery keeps the Webhook online after all waiters cancel.

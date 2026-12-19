@@ -21,7 +21,25 @@ print(int(selected))
 
 ## Dispatch and shards
 
-The client passes one `RawEnvelope` to each async handler. For example, `on_ready` handles `READY`. If you register a function with `@client.event`, it takes precedence over the subclass method of the same name on that instance.
+By default, named handlers such as `on_ready` receive a `RawEnvelope`. Set `event_mode="typed"` on `Client` to receive typed models instead. In either mode, `@client.event` overrides the subclass method of the same name on that instance.
+
+In typed mode, `on_unknown_event` receives a `GenericEvent` for unknown event types and malformed fields. Without a dedicated handler, the SDK validates known events but skips model construction for valid ones. If only a dedicated handler is registered, a field error raises `invalid_typed_event` and the event remains unacknowledged.
+
+If the payload contains a non-finite number or exceeds 32 levels of nesting or 4,096 nodes, `on_unknown_event` receives only the available `op`, `t`, `id` and `s` fields and transport metadata. Check `event.payload_omitted` before reading `event.data`. The SDK acknowledges delivery only after the callback succeeds. Without this fallback, parsing still raises `ValidationError`.
+
+~~~python
+from qq_v2_sdk import Client, GenericEvent, GroupMessage
+
+
+def register(client: Client) -> None:
+    @client.event
+    async def on_group_at_message_create(event: GroupMessage) -> None:
+        print(event.group_openid, event.content)
+
+    @client.event
+    async def on_unknown_event(event: GenericEvent) -> None:
+        print(event.name, event.schema_missing, event.schema_invalid)
+~~~
 
 To observe every `op=0` dispatch, including `READY`, `RESUMED` and unknown future events, register an async `on_raw_event(envelope)` with `@client.event` or as a subclass method. The SDK awaits it before the dedicated handler; it receives a deep copy of the payload, so changes do not affect later handlers, session state or acknowledgements. If it raises an exception or is cancelled, or if you close the client inside the hook, that event is not acknowledged.
 

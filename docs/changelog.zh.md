@@ -9,11 +9,18 @@
 - 新增 `QQAPI.request()`，用于调用未内置方法的 QQ 接口；消息发送方法接受 `extra_body`、`get_group_announces` 接受 `extra_query` 扩展关键字。
 - 新增 `Client` 原始事件钩子 `on_raw_event`，在每个 `op=0` 分发事件进入专用回调前调用；新增 `Intents.from_raw()` 显式构造 32 位订阅掩码，并支持用减法移除订阅位。
 - 新增 `V2Error` 子类，覆盖 `APIError`、`NetworkError` 和 `ValidationError` 三大分类，并新增只读属性 `retry_after_seconds`。
+- 设置 `event_mode="typed"` 后，可使用类型化回调和 `on_unknown_event`。
 - 新增不可变的 `TransportConfig`，用于配置 HTTP 连接池、并发上限和超时；`Client`、`HTTPTransport` 和 `Webhook` 可以通过 `transport_config` 传入。其可选字段 `proxy` 让 SDK 自建的 Token、OpenAPI、WebSocket 和预签名上传连接经由 HTTP(S) 代理。
 - 新增 `tools/protocol_diff.py`，用于比较 SDK 与 QQ 官方 API v2 Markdown 快照；`Endpoint` 新增 `source`、`since` 和 `deprecated` 字段。
+- 新增 `parse_event()` 和不可变的高层事件模型（`Event`、`GenericEvent`、`ConnectionEvent`、`Notification`、`Interaction` 及各类消息），用于在客户端之外解析 `op=0` 事件信封。
+- 消息模型新增回复方法（`reply`、`reply_private`），配合 `ReplySequencer` 和 `SentMessage.recall` 使用。
+- 新增单聊流式回复：`C2CMessage.reply_stream()` 返回 `StreamReply`，用 `await stream.send(content)` 逐片续发。
+- 支持事件被动回复，并防止重复应答同一互动。
 
 ### 修复
 
+- 只注册通用回调时，已知且有效的事件不再构造模型；含有非有限数值或超过结构上限的载荷在 `GenericEvent` 中省略，并标记 `payload_omitted=True`。
+- 互动事件缺少外层 ID 时，明确提示无法被动回复。
 - 允许已校验且不超过 5 MiB 的 `file_data` 上传通过请求 JSON 大小检查；直传请求体每次请求只编码一次，Token 刷新重试复用同一份字节。
 - 修复请求排队、等待令牌或收到 401 后重试时，请求体随调用方修改而变化的问题。
 - Webhook 同签名的并发重试只调用一次事件回调。关闭 Webhook 时会取消慢读体请求，成功投递后即使所有等待者已取消，Webhook 仍保持在线。

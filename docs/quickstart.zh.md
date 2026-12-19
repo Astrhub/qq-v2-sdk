@@ -8,7 +8,7 @@
 
 运行 `python examples/ws_bot.py` 后，在群里 @ 机器人，或给它发一条单聊消息。
 
-回复时，把收到的消息 ID（`d.id`）传给 `msg_id`，不要使用外层事件 ID。群聊回复发往 `d.group_openid` 指定的群，单聊回复发给 `d.author.user_openid` 对应的用户。
+使用 `event_mode="typed"` 时，调用 `await event.reply(text)` 就能回复原群或单聊用户。SDK 会把 `d.id` 作为 `msg_id`，并自动分配 `msg_seq`。
 
 ~~~python
 --8<-- "examples/ws_bot.py"
@@ -18,7 +18,7 @@
 
 运行 `python examples/webhook_aiohttp.py`，通过反向代理把公网 HTTPS 地址收到的 POST 请求转发到 `http://127.0.0.1:8080/qq`，再到 QQ 开放平台登记公网地址。为了让 SDK 正确验签，代理需要保留请求头和原始请求体。
 
-Web 服务器直接接收事件，因此不需要调用 `client.run()`。HTTP 响应只确认收到了事件。如果收到的是互动事件，还需要向 QQ 单独应答。
+Web 服务器直接接收事件，因此不需要调用 `client.run()`。HTTP 响应只确认收到了事件。类型为 11 或 12 的互动还需要单独应答。类型化模式下调用 `await event.ack()`，原始模式下调用 `await client.api.on_interaction_result(event.payload["d"]["id"], 0)`。
 
 ~~~python
 --8<-- "examples/webhook_aiohttp.py"

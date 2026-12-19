@@ -21,7 +21,25 @@ print(int(selected))
 
 ## 事件分发与分片
 
-客户端根据事件名调用对应的异步处理函数，并传入一个 `RawEnvelope`。例如，收到 `READY` 时，客户端会调用 `on_ready`。如果你还用 `@client.event` 注册了同名函数，当前实例就会调用这个函数，代替子类中的同名方法。
+默认情况下，`on_ready` 等专用回调会收到 `RawEnvelope`。创建 `Client` 时设置 `event_mode="typed"`，专用回调就会收到类型化模型。两种模式下，`@client.event` 注册的函数都会覆盖当前实例的同名子类方法。
+
+在类型化模式下，SDK 会把未知事件和字段异常的事件封装为 `GenericEvent`，交给 `on_unknown_event`。只注册通用回调时，SDK 会校验已知事件，但不为校验通过的事件构造模型。如果只注册了专用回调，字段校验失败时 SDK 会报 `invalid_typed_event`，不确认该事件。
+
+如果载荷含有非有限数值、嵌套深度超过 32 层或节点数超过 4,096 个，`on_unknown_event` 只能收到信封中已有的 `op`、`t`、`id`、`s` 和传输元数据。读取 `event.data` 前可先检查 `event.payload_omitted`。只有回调成功返回，SDK 才确认投递。没有通用回调时，解析超限载荷仍会抛出 `ValidationError`。
+
+~~~python
+from qq_v2_sdk import Client, GenericEvent, GroupMessage
+
+
+def register(client: Client) -> None:
+    @client.event
+    async def on_group_at_message_create(event: GroupMessage) -> None:
+        print(event.group_openid, event.content)
+
+    @client.event
+    async def on_unknown_event(event: GenericEvent) -> None:
+        print(event.name, event.schema_missing, event.schema_invalid)
+~~~
 
 如果要查看每个 `op=0` 分发事件（包括 `READY`、`RESUMED` 以及未来新增的未知事件），可以用 `@client.event` 注册异步函数，或在子类中定义同名方法 `on_raw_event(envelope)`。SDK 会先等待它完成，再调用专用回调；它收到独立的 `payload` 深拷贝，修改不会影响后续回调、会话状态或确认序号。如果钩子抛出异常、被取消，或在钩子内关闭客户端，SDK 不会确认该事件。
 

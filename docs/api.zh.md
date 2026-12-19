@@ -21,13 +21,76 @@
 | `environment` | 默认使用生产环境 `production`。当前版本不支持沙箱请求，选择 `sandbox` 后发起连接会抛出 `unsupported_environment`。 |
 | `transport_config` | 传给该客户端的传输配置，默认使用 `TransportConfig()`。客户端的 HTTP 传输和 Webhook 共用这份配置。 |
 
-你可以用 `@client.event` 注册异步回调，也可以在子类中覆写对应的 `on_*` 方法。回调接收一个 `RawEnvelope`，通过 `event.payload` 即可读取原始事件。关于客户端的启动和关闭，请参阅[核心概念](concepts.md)。
+你可以用 `@client.event` 注册异步回调，也可以在子类中覆写对应的 `on_*` 方法。默认情况下，专用回调接收 `RawEnvelope`，可通过 `event.payload` 读取原始事件。设置 `event_mode="typed"` 后，专用回调会收到类型化模型。关于客户端的启动和关闭，请参阅[核心概念](concepts.md)。
 
 ::: qq_v2_sdk.Client
     options:
       show_docstring_description: false
       show_docstring_parameters: false
       show_docstring_returns: false
+
+## 解析事件
+
+`parse_event(envelope, client.api)` 可以把 `op=0` 事件解析为模型。模型的 `author.id` 在群聊中取自 `author.member_openid`，在单聊中取自 `author.user_openid`，频道和频道私信则使用原始的 `author.id`。`event.raw` 的每一层都只读。需要修改时，用 `event.to_dict()` 或 `event.envelope.payload` 获取独立副本。未知事件或结构异常的事件返回 `GenericEvent`，可通过 `schema_missing` 和 `schema_invalid` 查看字段问题。
+
+事件含有非有限数值或超过结构上限时，独立调用 `parse_event(envelope, client.api)` 仍会抛出 `ValidationError`。回调收到的 `payload_omitted=True` 对象通过 `raw`、`to_dict()` 和 `envelope.payload` 只能取得信封头；普通字段异常的事件保留原始载荷。
+
+```python
+from qq_v2_sdk import GroupMessage, parse_event
+
+event = parse_event(envelope, client.api)
+if isinstance(event, GroupMessage):
+    print(event.group_openid, event.author.id, event.content)
+```
+
+## 回复消息
+
+调用 `await message.reply(text)` 可回复原会话。如果要私聊回复群消息，请把原发送者的单聊 OpenID 传给 `await message.reply_private(user_openid, text)`。对方必须是机器人好友。频道回复使用 `channel_id`，频道私信使用 `guild_id`，两者都不传 `msg_seq`。
+
+同一 `QQAPI` 实例及其 `with_options()` 视图按机器人、环境和原始 `msg_id` 分配序号。群内回复和转私聊共用同一序列。序号从 1 开始，显式传入的序号必须递增，否则会报 `sequence_conflict`。发送失败后不回收序号。QQ 的回复额度另行计算。
+
+自定义存储必须返回 1 到 2,147,483,647 之间的整数。
+`ReplySequencer` 默认最多记录 32,768 个来源，从首次预留序号起保留一小时。容量用尽时，只有新来源会在发送前返回 `reply_capacity`，阶段为 `not_sent`。可向 `Client` 或 `QQAPI` 传入 `reply_sequencer=ReplySequencer(capacity=...)` 或共享的 `ReplySequenceStore`。直接调用底层接口时，序号由调用方管理。
+
+`SentMessage.id` 是刚发出的回复 ID，`ref_idx` 用于引用这条回复。调用 `await sent.recall()` 可撤回回复。群聊和单聊的撤回时限为 2 分钟。
+
+```python
+event = parse_event(envelope, client.api)
+if isinstance(event, GroupMessage):
+    sent = await event.reply("你好")
+```
+
+## 单聊流式回复
+
+`await message.reply_stream(content)` 发送索引为 0 的单聊首片。返回的 `StreamReply` 在后续分片中沿用同一个流式消息 ID 和 `msg_seq`。默认的 `append` 模式会追加文本。使用 `input_mode="replace"` 时，请传入全文并保留 QQ 已经下发的前缀。发送 Markdown 时设置 `content_type="markdown"`。
+
+请等待 `stream.send(content)` 返回后再发下一片，并发发送会报 `stream_busy`。只有收到成功回执，`stream.index` 才会递增。结束片发送成功、发送中被取消或发送结果未知时，流会关闭，后续调用会报 `stream_closed`。
+
+```python
+stream = await message.reply_stream("你好")
+await stream.send("，世界")
+await stream.send("！", final=True)
+```
+
+## 互动应答
+
+`GROUP_ADD_ROBOT`、`GROUP_MSG_RECEIVE`、`FRIEND_ADD`、`C2C_MSG_RECEIVE` 以及群聊和单聊互动支持 `reply()`。回复使用外层 `id` 作为 `event_id`，不占用消息序号。如果缺少外层 ID，`Interaction.reply()` 会报 `invalid_source`，`ack()` 仍可使用 `d.id` 应答。
+
+Webhook 的 `op=12` 只确认投递。类型为 11 或 12 的互动还需要单独调用 `ack()`，使用 `d.id` 应答，结果码为 0 到 5。收到指令回调后，请在 3 秒内应答，再做耗时操作。
+
+```python
+from qq_v2_sdk import Client, Interaction
+
+client = Client(app_id, app_secret, event_mode="typed")
+
+
+@client.event
+async def on_interaction_create(event: Interaction) -> None:
+    if event.requires_ack:
+        await event.ack()
+```
+
+同一 `QQAPI` 实例及其 `with_options()` 视图共享应答记录，结果保留 300 秒。成功后用相同结果码重复应答不会再次发送，改用其他结果码会报 `interaction_conflict`。前一次应答尚未完成时会报 `interaction_in_progress`。如果发送中被取消或结果未知，后续调用会报 `interaction_ack_unknown`。只有明确被拒绝或尚未发出的应答才可手动重试。
 
 ## 事件订阅
 

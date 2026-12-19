@@ -8,13 +8,17 @@ import ssl
 from collections.abc import Awaitable, Callable
 from dataclasses import replace
 from types import TracebackType
-from typing import Literal, TypeVar
+from typing import Any, Literal, TypeVar
 
 from .api import QQAPI
 from .catalog import EVENT_NAMES
-from .events import _is_async_callback
+from .errors import V2Error
+from .events import _is_async_callback, _UnsafeEventPayload
 from .intents import Intents
+from .models import GenericEvent, parse_event
+from .models.parser import _parse_unhandled
 from .protocol import RawEnvelope, RobotKey, TransportIdentity
+from .replies import ReplySequenceStore
 from .transport import (
     MAX_AUTO_SHARDS,
     GatewayGroup,
@@ -25,8 +29,30 @@ from .transport import (
 )
 
 _ClientT = TypeVar("_ClientT", bound="Client")
-_Handler = TypeVar("_Handler", bound=Callable[[RawEnvelope], Awaitable[None]])
+_Handler = TypeVar("_Handler", bound=Callable[[Any], Awaitable[None]])
 _HANDLERS = {name: f"on_{name.lower()}" for name in EVENT_NAMES}
+
+
+def _copy_payload(payload: dict) -> dict:
+    """Isolate the raw hook without recursing through deeply nested JSON."""
+    result = payload.copy()
+    copies: dict[int, Any] = {id(payload): result}
+    pending: list[Any] = [result]
+    while pending:
+        target = pending.pop()
+        items = target.items() if isinstance(target, dict) else enumerate(target)
+        for key, value in items:
+            if type(value) in (str, int, float, bool, type(None)):
+                continue
+            if type(value) not in (dict, list):
+                target[key] = copy.deepcopy(value, copies)
+                continue
+            identity = id(value)
+            if identity not in copies:
+                copies[identity] = value.copy()
+                pending.append(copies[identity])
+            target[key] = copies[identity]
+    return result
 
 
 class Client:
@@ -40,6 +66,8 @@ class Client:
         ssl_context: Share TLS settings between HTTP and WebSocket connections.
         environment: Use `production`; the SDK rejects sandbox requests.
         transport_config: Share concurrency and timeout limits with the HTTP and Webhook transports.
+        event_mode: Pass raw envelopes by default or typed models to named handlers.
+        reply_sequencer: Share sequence allocation across API views; defaults to in-memory state.
     """
 
     def __init__(
@@ -54,7 +82,11 @@ class Client:
         ssl_context: ssl.SSLContext | None = None,
         environment: Literal["production", "sandbox"] = "production",
         transport_config: TransportConfig | None = None,
+        event_mode: Literal["raw", "typed"] = "raw",
+        reply_sequencer: ReplySequenceStore | None = None,
     ) -> None:
+        if event_mode not in ("raw", "typed"):
+            raise ValueError('event_mode must be "raw" or "typed"')
         mask = Intents.default() if intents is None else intents
         identity = TransportIdentity(
             RobotKey(app_id, environment), int(mask), shard, shard_mode
@@ -66,7 +98,7 @@ class Client:
             ssl_context=ssl_context,
             transport_config=transport_config,
         )
-        self._api = QQAPI(self._http)
+        self._api = QQAPI(self._http, reply_sequencer=reply_sequencer)
         self._gateway = GatewayGroup(
             self._http,
             self,
@@ -77,6 +109,7 @@ class Client:
         self._webhook: Webhook | None = None
         self._runner: asyncio.Task[None] | None = None
         self._readers: set[asyncio.Task] = set()
+        self._event_mode = event_mode
         self._closed = False
 
     @property
@@ -93,12 +126,17 @@ class Client:
         """Register an async handler for a QQ dispatch.
 
         Name the handler after the event, such as `on_ready` for `READY`.
-        It receives one `RawEnvelope` and overrides the matching method on this instance.
+        It receives one `RawEnvelope` in `raw` mode or one parsed model in `typed` mode,
+        and overrides the matching method on this instance. `on_raw_event` always receives a
+        `RawEnvelope`; `on_unknown_event` is only available in `typed` mode.
         """
         if not _is_async_callback(handler):
             raise TypeError("Event handlers must be async functions")
-        if handler.__name__ != "on_raw_event" and (
-            handler.__name__ not in _HANDLERS.values()
+        name = handler.__name__
+        if (
+            name != "on_raw_event"
+            and name not in _HANDLERS.values()
+            and not (self._event_mode == "typed" and name == "on_unknown_event")
         ):
             raise ValueError(f"Unknown QQ event handler: {handler.__name__}")
         setattr(self, handler.__name__, handler)
@@ -108,14 +146,25 @@ class Client:
         """Wait for the raw hook and matching handler before acknowledging delivery.
 
         Pass a deep copy of the payload to `on_raw_event` for every `op=0` dispatch.
+
+        Raises:
+            V2Error: If a dispatch fails validation for a registered typed handler
+                and there is no `on_unknown_event` fallback.
         """
         self._check_open()
-        if envelope.payload.get("op") != 0:
+        op = envelope.payload.get("op")
+        if type(op) is not int or op != 0:
             return
         raw_hook = getattr(self, "on_raw_event", None)
-        name = _HANDLERS.get(envelope.payload.get("t"))
+        event_name = envelope.payload.get("t")
+        name = _HANDLERS.get(event_name) if isinstance(event_name, str) else None
         handler = getattr(self, name, None) if name else None
-        if raw_hook is None and handler is None:
+        generic_handler = (
+            getattr(self, "on_unknown_event", None)
+            if self._event_mode == "typed"
+            else None
+        )
+        if raw_hook is None and handler is None and generic_handler is None:
             return
         reader = asyncio.current_task() if envelope.transport == "websocket" else None
         if reader is not None:
@@ -123,14 +172,46 @@ class Client:
         try:
             if raw_hook is not None:
                 raw_envelope = replace(
-                    envelope, payload=copy.deepcopy(envelope.payload)
+                    envelope, payload=_copy_payload(envelope.payload)
                 )
                 await raw_hook(raw_envelope)
                 # Events skipped here were never handled, so they must stay unacknowledged.
                 if self._closed:
                     raise asyncio.CancelledError
+            if self._event_mode == "raw":
+                if handler is not None:
+                    await handler(envelope)
+                return
+            if handler is None and generic_handler is None:
+                return
+            try:
+                if handler is None:
+                    event = _parse_unhandled(envelope, self._api)
+                    if event is None:
+                        return
+                else:
+                    event = parse_event(envelope, self._api)
+            except _UnsafeEventPayload:
+                if generic_handler is None:
+                    raise
+                event = GenericEvent._limited(envelope, self._api)
+            if isinstance(event, GenericEvent):
+                if generic_handler is not None:
+                    await generic_handler(event)
+                else:
+                    raise V2Error(
+                        "invalid_typed_event",
+                        f"Expected a typed model for {name}, got GenericEvent.",
+                        status=422,
+                        details={
+                            "event": event_name,
+                            "missing": list(event.schema_missing),
+                            "invalid": list(event.schema_invalid),
+                        },
+                    )
+                return
             if handler is not None:
-                await handler(envelope)
+                await handler(event)
         finally:
             if reader is not None:
                 self._readers.discard(reader)
