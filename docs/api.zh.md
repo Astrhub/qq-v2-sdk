@@ -88,6 +88,12 @@ reply = await message.reply(file=MediaInput.from_bytes(data, name="photo.png"))
 
 `SentMessage.upload` 保留上传回执，`raw` 保留消息发送回执。第二步失败时，可以查看 `V2Error.upload` 和 `phase`，结果未知时不要重发。底层接口仍返回字典，类型标注见 `qq_v2_sdk.responses` 中的 `MessageResponse` 和 `FileResponse`。
 
+### 复用已上传的媒体
+
+设置 `TransportConfig(media_cache_capacity=128)` 后，同一个 HTTP 传输实例最多缓存 128 条上传回执，默认不启用。只有机器人、环境、场景、目标、媒体类型、文件名和内容都相同时，多个 API 视图才会复用上传结果。URL 按完整地址匹配，资源变化时请更换地址。本地文件每次都重新计算摘要。
+
+QQ 返回的 `ttl` 以秒为单位。`0` 表示没有时间限制，容量满时仍会淘汰最久未使用的回执。并发请求只合并上传，每条消息单独发送。取消一个等待者不会影响其他调用方，最后一个等待者取消后才停止上传。上传失败不缓存，关闭传输实例时清空缓存。
+
 ## 预签名上传
 
 本地文件用 `MediaInput.from_path()`，字节数据用 `MediaInput.from_bytes()`。`begin_upload()` 也可以直接接收字节数据或 `Path`。上传期间请保持文件不变。SDK 在线程中分块读取文件并计算校验值，每次最多读取 256 KiB。文件大小须为 1 至 200,000,000 字节。
@@ -249,6 +255,7 @@ print(result.data, result.status, result.trace_id)
 | `gateway_queue_size` | 64 | 正整数，每个 WebSocket 分片可等待处理的 Dispatch 数，不含正在接收的那条。 |
 | `webhook_max_concurrency` | 16 | Webhook 同时处理的 HTTP 回调数和独立在途任务数，两者分别受此上限限制。 |
 | `upload_concurrency` | 3 | 每个实例同时进行的预签名 PUT 上限；每个 `upload_all()` 任务再取该值与服务端 `upload_config.concurrency`（默认 1）的较小值。 |
+| `media_cache_capacity` | 0 | 上传回执缓存条数。设为 0 时不缓存也不合并上传。启用后，同时上传的不同资源数受 `max_pending` 限制。 |
 | `body_timeout` | 5.0 | 读取 Webhook 入站请求体的超时秒数。 |
 | `handler_timeout` | 5.0 | 共享 Webhook 接收任务的超时秒数，重试不会延长这个时间。 |
 

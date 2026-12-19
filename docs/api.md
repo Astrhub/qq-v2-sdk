@@ -88,6 +88,12 @@ Pass either text or a file when replying to a group or C2C message, notification
 
 `SentMessage.upload` retains the upload receipt and `raw` contains the message response. If the second step fails, inspect `V2Error.upload` and `phase`. Do not repeat an ambiguous write. Low-level calls still return dictionaries; see `MessageResponse` and `FileResponse` in `qq_v2_sdk.responses`.
 
+### Reusing uploaded media
+
+Set `TransportConfig(media_cache_capacity=128)` to cache up to 128 upload receipts on one HTTP transport. The default is off. API views share uploads only for the same bot, environment, scene, destination, type, filename and content. URLs are matched exactly; use a different URL when the resource changes. Local files are hashed on each call.
+
+QQ specifies `ttl` in seconds. Zero means no time limit, but the least recently used entry can still be evicted. Only concurrent uploads are combined, never sends. Cancelling one caller leaves the others running; cancelling the last stops the upload. Failed uploads are not cached. Closing the transport clears the cache.
+
 ## Presigned uploads
 
 Use `MediaInput.from_path()` for local files and `MediaInput.from_bytes()` for bytes. `begin_upload()` also accepts bytes or a `Path` directly. Keep the file unchanged throughout the upload. The SDK reads and hashes up to 256 KiB at a time in worker threads. Files must contain 1 to 200,000,000 bytes.
@@ -189,6 +195,7 @@ A custom `session_factory` and a `ws_session` you pass in configure their proxy 
 | `gateway_queue_size` | 64 | Positive integer; Dispatch events per WebSocket shard that can wait to be processed, excluding the event currently being received. |
 | `webhook_max_concurrency` | 16 | In-flight tasks and HTTP callback requests handled by the Webhook, each limited to this many at a time. |
 | `upload_concurrency` | 3 | Per-instance cap on concurrent presigned PUT requests; each `upload_all()` task further limits concurrency to the smaller of this value and the server's `upload_config.concurrency` (default 1). |
+| `media_cache_capacity` | 0 | Maximum cached upload receipts. Zero disables caching and sharing. `max_pending` bounds distinct in-flight uploads when enabled. |
 | `body_timeout` | 5.0 | Seconds allowed for reading an inbound Webhook request body. |
 | `handler_timeout` | 5.0 | Seconds allowed for the shared Webhook receive task; retries do not extend it. |
 

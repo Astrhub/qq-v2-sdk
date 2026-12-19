@@ -1,10 +1,11 @@
+import asyncio
 import hashlib
 
 import pytest
 from aiohttp import web
 from test_transport_http import MappedSession, upstream
 
-from qq_v2_sdk import APIError, Client, MediaInput, ValidationError
+from qq_v2_sdk import APIError, Client, MediaInput, TransportConfig, ValidationError
 from qq_v2_sdk._upload import UploadPart, UploadSource
 
 
@@ -103,3 +104,45 @@ async def test_media_replies_keep_upload_on_uncertain_send():
             "msg_id": "m",
             "msg_seq": index,
         }
+
+
+async def test_cached_upload_is_shared_but_sends_are_independent():
+    started, release = asyncio.Event(), asyncio.Event()
+    uploads, messages = [], []
+
+    async def serve(request):
+        if request.path == "/app/getAppAccessToken":
+            return web.json_response({"access_token": "fixture", "expires_in": 7200})
+        body = await request.json()
+        if request.path.endswith("/files"):
+            uploads.append(request.path)
+            started.set()
+            await release.wait()
+            return web.json_response({"file_info": request.path, "ttl": 0})
+        messages.append(body)
+        return web.json_response({"id": str(len(messages))})
+
+    config = TransportConfig(media_cache_capacity=2)
+    async with upstream(serve) as base:
+        client = Client("app", "fixture-secret", transport_config=config)
+        client.http._factory = lambda: MappedSession(base)
+        async with client:
+            api = client.api
+            file = MediaInput.from_url("https://example.org/a.png")
+            first = asyncio.create_task(api.send_group_media("x", file, msg_id="m"))
+            await asyncio.wait_for(started.wait(), 2)
+            view = api.with_options(operation_id="next")
+            second = asyncio.create_task(view.send_group_media("x", file, msg_id="m"))
+            await asyncio.sleep(0)
+            first.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await first
+            release.set()
+            sent = await second
+            again = await api.send_group_media("x", file, msg_id="m")
+            direct = await api.send_c2c_media("x", file, msg_id="m")
+
+    assert uploads == ["/v2/groups/x/files", "/v2/users/x/files"]
+    assert [body["msg_seq"] for body in messages] == [1, 2, 3]
+    assert sent.upload is again.upload and sent.id != again.id
+    assert sent.upload.file_info != direct.upload.file_info

@@ -87,7 +87,21 @@ async def send_media(
     if msg_seq is not None:
         source_fields({"msg_seq": msg_seq})
     parent = api._operation_id(operation_id) or uuid4().hex
-    upload = await _upload(api, scene, target, file, parent, None)
+    cache = api.http._media_cache
+    if cache is None:
+        upload = await _upload(api, scene, target, file, parent, None)
+    else:
+        source = None
+        if isinstance(file.value, str):
+            identity = "url:" + file.value
+        else:
+            source = await UploadSource.prepare(file.value)
+            identity = source.sha256
+        api.http.check()
+        key = (api.http.identity.robot, scene, target, file.kind, file.name, identity)
+        upload = await cache.get(
+            key, lambda: _upload(api, scene, target, file, parent, source)
+        )
     media = {"file_info": upload.file_info}
     try:
         if msg_id is not None:

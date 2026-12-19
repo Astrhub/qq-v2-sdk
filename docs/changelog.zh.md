@@ -9,6 +9,7 @@
 - 新增 `Client.setup_hook()`、`Client.start_webhook()` 和 `Client.run_webhook()`，用于运行内置 Webhook 服务。
 - 新增 `MediaInput` 来源和 `QQAPI.begin_upload()`，支持用 `upload_all()` 并发分片预签名上传，并新增 `TransportConfig.upload_concurrency`（默认 3）。
 - 支持先上传再发送媒体，发送失败时保留上传回执。
+- 新增可选的有界媒体缓存，合并相同资源的并发上传并遵守 QQ 返回的有效期。
 - 新增独立事件监听 `Client.listen()`、`add_listener()`、`remove_listener()` 和 `wait_for()`。
 - 新增 `TransportConfig.gateway_queue_size` 和每个 WebSocket 分片的独立分发队列，队列满时报 `gateway_queue_full`。
 - 新增 `QQAPI.request()`，用于调用未内置方法的 QQ 接口；消息发送方法接受 `extra_body`、`get_group_announces` 接受 `extra_query` 扩展关键字。

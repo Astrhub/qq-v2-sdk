@@ -16,6 +16,7 @@
 - An immutable `TransportConfig` to tune HTTP connection pooling, concurrency limits, timeouts and an optional HTTP(S) proxy.
 - Build Markdown, templates, image-text cards, Embed, Ark, buttons and keyboards with typed builders accepted directly by message methods or via `.to_dict()`.
 - Send images, audio, video and files by URL, bytes or path with `send_group_media()`, `send_c2c_media()` or `reply(file=...)`. Local files stream in bounded chunks.
+- Optionally reuse upload receipts for the same destination without combining message sends.
 
 ## Installation
 
