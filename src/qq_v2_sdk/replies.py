@@ -25,7 +25,7 @@ class ReplySequenceStore(Protocol):
         msg_seq: int | None = None,
     ) -> int:
         """Return the sequence number to send, raising before any request is made."""
-        ...
+        raise NotImplementedError
 
 
 class ReplySequencer:

@@ -47,6 +47,7 @@ if isinstance(event, GroupMessage):
 
 Group and C2C replies share one sequence per bot, environment and original `msg_id` across the same `QQAPI` and its `with_options()` views. Numbers start at 1. Explicit numbers must increase (`sequence_conflict`). A failed send does not release its number. QQ enforces reply quotas separately.
 
+Custom stores must return an integer from 1 to 2,147,483,647.
 By default, `ReplySequencer` tracks up to 32,768 sources for one hour from the first reservation. At capacity, only new sources fail with `reply_capacity` and `phase="not_sent"`. Pass `reply_sequencer=ReplySequencer(capacity=...)` or a shared `ReplySequenceStore` to `Client` or `QQAPI`. Low-level calls manage their own numbers.
 
 Use `SentMessage.id` to identify the sent reply, `ref_idx` to quote it and `await sent.recall()` to recall it. QQ allows two minutes to recall group and C2C replies.

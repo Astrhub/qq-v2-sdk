@@ -91,9 +91,11 @@ async def reserve_reply(
         if len(json.dumps(candidate, allow_nan=False)) > _JSON_LIMIT:
             raise ValidationError("invalid_request", "Reply JSON exceeds 1 MiB.")
     try:
-        return await api.reply_sequencer.reserve(
+        sequence = await api.reply_sequencer.reserve(
             api.http.identity.robot, msg_id, msg_seq=msg_seq
         )
+        source_fields({"msg_seq": sequence})
+        return sequence
     except V2Error as exc:
         exc.operation_id = operation_id
         raise

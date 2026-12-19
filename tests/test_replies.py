@@ -161,3 +161,23 @@ async def test_stream_waits_for_receipts_and_stops_on_mismatched_ids():
             assert len(seen) == 5
         finally:
             await client.close()
+
+
+@pytest.mark.parametrize("method", ["reply", "reply_stream"])
+async def test_empty_sequence_from_custom_store_never_reaches_qq(method):
+    class EmptyStore:
+        async def reserve(self, robot, msg_id, *, msg_seq=None):
+            return None
+
+    client = Client("app", "fixture-secret", reply_sequencer=EmptyStore())
+    client.http._factory = lambda: pytest.fail("Unexpected HTTP connection")
+    try:
+        body = dict(DOCUMENTED)["C2C_MESSAGE_CREATE"]
+        payload = {"op": 0, "t": "C2C_MESSAGE_CREATE", "d": body}
+        event = parse_event(RawEnvelope(payload, 100), client.api)
+        with pytest.raises(ValidationError) as error:
+            await getattr(event, method)("text", operation_id="trace")
+        assert error.value.code == "invalid_sequence"
+        assert error.value.phase == "not_sent" and error.value.operation_id == "trace"
+    finally:
+        await client.close()

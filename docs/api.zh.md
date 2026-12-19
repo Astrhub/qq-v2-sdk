@@ -47,6 +47,7 @@ if isinstance(event, GroupMessage):
 
 同一 `QQAPI` 实例及其 `with_options()` 视图按机器人、环境和原始 `msg_id` 分配序号。群内回复和转私聊共用同一序列。序号从 1 开始，显式传入的序号必须递增，否则会报 `sequence_conflict`。发送失败后不回收序号。QQ 的回复额度另行计算。
 
+自定义存储必须返回 1 到 2,147,483,647 之间的整数。
 `ReplySequencer` 默认最多记录 32,768 个来源，从首次预留序号起保留一小时。容量用尽时，只有新来源会在发送前返回 `reply_capacity`，阶段为 `not_sent`。可向 `Client` 或 `QQAPI` 传入 `reply_sequencer=ReplySequencer(capacity=...)` 或共享的 `ReplySequenceStore`。直接调用底层接口时，序号由调用方管理。
 
 `SentMessage.id` 是刚发出的回复 ID，`ref_idx` 用于引用这条回复。调用 `await sent.recall()` 可撤回回复。群聊和单聊的撤回时限为 2 分钟。
