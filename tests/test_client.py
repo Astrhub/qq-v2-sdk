@@ -10,6 +10,8 @@ from test_transport_receive import HELLO, READY, gateway_document, signed
 from qq_v2_sdk import (
     EVENT_INTENTS,
     Client,
+    GenericEvent,
+    GroupMessage,
     Intents,
     RawEnvelope,
     ShardIngress,
@@ -253,3 +255,69 @@ def test_intents_from_raw_preserves_unknown_bits_and_defaults():
         Intents(1 << 2)
     with pytest.raises(ValueError):
         Intents.from_events("NOT_AN_EVENT")
+
+
+async def test_typed_callbacks_isolate_raw_and_route_invalid_dispatches():
+    seen = []
+
+    class Bot(Client):
+        async def on_raw_event(self, envelope):
+            seen.append(("raw", envelope.payload["s"]))
+            envelope.payload["d"].clear()
+
+        async def on_group_message_create(self, message):
+            pytest.fail("The decorator must override this method")
+
+        async def on_unknown_event(self, event):
+            assert isinstance(event, GenericEvent)
+            seen.append((event.name, event.schema_missing))
+
+    async with Bot("app", "fixture-secret", event_mode="typed") as client:
+
+        @client.event
+        async def on_group_message_create(message: GroupMessage):
+            seen.append(("group", message.author.id))
+
+        body = {"id": "m", "author": {"member_openid": "u"}, "group_openid": "g"}
+        for seq, (name, data) in enumerate(
+            [
+                ("GROUP_MESSAGE_CREATE", body),
+                ("GROUP_MESSAGE_CREATE", dict(body, author={"id": "wrong"})),
+                ("FUTURE_EVENT", {}),
+            ]
+        ):
+            payload = {"op": 0, "t": name, "s": seq, "d": data}
+            await client.accept(RawEnvelope(payload, time.time()))
+        assert seen == [
+            ("raw", 0),
+            ("group", "u"),
+            ("raw", 1),
+            ("GROUP_MESSAGE_CREATE", ("author.member_openid",)),
+            ("raw", 2),
+            ("FUTURE_EVENT", ()),
+        ]
+
+
+async def test_invalid_typed_event_requires_successful_fallback():
+    with pytest.raises(ValueError):
+        Client("app", "fixture-secret", event_mode="other")
+    async with Client("app", "fixture-secret", event_mode="typed") as client:
+
+        @client.event
+        async def on_ready(event):
+            pytest.fail("A malformed READY must not reach the dedicated handler")
+
+        ingress = ShardIngress(client)
+        event = RawEnvelope({"op": 0, "s": 4, "t": "READY", "d": {}}, time.time())
+        with pytest.raises(V2Error) as caught:
+            await ingress.accept(event)
+        assert caught.value.code == "invalid_typed_event"
+        assert caught.value.details["event"] == "READY"
+        assert ingress.last_sequence is None
+
+        @client.event
+        async def on_unknown_event(event: GenericEvent):
+            assert "session_id" in event.schema_missing
+
+        await ingress.accept(event)
+        assert ingress.last_sequence == 4

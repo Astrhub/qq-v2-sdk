@@ -45,7 +45,7 @@ async def on_group_at_message_create(event: RawEnvelope) -> None:
 client.run()
 ```
 
-每个回调都会收到一个包含原始事件的 `RawEnvelope`。如果应用已经有事件循环，请用 `await client.start()` 代替 `client.run()`。用 `on_raw_event` 可在专用回调前查看每个分发事件，用 `Intents.from_raw()` 可显式传入 32 位订阅掩码。同时回复群聊和单聊消息的示例见 [ws_bot.py](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/ws_bot.py)。
+默认情况下，每个回调都会收到一个包含原始事件的 `RawEnvelope`；设置 `event_mode="typed"` 后，专用回调会收到类型化对象。如果应用已经有事件循环，请用 `await client.start()` 代替 `client.run()`。用 `on_raw_event` 可在专用回调前查看每个分发事件，用 `Intents.from_raw()` 可显式传入 32 位订阅掩码。同时回复群聊和单聊消息的示例见 [ws_bot.py](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/ws_bot.py)。
 
 ## 底层传输直连（适合框架适配器）
 

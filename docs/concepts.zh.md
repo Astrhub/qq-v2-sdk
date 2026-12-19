@@ -21,7 +21,23 @@ print(int(selected))
 
 ## 事件分发与分片
 
-客户端根据事件名调用对应的异步处理函数，并传入一个 `RawEnvelope`。例如，收到 `READY` 时，客户端会调用 `on_ready`。如果你还用 `@client.event` 注册了同名函数，当前实例就会调用这个函数，代替子类中的同名方法。
+默认情况下，`on_ready` 等专用回调会收到 `RawEnvelope`。创建 `Client` 时设置 `event_mode="typed"`，专用回调就会收到类型化模型。两种模式下，`@client.event` 注册的函数都会覆盖当前实例的同名子类方法。
+
+在类型化模式下，SDK 会把未知事件和结构异常的事件封装为 `GenericEvent`，交给 `on_unknown_event`。如果已知事件校验失败，而你只注册了对应的专用回调，SDK 就会抛出错误码为 `invalid_typed_event` 的 `V2Error`，不确认该事件。下面的示例为类型化客户端注册了这两种回调。
+
+~~~python
+from qq_v2_sdk import Client, GenericEvent, GroupMessage
+
+
+def register(client: Client) -> None:
+    @client.event
+    async def on_group_at_message_create(event: GroupMessage) -> None:
+        print(event.group_openid, event.content)
+
+    @client.event
+    async def on_unknown_event(event: GenericEvent) -> None:
+        print(event.name, event.schema_missing, event.schema_invalid)
+~~~
 
 如果要查看每个 `op=0` 分发事件（包括 `READY`、`RESUMED` 以及未来新增的未知事件），可以用 `@client.event` 注册异步函数，或在子类中定义同名方法 `on_raw_event(envelope)`。SDK 会先等待它完成，再调用专用回调；它收到独立的 `payload` 深拷贝，修改不会影响后续回调、会话状态或确认序号。如果钩子抛出异常、被取消，或在钩子内关闭客户端，SDK 不会确认该事件。
 
