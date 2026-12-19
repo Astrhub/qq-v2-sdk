@@ -15,6 +15,7 @@
 - 新增 `parse_event()` 和不可变的高层事件模型（`Event`、`GenericEvent`、`ConnectionEvent`、`Notification`、`Interaction` 及各类消息），用于在客户端之外解析 `op=0` 事件信封。
 - 消息模型新增回复方法（`reply`、`reply_private`），配合 `ReplySequencer` 和 `SentMessage.recall` 使用。
 - 新增单聊流式回复：`C2CMessage.reply_stream()` 返回 `StreamReply`，用 `await stream.send(content)` 逐片续发。
+- 支持事件被动回复，并防止重复应答同一互动。
 
 ### 修复
 

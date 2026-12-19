@@ -84,7 +84,7 @@ async def callback(request):
     return web.json_response(body, status=status)
 ```
 
-See [Concepts](https://qq-v2-sdk.astrhub.org/concepts/) for details on event delivery and retry timing. Errors are grouped into `V2Error` subclasses, so you can handle authentication, rate limits and passive replies separately.
+See [Concepts](https://qq-v2-sdk.astrhub.org/concepts/) for details on event delivery and retry timing. Errors are grouped into `V2Error` subclasses, so you can handle authentication, rate limits and passive replies separately. An HTTP acknowledgement confirms delivery only. For interaction events of type 11 or 12, call `await event.ack()` separately.
 
 Maintained by the Astrhub community, `qq-v2-sdk` works with any asyncio application and requires no bot framework.
 

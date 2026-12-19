@@ -105,25 +105,35 @@ async def send_text(
     target_id: str,
     content: str,
     *,
-    msg_id: str,
+    msg_id: str | None = None,
+    event_id: str | None = None,
     msg_seq: int | None = None,
     operation_id: str | None = None,
 ) -> SentMessage:
-    """Send a text reply to an incoming message."""
+    """Send a passive text reply to a message or event."""
     if not isinstance(content, str) or not content:
         raise ValidationError("invalid_message", "Expected nonempty text.")
-    text_id(msg_id)
+    if (msg_id is None) == (event_id is None):
+        raise ValidationError("invalid_source", "Expected msg_id or event_id.")
+    if event_id is not None and (scene not in ("group", "c2c") or msg_seq is not None):
+        raise ValidationError("invalid_source", "Invalid event reply parameters.")
+    if msg_id is not None:
+        text_id(msg_id)
+    if event_id is not None:
+        text_id(event_id)
     text_id(target_id)
     operation_id = api._operation_id(operation_id)
     if scene in ("group", "c2c"):
-        msg_seq = await reserve_reply(
-            api, msg_id, msg_seq, operation_id, {"msg_type": 0, "content": content}
-        )
+        if msg_id is not None:
+            msg_seq = await reserve_reply(
+                api, msg_id, msg_seq, operation_id, {"msg_type": 0, "content": content}
+            )
         post = api.post_group_message if scene == "group" else api.post_c2c_message
         result = await post(
             target_id,
             content=content,
             msg_id=msg_id,
+            event_id=event_id,
             msg_seq=msg_seq,
             operation_id=operation_id,
         )

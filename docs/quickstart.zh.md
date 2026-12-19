@@ -18,7 +18,7 @@
 
 运行 `python examples/webhook_aiohttp.py`，通过反向代理把公网 HTTPS 地址收到的 POST 请求转发到 `http://127.0.0.1:8080/qq`，再到 QQ 开放平台登记公网地址。为了让 SDK 正确验签，代理需要保留请求头和原始请求体。
 
-Web 服务器直接接收事件，因此不需要调用 `client.run()`。HTTP 响应只确认收到了事件。如果收到的是互动事件，还需要向 QQ 单独应答。
+Web 服务器直接接收事件，因此不需要调用 `client.run()`。HTTP 响应只确认收到了事件。类型为 11 或 12 的互动还需要单独应答。类型化模式下调用 `await event.ack()`，原始模式下调用 `await client.api.on_interaction_result(event.payload["d"]["id"], 0)`。
 
 ~~~python
 --8<-- "examples/webhook_aiohttp.py"

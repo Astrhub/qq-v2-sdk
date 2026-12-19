@@ -6,8 +6,11 @@ from types import MappingProxyType
 from typing import Any
 
 from ..api import QQAPI
+from ..errors import ValidationError
 from ..events import thaw
+from ..identifiers import text_id
 from ..protocol import RawEnvelope
+from .sent import SentMessage, send_text
 
 _EMPTY: Mapping[str, Any] = MappingProxyType({})
 
@@ -83,12 +86,38 @@ class GroupNotification(Notification):
 
     group_openid: str
 
+    async def reply(
+        self, content: str, *, operation_id: str | None = None
+    ) -> SentMessage:
+        """Reply to this group notification using its outer event ID."""
+        return await send_text(
+            self._api,
+            "group",
+            self.group_openid,
+            content,
+            event_id=self.event_id,
+            operation_id=operation_id,
+        )
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class C2CNotification(Notification):
     """Represent a direct notification eligible for passive replies."""
 
     openid: str
+
+    async def reply(
+        self, content: str, *, operation_id: str | None = None
+    ) -> SentMessage:
+        """Reply to this direct notification using its outer event ID."""
+        return await send_text(
+            self._api,
+            "c2c",
+            self.openid,
+            content,
+            event_id=self.event_id,
+            operation_id=operation_id,
+        )
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -105,3 +134,46 @@ class Interaction(Event):
         data = self.data.get("data")
         resolved = data.get("resolved") if isinstance(data, Mapping) else None
         return resolved if isinstance(resolved, Mapping) else _EMPTY
+
+    @property
+    def requires_ack(self) -> bool:
+        """Report whether QQ requires an explicit acknowledgement for this type."""
+        return self.type in (11, 12)
+
+    async def ack(self, code: int = 0, *, operation_id: str | None = None) -> None:
+        """Acknowledge this interaction once with a result code from 0 to 5."""
+        if type(code) is not int or not 0 <= code <= 5:
+            raise ValidationError(
+                "invalid_interaction_code", "Interaction result code must be 0 to 5."
+            )
+        text_id(self.id)
+        self._api.http.check()
+        operation_id = self._api._operation_id(operation_id)
+        with self._api._interaction_acks.claim(self.id, code, operation_id) as send:
+            if send:
+                await self._api.on_interaction_result(
+                    self.id, code, operation_id=operation_id
+                )
+
+    async def reply(
+        self, content: str, *, operation_id: str | None = None
+    ) -> SentMessage:
+        """Reply passively to this interaction in its group or direct scene."""
+        if self.scene not in ("group", "c2c"):
+            raise ValidationError(
+                "invalid_source", "Interaction scene cannot receive passive replies."
+            )
+        field_name = "group_openid" if self.scene == "group" else "user_openid"
+        target = self.data.get(field_name)
+        if not isinstance(target, str) or not target:
+            raise ValidationError(
+                "invalid_source", "Interaction has no reply target for its scene."
+            )
+        return await send_text(
+            self._api,
+            "c2c" if self.scene == "c2c" else "group",
+            target,
+            content,
+            event_id=self.event_id,
+            operation_id=operation_id,
+        )

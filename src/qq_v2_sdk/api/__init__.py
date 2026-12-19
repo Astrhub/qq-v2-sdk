@@ -3,7 +3,7 @@
 from ..errors import V2Error
 from ..identifiers import text_id
 from ..protocol import RequestSpec
-from ..replies import ReplySequencer, ReplySequenceStore
+from ..replies import ReplySequencer, ReplySequenceStore, _InteractionAcks
 from ..transport import HTTPResult, HTTPTransport
 from ..types import CallOptions
 from .group_admin import NativeGroupAdminMixin
@@ -46,6 +46,7 @@ class QQAPI(
         self.reply_sequencer: ReplySequenceStore = (
             ReplySequencer() if reply_sequencer is None else reply_sequencer
         )
+        self._interaction_acks = _InteractionAcks()
 
     def with_options(
         self, *, operation_id: str | None = None, owner: object | None = None
@@ -56,11 +57,13 @@ class QQAPI(
             operation_id: Correlate write failures unless a call supplies its own ID.
             owner: Associate the view with the calling subscriber.
         """
-        return QQAPI(
+        view = QQAPI(
             self.http,
             options=CallOptions(operation_id, owner),
             reply_sequencer=self.reply_sequencer,
         )
+        view._interaction_acks = self._interaction_acks
+        return view
 
     async def request(
         self,

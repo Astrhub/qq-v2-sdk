@@ -15,6 +15,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 - Add `parse_event()` and immutable high-level event models (`Event`, `GenericEvent`, `ConnectionEvent`, `Notification`, `Interaction` and the message models) for decoding `op=0` envelopes outside the client.
 - Add per-message reply helpers on message models (`reply`, `reply_private`) with `ReplySequencer` and `SentMessage.recall`.
 - Add streamed C2C replies: `C2CMessage.reply_stream()` returns a `StreamReply` for continued fragments with `await stream.send(content)`.
+- Add passive event replies and guard against duplicate interaction acknowledgements.
 
 ### Fixed
 

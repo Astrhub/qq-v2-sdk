@@ -18,7 +18,7 @@ With `event_mode="typed"`, `await event.reply(text)` sends a reply to the origin
 
 Run `python examples/webhook_aiohttp.py` and configure a reverse proxy to forward HTTPS POST requests to `http://127.0.0.1:8080/qq`. Register the public HTTPS URL in the QQ Bot developer console. The proxy must preserve the headers and raw request body so the SDK can verify the signature.
 
-The web server receives events directly, so you don’t need `client.run()`. An HTTP acknowledgement confirms delivery only. If the event is an interaction, send a separate response to QQ.
+The web server receives events directly, so you don’t need `client.run()`. An HTTP acknowledgement confirms delivery only. For interaction types 11 and 12, use `await event.ack()` in typed mode or `await client.api.on_interaction_result(event.payload["d"]["id"], 0)` in raw mode.
 
 ~~~python
 --8<-- "examples/webhook_aiohttp.py"

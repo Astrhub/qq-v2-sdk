@@ -69,6 +69,24 @@ await stream.send(", world")
 await stream.send("!", final=True)
 ```
 
+## Interaction acknowledgement
+
+Use `reply()` on `GROUP_ADD_ROBOT`, `GROUP_MSG_RECEIVE`, `FRIEND_ADD`, `C2C_MSG_RECEIVE` and group or C2C interactions. Replies use the outer `id` as `event_id` and do not reserve a message sequence.
+
+Webhook `op=12` confirms delivery. For interaction types 11 and 12, call `ack()` separately with a result code from 0 to 5. It uses `d.id`. Acknowledge command callbacks within three seconds, before doing slow work.
+
+```python
+from qq_v2_sdk import Interaction
+
+
+@client.event
+async def on_interaction_create(event: Interaction) -> None:
+    if event.requires_ack:
+        await event.ack()
+```
+
+The same `QQAPI` and its `with_options()` views remember outcomes for 300 seconds. A duplicate with the same successful code returns without sending. A different code raises `interaction_conflict`; an overlapping call raises `interaction_in_progress`. After cancellation during a send or an uncertain result, later calls raise `interaction_ack_unknown`. Only retry explicitly rejected or unsent acknowledgements.
+
 ## Intents
 
 `Intents.from_raw(mask)` builds an `Intents` from an explicit integer in `0..2**32-1`; `|` and `&` combine the whole 32-bit mask, including unknown bits, while `~` returns only the complement within the SDK-known event families, so flipping twice does not restore unknown bits. To remove specified subscription bits and keep the remaining unknown bits, use subtraction. Other constructors keep rejecting unknown bits.

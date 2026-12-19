@@ -69,6 +69,24 @@ await stream.send("，世界")
 await stream.send("！", final=True)
 ```
 
+## 互动应答
+
+`GROUP_ADD_ROBOT`、`GROUP_MSG_RECEIVE`、`FRIEND_ADD`、`C2C_MSG_RECEIVE` 以及群聊和单聊互动支持 `reply()`。回复使用外层 `id` 作为 `event_id`，不占用消息序号。
+
+Webhook 的 `op=12` 只确认投递。类型为 11 或 12 的互动还需要单独调用 `ack()`，使用 `d.id` 应答，结果码为 0 到 5。收到指令回调后，请在 3 秒内应答，再做耗时操作。
+
+```python
+from qq_v2_sdk import Interaction
+
+
+@client.event
+async def on_interaction_create(event: Interaction) -> None:
+    if event.requires_ack:
+        await event.ack()
+```
+
+同一 `QQAPI` 实例及其 `with_options()` 视图共享应答记录，结果保留 300 秒。成功后用相同结果码重复应答不会再次发送，改用其他结果码会报 `interaction_conflict`。前一次应答尚未完成时会报 `interaction_in_progress`。如果发送中被取消或结果未知，后续调用会报 `interaction_ack_unknown`。只有明确被拒绝或尚未发出的应答才可手动重试。
+
 ## 事件订阅
 
 从 `Intents.none()`、`Intents.default()` 或 `Intents.all()` 开始，按需把下列属性设为 `True` 或 `False`。如果已经知道要处理的 QQ 事件名，也可以直接调用 `Intents.from_events()` 来选择对应的事件族。

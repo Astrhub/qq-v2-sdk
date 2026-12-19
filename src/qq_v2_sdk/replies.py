@@ -2,7 +2,8 @@
 
 import time
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from typing import Protocol
 
 from .errors import V2Error, ValidationError
@@ -105,3 +106,94 @@ class ReplySequencer:
             if expires_at > now:
                 break
             del self._slots[oldest_key]
+
+
+_INTERACTION_ACK_TTL = 300.0
+
+
+class _InteractionAcks:
+    """Bound local records of interaction callback acknowledgements.
+
+    Completed identifiers stay recorded for five minutes; each QQAPI view shares
+    one instance so pending and unknown outcomes remain visible.
+    """
+
+    def __init__(
+        self,
+        *,
+        capacity: int = 32_768,
+        clock: Callable[[], float] = time.monotonic,
+    ) -> None:
+        if type(capacity) is not int or capacity <= 0:
+            raise ValueError("capacity must be a positive integer")
+        self._capacity = capacity
+        self._clock = clock
+        self._pending: set[str] = set()
+        self._completed: OrderedDict[str, tuple[float, int | None]] = OrderedDict()
+
+    def _expire(self, now: float) -> None:
+        while self._completed:
+            oldest = next(iter(self._completed))
+            expires_at, _ = self._completed[oldest]
+            if expires_at > now:
+                break
+            del self._completed[oldest]
+
+    @contextmanager
+    def claim(
+        self, interaction_id: str, code: int, operation_id: str | None
+    ) -> Iterator[bool]:
+        """Yield whether the caller should send this acknowledgement."""
+        if interaction_id in self._pending:
+            raise V2Error(
+                "interaction_in_progress",
+                "An acknowledgement for this interaction is already in flight.",
+                status=503,
+                operation_id=operation_id,
+            )
+        self._expire(self._clock())
+        entry = self._completed.get(interaction_id)
+        if entry is not None:
+            _, result = entry
+            if result is None:
+                raise V2Error(
+                    "interaction_ack_unknown",
+                    "A previous acknowledgement outcome is unknown.",
+                    status=502,
+                    phase="result_unknown",
+                    operation_id=operation_id,
+                )
+            if result == code:
+                yield False
+                return
+            raise V2Error(
+                "interaction_conflict",
+                "This interaction was already acknowledged with a different code.",
+                status=409,
+                operation_id=operation_id,
+            )
+        if len(self._pending) + len(self._completed) >= self._capacity:
+            raise V2Error(
+                "interaction_capacity",
+                "All interaction acknowledgement records are in use.",
+                status=503,
+                operation_id=operation_id,
+            )
+        self._pending.add(interaction_id)
+        try:
+            yield True
+        except BaseException as exc:
+            known_unsent = isinstance(exc, V2Error) and exc.phase in (
+                "not_sent",
+                "rejected",
+            )
+            if not known_unsent:
+                self._record(interaction_id, None)
+            raise
+        else:
+            self._record(interaction_id, code)
+        finally:
+            self._pending.discard(interaction_id)
+
+    def _record(self, interaction_id: str, code: int | None) -> None:
+        self._completed[interaction_id] = (self._clock() + _INTERACTION_ACK_TTL, code)
