@@ -343,14 +343,23 @@ class Gateway:
             self.http.transport_config.gateway_queue_size
         )
         consumer = asyncio.create_task(self._consume(queue), name="qq-v2-ws-dispatch")
-        self.tasks = {
-            consumer,
-            asyncio.create_task(self._read(queue), name="qq-v2-ws-read"),
-            asyncio.create_task(self._heartbeat(), name="qq-v2-ws-heartbeat"),
-        }
+        reader = asyncio.create_task(self._read(queue, consumer), name="qq-v2-ws-read")
+        heartbeat = asyncio.create_task(self._heartbeat(), name="qq-v2-ws-heartbeat")
+        self.tasks = {consumer, reader, heartbeat}
         done, _ = await asyncio.wait(self.tasks, return_when=asyncio.FIRST_COMPLETED)
-        # Prefer the application error if the reader failed in the same turn.
-        await (consumer if consumer in done else next(iter(done)))
+        # Fatal closes apply to the entire shard group, even if a callback also failed.
+        if reader in done and not reader.cancelled():
+            error = reader.exception()
+            if isinstance(error, GatewayClosed) and error.business_code in FATAL_CLOSES:
+                raise error
+        if consumer in done and not consumer.cancelled():
+            await consumer
+        elif reader in done:
+            await reader
+        elif heartbeat in done:
+            await heartbeat
+        else:
+            await consumer
 
     async def _receive(self):
         self.guard()
@@ -369,7 +378,9 @@ class Gateway:
             msg.data.encode() if isinstance(msg.data, str) else msg.data
         )
 
-    async def _read(self, queue: asyncio.Queue[RawEnvelope]) -> None:
+    async def _read(
+        self, queue: asyncio.Queue[RawEnvelope], consumer: asyncio.Task[None]
+    ) -> None:
         deadline = self.clock() + self.hello_timeout
         authenticated = False
         while True:
@@ -396,6 +407,9 @@ class Gateway:
                 raise GatewayClosed(4009)
             elif op == 9:
                 if payload.get("d") is not True:
+                    # Reject late commits even if a handler suppresses cancellation.
+                    self.ingress._invalidate()
+                    consumer.cancel()
                     self._fresh()
                 raise GatewayClosed(4009)
             else:

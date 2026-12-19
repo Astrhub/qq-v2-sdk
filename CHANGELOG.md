@@ -22,6 +22,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ### Fixed
 
+- Prevent late READY callbacks from restoring invalidated sessions and preserve fatal gateway close codes.
 - Allow manual retries of cancelled interaction acknowledgements and stream fragments when the write was not sent or was rejected.
 - Avoid materializing known events for a generic-only callback, and omit payloads that exceed structural limits or contain non-finite numbers in `GenericEvent` with `payload_omitted=True`.
 - Clarify why an interaction without an outer event ID cannot receive a passive reply.

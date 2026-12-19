@@ -641,3 +641,46 @@ async def test_gateway_overflow_resumes_from_last_accepted_sequence(config):
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         await gateway.close()
+
+
+async def test_invalid_session_during_ready_cannot_restore_revoked_session(config):
+    first = FakeWS([HELLO, READY, {"op": 9, "d": False}])
+    second = FakeWS([HELLO])
+    http = FakeGatewayHTTP(config["identity"], [first, second])
+
+    class Receiver:
+        async def accept(self, envelope):
+            try:
+                await asyncio.sleep(0)
+            except asyncio.CancelledError:
+                return
+
+    cursor = ShardIngress(Receiver())
+    gateway = Gateway(http, cursor, sleep=reconnect_sleep, jitter=lambda: 0)
+    task = asyncio.create_task(gateway.run())
+    try:
+        await asyncio.wait_for(second.idle.wait(), 2)
+        assert second.sent[0]["op"] == 2
+        assert cursor.last_sequence is None and gateway.session_id is None
+        assert gateway.last_failure["business_code"] == 4009
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.parametrize("code", [4014, 4009])
+async def test_gateway_prioritizes_only_fatal_closes_over_callback_errors(config, code):
+    class Receiver:
+        async def accept(self, envelope):
+            await asyncio.sleep(0)
+            raise RuntimeError("primary failed")
+
+    http = FakeGatewayHTTP(config["identity"], [FakeWS([HELLO, READY, code])])
+    gateway = Gateway(http, ShardIngress(Receiver()), attempts=1)
+    if code == 4014:
+        with pytest.raises(V2Error) as closed:
+            await gateway.run()
+        assert closed.value.business_code == code
+    else:
+        with pytest.raises(RuntimeError, match="primary failed"):
+            await gateway.run()
