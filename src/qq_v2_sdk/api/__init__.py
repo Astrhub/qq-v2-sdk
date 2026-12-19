@@ -1,14 +1,14 @@
 """Call QQ Bot API v2 endpoints over a shared HTTP transport."""
 
-import qq_v2_sdk
-
 from ..errors import V2Error
 from ..identifiers import text_id
 from ..media_types import MediaInput
 from ..protocol import RequestSpec
 from ..replies import ReplySequencer, ReplySequenceStore, _InteractionAcks
+from ..responses import SentMessage
 from ..transport import HTTPResult, HTTPTransport
 from ..types import CallOptions
+from ._send import send_media
 from .group_admin import NativeGroupAdminMixin
 from .groups import GroupReads
 from .guild_admin import NativeGuildAdminMixin
@@ -77,10 +77,8 @@ class QQAPI(
         event_id: str | None = None,
         msg_seq: int | None = None,
         operation_id: str | None = None,
-    ) -> "qq_v2_sdk.SentMessage":
+    ) -> SentMessage:
         """Upload group media and send a separate message using its receipt."""
-        from ..models.media import send_media
-
         return await send_media(
             self,
             "group",
@@ -101,10 +99,8 @@ class QQAPI(
         event_id: str | None = None,
         msg_seq: int | None = None,
         operation_id: str | None = None,
-    ) -> "qq_v2_sdk.SentMessage":
+    ) -> SentMessage:
         """Upload C2C media and send a separate message using its receipt."""
-        from ..models.media import send_media
-
         return await send_media(
             self,
             "c2c",
