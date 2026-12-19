@@ -8,6 +8,7 @@
 - HTTP 请求全程异步，WebSocket 连接支持自动分片。
 - 使用 Ed25519 验证 Webhook 回调签名。
 - 可以用 `Client` 注册事件回调，也可以在框架中直接使用 `QQAPI` 和 `HTTPTransport`。
+- 可以用 `QQAPI.request()` 调用尚未封装的 QQ OpenAPI 接口，也可以用 `extra_body` 或 `extra_query` 给已有方法传入 QQ 新开放的字段。
 - 源码自带类型标注，包内包含供类型检查器识别的 `py.typed` 标记。
 - 用不可变的 `TransportConfig` 调整 HTTP 连接池、并发上限、超时和可选的 HTTP(S) 代理。
 
@@ -43,7 +44,7 @@ async def on_group_at_message_create(event: RawEnvelope) -> None:
 client.run()
 ```
 
-每个回调都会收到一个包含原始事件的 `RawEnvelope`。如果应用已经有事件循环，请用 `await client.start()` 代替 `client.run()`。同时回复群聊和单聊消息的示例见 [ws_bot.py](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/ws_bot.py)。
+每个回调都会收到一个包含原始事件的 `RawEnvelope`。如果应用已经有事件循环，请用 `await client.start()` 代替 `client.run()`。用 `on_raw_event` 可在专用回调前查看每个分发事件，用 `Intents.from_raw()` 可显式传入 32 位订阅掩码。同时回复群聊和单聊消息的示例见 [ws_bot.py](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/ws_bot.py)。
 
 ## 底层传输直连（适合框架适配器）
 
@@ -82,7 +83,7 @@ async def callback(request):
     return web.json_response(body, status=status)
 ```
 
-关于事件确认、错误处理和重试时机，请参阅[核心概念](https://qq-v2-sdk.astrhub.org/zh/concepts/)。
+关于事件确认和重试时机，请参阅[核心概念](https://qq-v2-sdk.astrhub.org/zh/concepts/)。SDK 用 `V2Error` 的子类区分错误类别，你可以分别处理鉴权、限流和被动回复错误。
 
 `qq-v2-sdk` 由 Astrhub 社区维护，不绑定特定框架，可用于任何基于 asyncio 的 Python 项目。
 

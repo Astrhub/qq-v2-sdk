@@ -7,7 +7,15 @@ from aiohttp import web
 from test_transport_http import MappedSession, upstream
 from test_transport_receive import HELLO, READY, gateway_document, signed
 
-from qq_v2_sdk import EVENT_INTENTS, Client, Intents, RawEnvelope, TransportConfig
+from qq_v2_sdk import (
+    EVENT_INTENTS,
+    Client,
+    Intents,
+    RawEnvelope,
+    ShardIngress,
+    TransportConfig,
+)
+from qq_v2_sdk.errors import V2Error
 
 
 def test_intent_families_and_mask_operations():
@@ -113,3 +121,135 @@ async def test_event_accepts_autospec_and_rejects_sync():
         mock.assert_awaited_once()
         with pytest.raises(TypeError):
             client.event(lambda _envelope: None)
+
+
+async def test_raw_event_hook_orders_known_and_unknown_dispatches():
+    seen = []
+
+    class Bot(Client):
+        async def on_raw_event(self, envelope):
+            seen.append(("raw", envelope.payload["t"], envelope.payload["s"]))
+            envelope.payload["s"] = 999
+            envelope.payload["d"]["id"] = "mutated"
+            envelope.payload["d"]["session_id"] = "mutated"
+
+        async def on_ready(self, envelope):
+            seen.append(("handler", envelope.payload["t"], envelope.payload["s"]))
+            assert envelope.payload["d"]["session_id"] == "original"
+
+    async with Bot("app", "fixture-secret", intents=Intents.none()) as client:
+        ingress = ShardIngress(client)
+        payload = {"op": 0, "s": 2, "t": "READY", "d": {"session_id": "original"}}
+        ready = RawEnvelope(payload, time.time(), "websocket")
+        seen_payload = {"op": 0, "s": 4, "t": "FUTURE_FORUM_EVENT", "d": {"id": "x"}}
+        unknown = RawEnvelope(seen_payload, time.time(), "websocket")
+        await ingress.accept(ready)
+        await ingress.accept(unknown)
+        await client.accept(RawEnvelope({"op": 11}, time.time(), "websocket"))
+        assert payload["d"]["session_id"] == "original" and payload["s"] == 2
+        assert unknown.payload["d"] == {"id": "x"}
+        assert ingress.last_sequence == 4
+        assert seen == [
+            ("raw", "READY", 2),
+            ("handler", "READY", 2),
+            ("raw", "FUTURE_FORUM_EVENT", 4),
+        ]
+
+
+async def test_raw_hook_failure_blocks_sequence_and_unknown_handlers_are_rejected():
+    async with Client("app", "fixture-secret") as client:
+
+        @client.event
+        async def on_raw_event(_envelope):
+            raise RuntimeError("hook failed")
+
+        ingress = ShardIngress(client)
+        with pytest.raises(RuntimeError, match="hook failed"):
+            await ingress.accept(
+                RawEnvelope(
+                    {"op": 0, "s": 5, "t": "FUTURE_EVENT", "d": {}},
+                    time.time(),
+                    "websocket",
+                )
+            )
+        assert ingress.last_sequence is None
+
+        async def on_unknown_event(_envelope):
+            pass
+
+        with pytest.raises(ValueError):
+            client.event(on_unknown_event)
+
+
+async def test_raw_event_hook_failure_withholds_webhook_ack():
+    async with Client("app", "fixture-secret") as client:
+        hook = client.create_webhook()
+        fail = True
+        calls = []
+
+        @client.event
+        async def on_raw_event(envelope):
+            calls.append(envelope.payload)
+            if fail:
+                raise V2Error("intake_full", "full", status=503)
+
+        request = signed({"op": 0, "t": "FUTURE_EVENT", "d": {}}, now=int(time.time()))
+        assert await hook.handle(request) == ({"code": "intake_full"}, 503)
+        assert len(calls) == 1 and not hook.replays.items
+
+        fail = False
+        assert await hook.handle(request) == ({"op": 12}, 200)
+        assert len(calls) == 2 and len(hook.replays.items) == 1
+
+
+async def test_raw_event_hook_can_close_client_before_dispatch():
+    seen = []
+
+    async with Client("app", "fixture-secret", intents=Intents.none()) as client:
+
+        @client.event
+        async def on_raw_event(_envelope):
+            await client.close()
+
+        @client.event
+        async def on_ready(_envelope):
+            seen.append(True)
+
+        ingress = ShardIngress(client)
+        with pytest.raises(asyncio.CancelledError):
+            await asyncio.wait_for(
+                ingress.accept(
+                    RawEnvelope(
+                        {"op": 0, "s": 4, "t": "READY", "d": {}},
+                        time.time(),
+                        "websocket",
+                    )
+                ),
+                2,
+            )
+        assert not seen and ingress.last_sequence is None
+
+
+def test_intents_from_raw_preserves_unknown_bits_and_defaults():
+    flags = Intents.from_raw((1 << 31) | 1)
+    assert int(flags) == (1 << 31) | 1
+    assert flags.guilds and not flags.public_guild_messages
+    assert int(flags | Intents.from_raw(1 << 30)) == (1 << 31) | 1 | (1 << 30)
+    assert int(flags & Intents.from_raw((1 << 31) | (1 << 30))) == 1 << 31
+    assert int(flags & ~flags) == 0
+    assert int(~~flags) == 1
+    assert int(flags - Intents.from_events("GUILD_CREATE")) == 1 << 31
+    assert int(flags - Intents.from_raw(1 << 31)) == 1
+    assert int(flags) == (1 << 31) | 1
+    with pytest.raises(TypeError):
+        _ = flags - 1
+    assert (
+        int(Intents.from_raw(0)) == 0 and int(Intents.from_raw(2**32 - 1)) == 2**32 - 1
+    )
+    for bad in (True, False, -1, 2**32, "1", 1.0):
+        with pytest.raises((TypeError, ValueError)):
+            Intents.from_raw(bad)
+    with pytest.raises(ValueError):
+        Intents(1 << 2)
+    with pytest.raises(ValueError):
+        Intents.from_events("NOT_AN_EVENT")

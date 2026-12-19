@@ -5,6 +5,7 @@ from __future__ import annotations
 from .catalog import CONNECTION_EVENTS, EVENT_FAMILIES, EVENT_INTENTS
 
 _ALL = sum(1 << bit for bit, _ in EVENT_FAMILIES.values())
+_MASK = (1 << 32) - 1
 
 
 def _flag(family: str) -> property:
@@ -27,7 +28,8 @@ def _flag(family: str) -> property:
 class Intents:
     """Choose which event families the gateway should deliver.
 
-    Set flags in place or use `|`, `&` and `~` to create new selections.
+    Set flags in place or use `|`, `&`, `-` and `~` to create new selections.
+    `-` removes selected bits; `~` returns the complement of known bits only.
 
     Args:
         value: Use only bits defined in the QQ event catalog.
@@ -89,6 +91,18 @@ class Intents:
         return cls(_ALL)
 
     @classmethod
+    def from_raw(cls, mask: int) -> Intents:
+        """Build a selection from an explicit 32-bit integer subscription mask.
+
+        Unknown bits are preserved; the bot still needs QQ permission for their events.
+        """
+        if type(mask) is not int or not 0 <= mask <= _MASK:
+            raise ValueError("Expected a 32-bit unsigned intents mask")
+        intents = cls()
+        intents._value = mask
+        return intents
+
+    @classmethod
     def from_events(cls, *event_names: str) -> Intents:
         """Select whole event families by case-insensitive dispatch name.
 
@@ -113,12 +127,17 @@ class Intents:
     def __or__(self, other: Intents) -> Intents:
         if not isinstance(other, Intents):
             return NotImplemented
-        return Intents(self._value | other._value)
+        return Intents.from_raw(self._value | other._value)
 
     def __and__(self, other: Intents) -> Intents:
         if not isinstance(other, Intents):
             return NotImplemented
-        return Intents(self._value & other._value)
+        return Intents.from_raw(self._value & other._value)
+
+    def __sub__(self, other: Intents) -> Intents:
+        if not isinstance(other, Intents):
+            return NotImplemented
+        return Intents.from_raw(self._value & ~other._value)
 
     def __invert__(self) -> Intents:
-        return Intents(_ALL ^ self._value)
+        return Intents.from_raw(_ALL & ~self._value)

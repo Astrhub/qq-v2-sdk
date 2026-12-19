@@ -6,13 +6,21 @@
 
 ### 新增
 
+- 新增 `QQAPI.request()`，用于调用未内置方法的 QQ 接口；消息发送方法接受 `extra_body`、`get_group_announces` 接受 `extra_query` 扩展关键字。
+- 新增 `Client` 原始事件钩子 `on_raw_event`，在每个 `op=0` 分发事件进入专用回调前调用；新增 `Intents.from_raw()` 显式构造 32 位订阅掩码，并支持用减法移除订阅位。
+- 新增 `V2Error` 子类，覆盖 `APIError`、`NetworkError` 和 `ValidationError` 三大分类，并新增只读属性 `retry_after_seconds`。
 - 新增不可变的 `TransportConfig`，用于配置 HTTP 连接池、并发上限和超时；`Client`、`HTTPTransport` 和 `Webhook` 可以通过 `transport_config` 传入。其可选字段 `proxy` 让 SDK 自建的 Token、OpenAPI、WebSocket 和预签名上传连接经由 HTTP(S) 代理。
+- 新增 `tools/protocol_diff.py`，用于比较 SDK 与 QQ 官方 API v2 Markdown 快照；`Endpoint` 新增 `source`、`since` 和 `deprecated` 字段。
 
 ### 修复
 
 - 允许已校验且不超过 5 MiB 的 `file_data` 上传通过请求 JSON 大小检查；直传请求体每次请求只编码一次，Token 刷新重试复用同一份字节。
+- 修复请求排队、等待令牌或收到 401 后重试时，请求体随调用方修改而变化的问题。
 - Webhook 同签名的并发重试只调用一次事件回调。关闭 Webhook 时会取消慢读体请求，成功投递后即使所有等待者已取消，Webhook 仍保持在线。
+- 修复某个 WebSocket 分片的回调报错时其他分片也停止接收事件的问题。
 - 不支持能力的提示文案去掉原型字样，沙箱拒绝提示说明当前 SDK 不支持沙箱；在 Python 3.10 至 3.12 上接受 `unittest.mock.create_autospec` 包装的异步回调，在 Python 3.13 及更高版本上避免协程检查的弃用警告。
+- 上传准备和分页时收到的无效 ID、上传地址和游标按响应错误处理，调用方输入错误仍抛出 `ValidationError`。
+- 去掉事件解析、构建只读视图和导出可修改副本时的重复深拷贝。
 
 ## 0.1.0 - 2026-12-18
 

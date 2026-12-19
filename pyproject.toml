@@ -46,7 +46,8 @@ packages = ["src/qq_v2_sdk"]
 include = [
     "/src/qq_v2_sdk", "/tests", "/examples", "/docs", "/overrides", "/mkdocs.yml",
     "/README.md", "/README.zh-CN.md", "/CHANGELOG.md", "/CONTRIBUTING.md", "/SECURITY.md",
-    "/LICENSE", "/NOTICE", "/pyproject.toml", "/tools/check_pyright.py", "/tools/pyright-baseline.json",
+    "/LICENSE", "/NOTICE", "/pyproject.toml", "/tools/check_pyright.py",
+    "/tools/protocol_diff.py", "/tools/pyright-baseline.json",
 ]
 
 [tool.pytest.ini_options]

@@ -475,6 +475,14 @@ def test_group_mentions_keep_the_documented_fields_in_the_typed_view():
     notice = make_event("GROUP_MESSAGE_CREATE", body)
     assert notice.schema_valid and notice.typed["d"]["mentions"][0]["is_you"] is True
 
+    body["mentions"][0]["scope"] = "all"
+    typed = notice.typed
+    typed["d"]["mentions"][0]["is_you"] = False
+    notice.raw()["d"]["mentions"].clear()
+    assert notice.raw()["d"]["mentions"] == [
+        {"member_openid": "u2", "is_you": True, "scope": "single"}
+    ]
+
 
 def test_group_message_still_validates_inherited_field_types():
     malformed = make_event(

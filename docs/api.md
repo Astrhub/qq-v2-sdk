@@ -8,15 +8,44 @@
 
 ::: qq_v2_sdk.Client
 
+## Raw API access
+
+`QQAPI` covers the endpoints and fields the SDK ships typed methods for. For any other QQ OpenAPI endpoint, call `QQAPI.request(method, path, *, params=None, json_body=None, multipart=None, operation_id=None)`. `method` is an uppercase HTTP method such as `GET` or `POST`, and `path` must be a QQ OpenAPI relative path starting with `/`. The call uses the same authentication, concurrency limits, timeouts and write semantics as the typed methods, and returns an `HTTPResult` with `data`, `status` and `trace_id`.
+
+The transport snapshots query parameters, ordinary JSON bodies and form fields before waiting for a request slot or token. It reuses them on a 401 retry. Keep each `FilePart` source readable until the request finishes.
+
+```python
+from urllib.parse import quote
+
+result = await client.api.request(
+    "GET",
+    f"/v2/groups/{quote(group_openid, safe='')}/announces",
+    params={"limit": 10},
+)
+print(result.data, result.status, result.trace_id)
+```
+
+Some typed methods accept additional QQ fields through keyword arguments: `post_group_message`, `post_c2c_message`, `post_c2c_stream_message`, `post_message`, `post_dms` and `post_keyboard_message` take `extra_body` for the request body, and `get_group_announces` takes `extra_query` for query parameters.
+
+Pass only fields QQ has opened for that endpoint; call `request()` for endpoints and fields without typed support. An extension key that collides with any standard parameter of the method, including one left at its default, raises `V2Error` with code `invalid_request` before the request is sent. The same happens for a key that overrides authentication, identity, reply source or a validated field.
+
 ## Intents
 
+`Intents.from_raw(mask)` builds an `Intents` from an explicit integer in `0..2**32-1`; `|` and `&` combine the whole 32-bit mask, including unknown bits, while `~` returns only the complement within the SDK-known event families, so flipping twice does not restore unknown bits. To remove specified subscription bits and keep the remaining unknown bits, use subtraction. Other constructors keep rejecting unknown bits.
+
 ::: qq_v2_sdk.Intents
+
+## Errors
+
+`V2Error` and its subclasses are importable from `qq_v2_sdk`: `APIError`, `AuthError`, `ForbiddenError`, `NotFoundError`, `BadRequestError`, `RateLimitError`, `PassiveReplyError`, `ServerError`, `NetworkError` and `ValidationError`. Code that already catches `V2Error` also catches these subclasses. Token error subclasses do not rewrite the legacy `code` and `status`. See [Concepts](concepts.md) for the category table. `retry_after_seconds` is a read-only property returning the `Retry-After` delay or HTTP date as seconds, or `None` when the header is missing or unparseable, while `retry_after` keeps the raw header value.
 
 ## QQAPI
 
 ::: qq_v2_sdk.QQAPI
     options:
       inherited_members: true
+
+In `HTTP_TARGETS`, each `Endpoint.source` holds the QQ documentation or official botpy URL, `Endpoint.since` is the SDK version that introduced the endpoint, and `Endpoint.deprecated` marks endpoints QQ has deprecated; these fields are independent of the permission and measured support state.
 
 ## Transport configuration
 

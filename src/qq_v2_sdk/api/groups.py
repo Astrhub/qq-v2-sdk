@@ -4,7 +4,7 @@ import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from urllib.parse import quote
 
-from ..errors import V2Error
+from ..errors import APIError, V2Error, ValidationError
 from ..identifiers import text_id
 from ..pagination import page_deadline
 from ..ports import HTTPPort
@@ -14,6 +14,10 @@ from ..protocol import RequestSpec, TransportIdentity
 def segment(value: str) -> str:
     """Validate and escape one opaque identifier as a URL segment."""
     return quote(text_id(value), safe="")
+
+
+def _valid_cursor(value: object) -> bool:
+    return isinstance(value, str) and len(value) <= 4096
 
 
 class GroupReads:
@@ -45,7 +49,7 @@ class GroupReads:
         )
         data = response.data
         if not isinstance(data, dict) or data.get("member_openid") != member_openid:
-            raise V2Error(
+            raise APIError(
                 "invalid_management_response",
                 "QQ member response does not match the requested member.",
                 status=502,
@@ -64,8 +68,8 @@ class GroupReads:
         Pass `next_cursor` unchanged to fetch the next page.
         """
         group = segment(group_openid)
-        if not isinstance(cursor, str) or len(cursor) > 4096:
-            raise V2Error("invalid_cursor", "Expected a bounded cursor string.")
+        if not _valid_cursor(cursor):
+            raise ValidationError("invalid_cursor", "Expected a bounded cursor string.")
         spec = self.request_spec(
             self.identity.robot.environment,
             "GET",
@@ -80,12 +84,13 @@ class GroupReads:
             not isinstance(data, dict)
             or not isinstance(data.get("members"), list)
             or len(data["members"]) > 30
-            or not isinstance(data.get("next_cursor"), str)
+            or not _valid_cursor(data.get("next_cursor"))
         ):
-            raise V2Error(
+            raise APIError(
                 "invalid_management_response",
                 "QQ returned an incomplete member page.",
                 status=502,
+                phase="response_received",
             )
         return data
 
@@ -114,7 +119,14 @@ class GroupReads:
                 for member in page["members"]:
                     count += 1
                     yield member
-                cursor = page["next_cursor"]
+                cursor = page.get("next_cursor")
+                if not _valid_cursor(cursor):
+                    raise APIError(
+                        "invalid_management_response",
+                        "QQ returned an invalid member cursor.",
+                        status=502,
+                        phase="response_received",
+                    )
                 if not cursor:
                     return
                 if cursor in visited:

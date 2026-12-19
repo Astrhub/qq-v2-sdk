@@ -12,7 +12,7 @@ from typing import Any, cast
 
 from ._timeout import timeout
 from .catalog import EVENT_INTENTS, EVENT_NAMES
-from .errors import V2Error
+from .errors import V2Error, ValidationError
 from .event_types import SHAPES, TypedNotice, invalid_fields, missing_fields
 
 _is_async_callback = (
@@ -25,13 +25,13 @@ _is_async_callback = (
 def validate_event(payload):
     """Reject unsupported values and events that exceed nesting or size limits."""
     if not isinstance(payload, dict):
-        raise V2Error("invalid_sdk_event", "SDK dispatch must be an object.")
+        raise ValidationError("invalid_sdk_event", "SDK dispatch must be an object.")
     pending, count = [(payload, 0)], 0
     while pending:
         value, depth = pending.pop()
         count += 1
         if depth > 32 or count > 4096:
-            raise V2Error(
+            raise ValidationError(
                 "invalid_sdk_event", "SDK dispatch structure exceeds its bound."
             )
         if isinstance(value, dict):
@@ -39,11 +39,11 @@ def validate_event(payload):
         elif isinstance(value, list):
             pending.extend((item, depth + 1) for item in value)
         elif type(value) is float and not math.isfinite(value):
-            raise V2Error(
+            raise ValidationError(
                 "invalid_sdk_event", "SDK dispatch contains a non-finite number."
             )
         elif type(value) not in (str, int, float, bool, type(None)):
-            raise V2Error(
+            raise ValidationError(
                 "invalid_sdk_event", "SDK dispatch contains an unsupported value."
             )
 
@@ -87,7 +87,7 @@ class NativeEvent:
         diagnostic=None,
     ):
         validate_event(payload)
-        self._payload = freeze(copy.deepcopy(payload))
+        self._payload = freeze(payload)
         self.context = context
         self.diagnostic = diagnostic
         self.client = client
@@ -137,7 +137,7 @@ class NativeEvent:
 
     def raw(self):
         """Copy the entire payload into mutable mappings and lists."""
-        return copy.deepcopy(self._thaw(self._payload))
+        return self._thaw(self._payload)
 
     @staticmethod
     def _thaw(value):
@@ -222,7 +222,7 @@ class Subscription:
     async def __aiter__(self):
         """Yield queued events until the stream closes."""
         if self.callback:
-            raise V2Error(
+            raise ValidationError(
                 "invalid_subscription", "Callback subscriptions are not event streams."
             )
         try:
@@ -311,7 +311,7 @@ class EventBus:
             or callback is not None
             and not _is_async_callback(callback)
         ):
-            raise V2Error(
+            raise ValidationError(
                 "invalid_subscription",
                 "Use an owner, known event names and an async callback.",
             )

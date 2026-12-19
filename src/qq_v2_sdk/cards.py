@@ -2,7 +2,7 @@
 
 from urllib.parse import urlsplit
 
-from .errors import V2Error
+from .errors import ValidationError
 
 
 def _fields(value, required=(), optional=()):
@@ -11,20 +11,22 @@ def _fields(value, required=(), optional=()):
         or not set(required) <= value.keys()
         or value.keys() - set(required) - set(optional)
     ):
-        raise V2Error("invalid_message", "Card contains missing or unsupported fields.")
+        raise ValidationError(
+            "invalid_message", "Card contains missing or unsupported fields."
+        )
 
 
 def _https_url(value):
     if not isinstance(value, str) or not 1 <= len(value) <= 1024:
-        raise V2Error(
+        raise ValidationError(
             "invalid_message", "Card URL must be HTTPS and at most 1024 characters."
         )
     try:
         parsed = urlsplit(value)
     except ValueError:
-        raise V2Error("invalid_message", "Card URL is malformed.")
+        raise ValidationError("invalid_message", "Card URL is malformed.")
     if parsed.scheme != "https" or not parsed.netloc:
-        raise V2Error("invalid_message", "Card URL must be HTTPS.")
+        raise ValidationError("invalid_message", "Card URL must be HTTPS.")
     return value
 
 
@@ -35,14 +37,16 @@ def official_tuwen_card(value):
     """
     _fields(value, {"type", "content"})
     if value["type"] != "tuwen":
-        raise V2Error("invalid_message", "Card type must be tuwen.")
+        raise ValidationError("invalid_message", "Card type must be tuwen.")
     content = value["content"]
     _fields(content, {"title", "description", "url", "pic_url"})
     title, description = content["title"], content["description"]
     if not isinstance(title, str) or not 1 <= len(title) <= 50:
-        raise V2Error("invalid_message", "Card title must be 1..50 characters.")
+        raise ValidationError("invalid_message", "Card title must be 1..50 characters.")
     if not isinstance(description, str) or not 1 <= len(description) <= 200:
-        raise V2Error("invalid_message", "Card description must be 1..200 characters.")
+        raise ValidationError(
+            "invalid_message", "Card description must be 1..200 characters."
+        )
     return {
         "type": "tuwen",
         "content": {

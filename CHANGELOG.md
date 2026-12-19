@@ -6,13 +6,21 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ### Added
 
+- Add `QQAPI.request()` for QQ endpoints without a typed method, and keyword extensions `extra_body` on message methods and `extra_query` on `get_group_announces`.
 - Add an immutable `TransportConfig` for HTTP connection pooling, concurrency limits and timeouts; `Client`, `HTTPTransport` and `Webhook` accept it as `transport_config`. Its optional `proxy` field routes the Token, OpenAPI, WebSocket and presigned upload connections the SDK creates through an HTTP(S) proxy.
+- Add `Client` raw event hook `on_raw_event` for every `op=0` dispatch before event-specific handlers, and `Intents.from_raw()` for explicit 32-bit masks, with subtraction to remove subscription bits.
+- Add `V2Error` subclasses covering the `APIError`, `NetworkError` and `ValidationError` categories, plus a read-only `retry_after_seconds` property.
+- Add `tools/protocol_diff.py` to compare the SDK against QQ official API v2 Markdown snapshots, and add `source`, `since` and `deprecated` fields to `Endpoint`.
 
 ### Fixed
 
 - Allow validated `file_data` uploads up to 5 MiB to pass the JSON request size check and encode the body once per request, reusing it across the Access Token retry.
+- Preserve request bodies while waiting for a slot or token and across 401 retries.
 - Coalesce concurrent Webhook retries with the same signature into one handler call. Closing the Webhook cancels slow body reads, and a successful delivery keeps the Webhook online after all waiters cancel.
+- Keep healthy WebSocket shards running when a callback fails on another shard.
 - Describe unsupported capabilities without prototype wording and clarify the sandbox rejection message; accept `unittest.mock.create_autospec` async callbacks on Python 3.10 through 3.12 while retaining deprecation-warning-free coroutine checks on Python 3.13 and later.
+- Treat invalid IDs, upload URLs and cursors returned by upload preparation and pagination as response errors; caller input errors still raise `ValidationError`.
+- Remove redundant deep copies when parsing events and building or exporting read-only event views.
 
 ## 0.1.0 - 2026-12-18
 

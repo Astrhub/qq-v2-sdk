@@ -46,12 +46,18 @@
 | `audio_or_live_channel_member`、`audio_action` | 成员进出音视频频道、音频控制和麦克风事件 |
 | `message_audit` | 消息审核结果 |
 
+`Intents.from_raw(mask)` 可以用 `0..2**32-1` 范围内的整数显式构造订阅掩码；`|` 和 `&` 按整个 32 位掩码做并集或交集，其中也包括未知位；`~` 只返回 SDK 已知事件族中的补集，因此两次取反不会恢复未知位。要移除指定订阅位并保留其余未知位，请用减法。其他构造函数仍会拒绝未知位。
+
 ::: qq_v2_sdk.Intents
     options:
       show_docstring_description: false
       show_docstring_parameters: false
       show_docstring_attributes: false
       show_docstring_raises: false
+
+## 异常
+
+`V2Error` 及其子类可以从 `qq_v2_sdk` 直接导入：`APIError`、`AuthError`、`ForbiddenError`、`NotFoundError`、`BadRequestError`、`RateLimitError`、`PassiveReplyError`、`ServerError`、`NetworkError` 和 `ValidationError`。原先捕获 `V2Error` 的代码也能捕获这些新子类。Token 错误的新子类不会改写旧的 `code` 和 `status`。各类别对应的场景见[核心概念](concepts.md)。`retry_after_seconds` 是只读属性，把 `Retry-After` 的秒数或 HTTP 日期转换为秒，响应头缺失或无法解析时返回 `None`；`retry_after` 保留原始响应头值。
 
 ## 原生接口
 
@@ -70,6 +76,23 @@ async def reply(client, event):
 
 上例用 `msg_id` 指定要回复的消息。如果要发送多条回复，请为每条回复指定不同的 `msg_seq`。`operation_id` 仅用于追踪写入错误，应用仍需自行去重。上传媒体和发送图文卡片的示例见[快速开始](quickstart.md)。
 
+尚未封装成方法的 QQ OpenAPI 接口可以用 `QQAPI.request(method, path, *, params=None, json_body=None, multipart=None, operation_id=None)` 调用。`method` 使用大写的 HTTP 方法，`path` 必须以 `/` 开头，表示相对 QQ OpenAPI 的路径。调用时的鉴权、并发限制、超时和写入语义与其他方法一致，返回 `HTTPResult`。传输层会在等待并发名额或令牌之前保存查询参数、普通 JSON 请求体和表单字段的快照。收到 401 后重试时沿用这份快照。请求结束前，请确保 `FilePart` 引用的媒体仍可读取。
+
+```python
+from urllib.parse import quote
+
+result = await client.api.request(
+    "GET",
+    f"/v2/groups/{quote(group_openid, safe='')}/announces",
+    params={"limit": 10},
+)
+print(result.data, result.status, result.trace_id)
+```
+
+`post_group_message`、`post_c2c_message`、`post_c2c_stream_message`、`post_message`、`post_dms` 和 `post_keyboard_message` 可以用 `extra_body` 补充请求体字段，`get_group_announces` 可以用 `extra_query` 补充查询参数。
+
+只传入 QQ 已经为该接口开放的字段；其他接口和字段改用 `request()`。扩展键如果与方法的任一标准参数同名（包括未传入、仍取默认值的参数），会在发送前抛出 `V2Error`，错误码为 `invalid_request`。覆盖鉴权、身份、回复来源或受校验字段的扩展键同样会被拒绝。
+
 ::: qq_v2_sdk.QQAPI
     options:
       inherited_members: true
@@ -77,6 +100,8 @@ async def reply(client, event):
       show_docstring_parameters: false
       show_docstring_returns: false
       show_docstring_yields: false
+
+`HTTP_TARGETS` 中每个 `Endpoint.source` 是 QQ 文档或官方 botpy 的 URL，`Endpoint.since` 是 SDK 引入该接口的版本，`Endpoint.deprecated` 表示 QQ 已废弃该接口；这些字段与权限和实测状态相互独立。
 
 ## 底层传输
 

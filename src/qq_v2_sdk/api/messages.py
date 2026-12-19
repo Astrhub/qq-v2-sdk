@@ -5,10 +5,11 @@ import json
 from urllib.parse import quote
 
 from ..cards import official_tuwen_card
-from ..errors import V2Error
+from ..errors import APIError, V2Error, ValidationError
 from ..identifiers import text_id
 from ..media_types import FilePart, media_url
 from ..protocol import RequestSpec
+from ._extensions import merge_extra
 
 
 def segment(value: str) -> str:
@@ -26,11 +27,13 @@ def fields(**values: object) -> dict:
 def source_fields(body: dict) -> dict:
     """Check that reply sources are exclusive and sequence numbers are positive."""
     if body.get("msg_id") is not None and body.get("event_id") is not None:
-        raise V2Error("invalid_source", "msg_id and event_id are mutually exclusive.")
+        raise ValidationError(
+            "invalid_source", "msg_id and event_id are mutually exclusive."
+        )
     if body.get("is_wakeup") is True and (
         body.get("msg_id") is not None or body.get("event_id") is not None
     ):
-        raise V2Error(
+        raise ValidationError(
             "invalid_source", "Wakeup messages cannot borrow a passive source."
         )
     for name in ("msg_id", "event_id"):
@@ -39,17 +42,51 @@ def source_fields(body: dict) -> dict:
     if "msg_seq" in body and (
         type(body["msg_seq"]) is not int or not 1 <= body["msg_seq"] <= 2**31 - 1
     ):
-        raise V2Error("invalid_sequence", "msg_seq must be a positive integer.")
+        raise ValidationError("invalid_sequence", "msg_seq must be a positive integer.")
     if "is_wakeup" in body and type(body["is_wakeup"]) is not bool:
-        raise V2Error("invalid_request", "is_wakeup must be a boolean.")
+        raise ValidationError("invalid_request", "is_wakeup must be a boolean.")
     return body
+
+
+_MESSAGE_FIELDS = frozenset(
+    (
+        "group_openid",
+        "openid",
+        "user_openid",
+        "channel_id",
+        "guild_id",
+        "msg_type",
+        "content",
+        "embed",
+        "ark",
+        "message_reference",
+        "media",
+        "msg_id",
+        "msg_seq",
+        "event_id",
+        "markdown",
+        "keyboard",
+        "card",
+        "file_image",
+        "image",
+        "is_wakeup",
+        "input_notify",
+        "input_mode",
+        "input_state",
+        "index",
+        "content_type",
+        "content_raw",
+        "stream_msg_id",
+        "extra_body",
+    )
+)
 
 
 def validate_response(kind: str, result: object) -> None:
     """Treat malformed write receipts as unknown outcomes."""
     if kind == "create_dms":
         if not isinstance(result, dict) or not isinstance(result.get("guild_id"), str):
-            raise V2Error(
+            raise APIError(
                 "invalid_native_response",
                 "QQ returned no usable DM guild ID.",
                 phase="result_unknown",
@@ -61,7 +98,7 @@ def validate_response(kind: str, result: object) -> None:
             or not isinstance(result.get("upload_id"), str)
             or not result["upload_id"]
         ):
-            raise V2Error(
+            raise APIError(
                 "invalid_upload_response",
                 "QQ returned no upload task ID.",
                 phase="result_unknown",
@@ -75,7 +112,7 @@ def validate_response(kind: str, result: object) -> None:
             or not isinstance(result.get("presigned_url"), str)
             or not result["presigned_url"]
         ):
-            raise V2Error(
+            raise APIError(
                 "invalid_upload_response",
                 "QQ returned no usable media image upload task.",
                 phase="result_unknown",
@@ -91,7 +128,7 @@ def validate_response(kind: str, result: object) -> None:
             or type(result.get("ttl")) is not int
             or result["ttl"] < 0
         ):
-            raise V2Error(
+            raise APIError(
                 "invalid_upload_response",
                 "QQ returned no usable media image reference.",
                 phase="result_unknown",
@@ -105,14 +142,14 @@ def validate_response(kind: str, result: object) -> None:
             or type(result.get("ttl")) is not int
             or result["ttl"] < 0
         ):
-            raise V2Error(
+            raise APIError(
                 "invalid_upload_response",
                 "QQ did not return a usable file_info.",
                 phase="result_unknown",
                 status=502,
             )
     elif result is not None and not isinstance(result, dict):
-        raise V2Error(
+        raise APIError(
             "invalid_native_response",
             "QQ returned an invalid mutation result.",
             phase="result_unknown",
@@ -133,7 +170,7 @@ class NativeMessageMixin:
                 "POST", path, body, kind="message", operation_id=operation_id
             )
         if not isinstance(file_image, (bytes, FilePart)):
-            raise V2Error(
+            raise ValidationError(
                 "invalid_media_input", "file_image requires bytes or a FilePart."
             )
         form = {
@@ -168,7 +205,7 @@ class NativeMessageMixin:
             method,
             path,
             params=params,
-            json_body=copy.deepcopy(body),
+            json_body=body,
             multipart=multipart,
         )
         try:
@@ -198,6 +235,7 @@ class NativeMessageMixin:
         *,
         card: dict | None = None,
         operation_id: str | None = None,
+        extra_body: dict[str, object] | None = None,
     ) -> dict:
         """Send a group message or reply to a group event.
 
@@ -208,16 +246,20 @@ class NativeMessageMixin:
             msg_type: Use 0 for text, 2 for Markdown, 7 for media or 8 for a tuwen card.
         """
         if type(msg_type) is not int or msg_type not in (0, 2, 7, 8):
-            raise V2Error("invalid_message", "Group msg_type must be 0, 2, 7 or 8.")
+            raise ValidationError(
+                "invalid_message", "Group msg_type must be 0, 2, 7 or 8."
+            )
         if msg_type == 8:
             if any(item is not None for item in (content, embed, ark, media, markdown)):
-                raise V2Error(
+                raise ValidationError(
                     "invalid_message",
                     "Image-text cards cannot mix content, Markdown or media.",
                 )
             card = official_tuwen_card(card)
         elif card is not None:
-            raise V2Error("invalid_message", "card is only valid for msg_type=8.")
+            raise ValidationError(
+                "invalid_message", "card is only valid for msg_type=8."
+            )
         body = fields(
             msg_type=msg_type,
             content=content,
@@ -232,6 +274,7 @@ class NativeMessageMixin:
             keyboard=keyboard,
             card=card,
         )
+        body = merge_extra(body, extra_body, _MESSAGE_FIELDS)
         return await self._native_send(
             f"/v2/groups/{segment(group_openid)}/messages",
             body,
@@ -257,6 +300,7 @@ class NativeMessageMixin:
         input_notify: dict | None = None,
         card: dict | None = None,
         operation_id: str | None = None,
+        extra_body: dict[str, object] | None = None,
     ) -> dict:
         """Send a C2C message to a user OpenID.
 
@@ -268,19 +312,23 @@ class NativeMessageMixin:
             is_wakeup: Omit both `msg_id` and `event_id` for wakeup messages.
         """
         if type(msg_type) is not int or msg_type not in (0, 2, 6, 7, 8):
-            raise V2Error("invalid_message", "C2C msg_type must be 0, 2, 6, 7 or 8.")
+            raise ValidationError(
+                "invalid_message", "C2C msg_type must be 0, 2, 6, 7 or 8."
+            )
         if msg_type == 8:
             if any(
                 item is not None
                 for item in (content, embed, ark, media, markdown, input_notify)
             ):
-                raise V2Error(
+                raise ValidationError(
                     "invalid_message",
                     "Image-text cards cannot mix content, Markdown or media.",
                 )
             card = official_tuwen_card(card)
         elif card is not None:
-            raise V2Error("invalid_message", "card is only valid for msg_type=8.")
+            raise ValidationError(
+                "invalid_message", "card is only valid for msg_type=8."
+            )
         body = fields(
             msg_type=msg_type,
             content=content,
@@ -297,6 +345,7 @@ class NativeMessageMixin:
             input_notify=input_notify,
             card=card,
         )
+        body = merge_extra(body, extra_body, _MESSAGE_FIELDS)
         return await self._native_send(
             f"/v2/users/{segment(openid)}/messages", body, operation_id=operation_id
         )
@@ -316,6 +365,7 @@ class NativeMessageMixin:
         stream_msg_id: str | None = None,
         is_wakeup: bool | None = None,
         operation_id: str | None = None,
+        extra_body: dict[str, object] | None = None,
     ) -> dict:
         """Send one fragment of a C2C stream.
 
@@ -327,13 +377,13 @@ class NativeMessageMixin:
             or type(input_state) is not int
             or input_state not in (1, 10)
         ):
-            raise V2Error("invalid_stream", "Stream index or state is invalid.")
+            raise ValidationError("invalid_stream", "Stream index or state is invalid.")
         if (
             input_mode not in ("append", "replace")
             or content_type not in ("text", "markdown")
             or not isinstance(content_raw, str)
         ):
-            raise V2Error(
+            raise ValidationError(
                 "invalid_stream", "Native stream mode, format or content is invalid."
             )
         if (
@@ -342,7 +392,7 @@ class NativeMessageMixin:
             or index == 0
             and stream_msg_id is not None
         ):
-            raise V2Error(
+            raise ValidationError(
                 "invalid_stream", "Only continuation fragments carry a stream_msg_id."
             )
         if stream_msg_id is not None:
@@ -359,6 +409,7 @@ class NativeMessageMixin:
             stream_msg_id=stream_msg_id,
             is_wakeup=is_wakeup,
         )
+        body = merge_extra(body, extra_body, _MESSAGE_FIELDS)
         return await self._native_send(
             f"/v2/users/{segment(openid)}/stream_messages",
             body,
@@ -380,6 +431,7 @@ class NativeMessageMixin:
         keyboard: dict | None = None,
         *,
         operation_id: str | None = None,
+        extra_body: dict[str, object] | None = None,
     ) -> dict:
         """Send a channel message using an image URL or a multipart image, not both.
 
@@ -398,8 +450,9 @@ class NativeMessageMixin:
             markdown=markdown,
             keyboard=keyboard,
         )
+        body = merge_extra(body, extra_body, _MESSAGE_FIELDS)
         if image is not None and file_image is not None:
-            raise V2Error("invalid_message", "Choose one image source.")
+            raise ValidationError("invalid_message", "Choose one image source.")
         return await self._native_send(
             f"/channels/{segment(channel_id)}/messages",
             body,
@@ -414,9 +467,11 @@ class NativeMessageMixin:
         markdown: dict | None = None,
         *,
         operation_id: str | None = None,
+        extra_body: dict[str, object] | None = None,
     ) -> dict:
         """Send a keyboard to a channel while the bot is connected over WebSocket."""
         body = fields(keyboard=keyboard, markdown=markdown)
+        body = merge_extra(body, extra_body, _MESSAGE_FIELDS)
         return await self._native_send(
             f"/channels/{segment(channel_id)}/messages", body, operation_id=operation_id
         )
@@ -426,7 +481,7 @@ class NativeMessageMixin:
     ) -> dict | None:
         """Acknowledge an interaction with a result code from 0 to 5."""
         if type(code) is not int or code not in range(6):
-            raise V2Error(
+            raise ValidationError(
                 "invalid_interaction_code", "Interaction result must be 0..5."
             )
         return await self._native_write(
@@ -464,6 +519,7 @@ class NativeMessageMixin:
         keyboard: dict | None = None,
         *,
         operation_id: str | None = None,
+        extra_body: dict[str, object] | None = None,
     ) -> dict:
         """Send a direct message using the DM guild ID from `create_dms`.
 
@@ -487,6 +543,7 @@ class NativeMessageMixin:
             markdown=markdown,
             keyboard=keyboard,
         )
+        body = merge_extra(body, extra_body, _MESSAGE_FIELDS)
         return await self._native_send(
             f"/dms/{segment(guild_id)}/messages", body, operation_id=operation_id
         )
@@ -528,7 +585,7 @@ class NativeMessageMixin:
     ) -> dict | None:
         """Recall a channel message and optionally hide the recall notice."""
         if type(hidetip) is not bool:
-            raise V2Error("invalid_params", "hidetip must be a boolean.")
+            raise ValidationError("invalid_params", "hidetip must be a boolean.")
         return await self._native_write(
             "DELETE",
             f"/channels/{segment(channel_id)}/messages/{segment(message_id)}",
@@ -548,7 +605,7 @@ class NativeMessageMixin:
     ) -> dict | None:
         """Recall a direct message using the DM guild ID."""
         if type(hidetip) is not bool:
-            raise V2Error("invalid_params", "hidetip must be a boolean.")
+            raise ValidationError("invalid_params", "hidetip must be a boolean.")
         return await self._native_write(
             "DELETE",
             f"/dms/{segment(guild_id)}/messages/{segment(message_id)}",

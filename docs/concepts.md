@@ -4,7 +4,7 @@
 
 WebSocket subscriptions apply to entire event families. For example, selecting `C2C_MESSAGE_CREATE` also subscribes you to group events because they share the same intent bit. `Intents.default()` includes public guild messages, group and C2C events, and interactions. Connection events (`READY` and `RESUMED`) need no subscription.
 
-Choose event families by setting flags such as `intents.interaction`, or pass event names to `Intents.from_events()`. Set the flags before creating the client, which takes a copy of the mask. `Intents.all()` selects every family but doesn’t grant additional permissions.
+Choose event families by setting flags such as `intents.interaction`, or pass event names to `Intents.from_events()`. Set the flags before creating the client, which takes a copy of the mask. `Intents.all()` selects every family but doesn’t grant additional permissions. `Intents.from_raw(mask)` accepts an explicit integer in `0..2**32-1` for bits the SDK does not expose; your bot still needs QQ permission for the events those bits subscribe to. `|` and `&` apply union and intersection across the whole 32-bit mask, including unknown bits, while `~` returns only the complement within the SDK-known event families, so flipping twice does not restore unknown bits. To remove specified subscription bits and keep the remaining unknown bits, use subtraction.
 
 For Webhooks, configure subscriptions in the QQ Bot developer console instead.
 
@@ -15,7 +15,7 @@ messages = Intents.from_events("C2C_MESSAGE_CREATE")
 extra = Intents.none()
 extra.interaction = True
 selected = messages | extra
-without_messages = selected & ~messages
+without_messages = selected - messages
 print(int(selected))
 ~~~
 
@@ -23,7 +23,11 @@ print(int(selected))
 
 The client passes one `RawEnvelope` to each async handler. For example, `on_ready` handles `READY`. If you register a function with `@client.event`, it takes precedence over the subclass method of the same name on that instance.
 
+To observe every `op=0` dispatch, including `READY`, `RESUMED` and unknown future events, register an async `on_raw_event(envelope)` with `@client.event` or as a subclass method. The SDK awaits it before the dedicated handler; it receives a deep copy of the payload, so changes do not affect later handlers, session state or acknowledgements. If it raises an exception or is cancelled, or if you close the client inside the hook, that event is not acknowledged.
+
 The SDK waits for the handler to return successfully before it advances the shard’s sequence number or acknowledges a webhook. Concurrent retries with the same signature share one handler call on the same `Webhook` instance. If you need durable delivery, save the event before returning and process it separately.
+
+In a single WebSocket shard, an exception from a callback propagates to the caller. With multiple shards, an ordinary exception from a raw or named callback stops only that shard; `GatewayGroup.status()` marks it `handler_failed` and `reload_required`, and the SDK does not automatically replay the event. If every shard fails, the group fails. Cancellation and gateway authentication errors are not isolated.
 
 In automatic mode, the client uses the shard count QQ recommends. If that count exceeds `max_auto_shards` (32 by default), the client raises `shard_capacity` before opening any WebSocket connections. To run a single shard manually, set `shard=(index, count)` with a zero-based index. Each shard tracks its own sequence number, but all shards in the group share QQ’s Identify rate limit.
 
@@ -33,6 +37,9 @@ from qq_v2_sdk import Client, RawEnvelope
 
 
 class Bot(Client):
+    async def on_raw_event(self, event: RawEnvelope) -> None:
+        print(event.payload.get("t"))
+
     async def on_ready(self, event: RawEnvelope) -> None:
         print(event.shard)
 
@@ -48,6 +55,37 @@ async def serve():
 ~~~
 
 Call `client.run()` from a synchronous entry point. If an event loop is already running, use `await client.start()` as shown above. Entering `async with` opens the HTTP pool without starting the gateway. Leaving the block closes the client and its Webhook, so create a new client if you need to reconnect after shutdown.
+
+## Errors
+
+`V2Error` keeps the fields `code`, `http_status`, `business_code`, `trace_id`, `retry_after` and `as_dict()`. `retry_after_seconds` is a read-only property that converts the `Retry-After` delay or HTTP date to seconds, and returns `None` when the header is missing or unparseable. Its subclasses group common failures:
+
+| Class | Raised for |
+| --- | --- |
+| `APIError` | QQ business errors not covered by a more specific class. |
+| `AuthError`, `ForbiddenError`, `NotFoundError`, `BadRequestError` | HTTP 401, 403, 404 and other 4xx responses. |
+| `RateLimitError` | HTTP 429, known rate limit codes and error 50002 from the C2C streaming endpoint. |
+| `PassiveReplyError` | Passive reply errors such as 304027 and 304103, including the quota code 40034128 (`code` `passive_quota_exhausted`, `status` 429). It takes precedence over `RateLimitError`. |
+| `ServerError` | HTTP 5xx responses. |
+| `NetworkError`, `ValidationError` | Connection failures and invalid inputs before sending. |
+| `GatewayClosed` | WebSocket closures, with the close code as `business_code`. |
+
+Passive reply errors (304027, 304103, 40034024, 40034025, 40034005, 40034026, 40034027, 40034128) are not ordinary rate limits: retrying the same reply does not restore the reply quota. Handle errors by business code and `phase`, and do not replay writes blindly.
+
+```python
+from qq_v2_sdk import PassiveReplyError, RateLimitError, V2Error
+
+try:
+    await client.api.post_group_message(group_openid, content="Hello!", msg_id=msg_id)
+except PassiveReplyError as exc:
+    print("reply not delivered", exc.business_code, exc.phase)
+except RateLimitError as exc:
+    print("slow down", exc.retry_after_seconds)
+except V2Error as exc:
+    print(exc.code, exc.phase, exc.operation_id)
+```
+
+Token error 100001 raises `RateLimitError`. If the initial token request returns HTTP 200 with this code, `http_status` is 200 while the legacy fields remain `code="qq_api_error"` and `status=502`. A failed refresh after HTTP 401 keeps `code="token_refresh_failed"`. Codes 100007 and 100016 indicate authentication failures.
 
 ## Errors and idempotency
 

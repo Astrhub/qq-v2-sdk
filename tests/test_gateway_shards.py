@@ -485,3 +485,59 @@ async def test_http_gateway_discovery_waits_for_retry_after_without_terminating(
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         await e.group.close()
+
+
+async def test_handler_failure_is_isolated_to_failing_shard(group_env):
+    e = group_env
+
+    class Receiver:
+        async def accept(self, envelope):
+            if envelope.payload["t"] == "READY":
+                envelope.payload["s"] = 999
+                envelope.payload["d"]["session_id"] = "rewritten"
+            if envelope.payload["t"] == "BROKEN_EVENT":
+                raise RuntimeError("private note")
+
+    e.group.ingress = Receiver()
+    task, _, beats = await start_group(e, 2)
+    try:
+        assert sorted(beats) == [(0, 100), (1, 1)]
+        left, right = e.group.gateways
+        assert (left.session_id, right.session_id) == ("session-0", "session-1")
+        await e.sockets[0].send_json({"op": 0, "s": 101, "t": "BROKEN_EVENT"})
+        done, _ = await asyncio.wait(
+            e.group.tasks, timeout=2, return_when=asyncio.FIRST_COMPLETED
+        )
+        assert len(done) == 1
+        await e.sockets[1].send_json({"op": 0, "s": 3, "t": "FUTURE_EVENT"})
+        await e.sockets[1].send_json({"op": 1})
+        assert await asyncio.wait_for(e.beats.get(), 2) == (1, 3)
+        assert left.ingress.last_sequence == 100
+        assert not task.done() and e.group.state == "degraded"
+        failure = e.group.terminal_failures[0]
+        assert failure["code"] == "handler_failed"
+        assert "private note" not in repr(failure)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_single_shard_preserves_callback_exception_chain(group_env):
+    cause = ValueError("cause")
+    error = RuntimeError("failed callback")
+
+    class Receiver:
+        async def accept(self, envelope):
+            if envelope.payload["t"] == "BROKEN_EVENT":
+                raise error from cause
+
+    group_env.group.ingress = Receiver()
+    task, _, _ = await start_group(group_env, 1)
+    try:
+        await group_env.sockets[0].send_json({"op": 0, "s": 101, "t": "BROKEN_EVENT"})
+        with pytest.raises(RuntimeError) as caught:
+            await asyncio.wait_for(task, 2)
+        assert caught.value is error and error.__cause__ is cause
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)

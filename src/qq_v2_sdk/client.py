@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import ssl
 from collections.abc import Awaitable, Callable
+from dataclasses import replace
 from types import TracebackType
 from typing import Literal, TypeVar
 
@@ -95,28 +97,40 @@ class Client:
         """
         if not _is_async_callback(handler):
             raise TypeError("Event handlers must be async functions")
-        if handler.__name__ not in _HANDLERS.values():
+        if handler.__name__ != "on_raw_event" and (
+            handler.__name__ not in _HANDLERS.values()
+        ):
             raise ValueError(f"Unknown QQ event handler: {handler.__name__}")
         setattr(self, handler.__name__, handler)
         return handler
 
     async def accept(self, envelope: RawEnvelope) -> None:
-        """Wait for the handler to finish before acknowledging delivery.
+        """Wait for the raw hook and matching handler before acknowledging delivery.
 
-        Ignore events without a registered handler or matching subclass method.
+        Pass a deep copy of the payload to `on_raw_event` for every `op=0` dispatch.
         """
         self._check_open()
         if envelope.payload.get("op") != 0:
             return
+        raw_hook = getattr(self, "on_raw_event", None)
         name = _HANDLERS.get(envelope.payload.get("t"))
         handler = getattr(self, name, None) if name else None
-        if handler is None:
+        if raw_hook is None and handler is None:
             return
         reader = asyncio.current_task() if envelope.transport == "websocket" else None
         if reader is not None:
             self._readers.add(reader)
         try:
-            await handler(envelope)
+            if raw_hook is not None:
+                raw_envelope = replace(
+                    envelope, payload=copy.deepcopy(envelope.payload)
+                )
+                await raw_hook(raw_envelope)
+                # Events skipped here were never handled, so they must stay unacknowledged.
+                if self._closed:
+                    raise asyncio.CancelledError
+            if handler is not None:
+                await handler(envelope)
         finally:
             if reader is not None:
                 self._readers.discard(reader)

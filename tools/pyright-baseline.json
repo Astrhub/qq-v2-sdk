@@ -92,7 +92,6 @@
   "src/qq_v2_sdk/transport/http.py\nreportArgumentType\nArgument of type \"str | float | None\" cannot be assigned to parameter \"data\" of type \"str\" in function \"parsedate_to_datetime\"\ndelay = parsedate_to_datetime(value).timestamp() - wall()",
   "src/qq_v2_sdk/transport/http.py\nreportArgumentType\nArgument of type \"str | float | None\" cannot be assigned to parameter \"x\" of type \"ConvertibleToFloat\" in function \"__new__\"\ndelay = float(value)",
   "src/qq_v2_sdk/transport/http.py\nreportArgumentType\nArgument of type \"str | float | None\" cannot be assigned to parameter \"x\" of type \"ConvertibleToFloat\" in function \"__new__\"\ndelay = float(value)",
-  "src/qq_v2_sdk/transport/http.py\nreportArgumentType\nArgument of type \"str | float | int\" cannot be assigned to parameter \"data\" of type \"str\" in function \"parsedate_to_datetime\"\ndelay = parsedate_to_datetime(value).timestamp() - wall()",
   "src/qq_v2_sdk/transport/http.py\nreportAttributeAccessIssue\nCannot access attribute \"closed\" for class \"object\"\nif value.blob.closed:",
   "src/qq_v2_sdk/transport/http.py\nreportAttributeAccessIssue\nCannot access attribute \"size\" for class \"object\"\ntotal += value.blob.size",
   "src/qq_v2_sdk/transport/http.py\nreportAttributeAccessIssue\nCannot assign to attribute \"phase\" for class \"CancelledError\"\nexc.phase = request_phase",
@@ -109,7 +108,5 @@
   "src/qq_v2_sdk/transport/websocket.py\nreportOptionalMemberAccess\n\"close_code\" is not a known attribute of \"None\"\nraise GatewayClosed(self.ws.close_code)",
   "src/qq_v2_sdk/transport/websocket.py\nreportOptionalMemberAccess\n\"receive\" is not a known attribute of \"None\"\nmsg = await self.ws.receive()",
   "src/qq_v2_sdk/transport/websocket.py\nreportOptionalMemberAccess\n\"send_json\" is not a known attribute of \"None\"\nawait self.ws.send_json({\"op\": 1, \"d\": self.ingress.last_sequence})",
-  "src/qq_v2_sdk/transport/websocket.py\nreportOptionalMemberAccess\n\"ws_connect\" is not a known attribute of \"None\"\nself.ws = await session.ws_connect(",
-  "src/qq_v2_sdk/transport/websocket.py\nreportPossiblyUnboundVariable\n\"data\" is possibly unbound\nself.session_id = data[\"session_id\"]",
-  "src/qq_v2_sdk/transport/websocket.py\nreportPossiblyUnboundVariable\n\"data\" is possibly unbound\nsession_id=data[\"session_id\"] if ready else self.session_id,"
+  "src/qq_v2_sdk/transport/websocket.py\nreportOptionalMemberAccess\n\"ws_connect\" is not a known attribute of \"None\"\nself.ws = await session.ws_connect("
 ]

@@ -1,5 +1,10 @@
 """Report transport failures and QQ business errors."""
 
+import math
+import time
+from collections.abc import Callable
+from email.utils import parsedate_to_datetime
+
 
 class V2Error(RuntimeError):
     """Describe a failed operation and its delivery status.
@@ -50,6 +55,69 @@ class V2Error(RuntimeError):
             "operation_id": self.operation_id,
             **({"details": self.details} if self.details is not None else {}),
         }
+
+    @property
+    def retry_after_seconds(self) -> float | None:
+        """Express the Retry-After value as nonnegative seconds."""
+        return retry_after_seconds(self.retry_after)
+
+
+def retry_after_seconds(
+    value: str | float | None, *, wall: Callable[[], float] = time.time
+) -> float | None:
+    """Convert a Retry-After delay or HTTP date to nonnegative seconds."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        delay = float(value)
+    except (ValueError, TypeError, OverflowError):
+        if not isinstance(value, str):
+            return None
+        try:
+            delay = parsedate_to_datetime(value).timestamp() - wall()
+        except (ValueError, TypeError, AttributeError, OverflowError):
+            return None
+    return max(0, delay) if math.isfinite(delay) else None
+
+
+class APIError(V2Error):
+    """Report a QQ API rejection without a more specific classification."""
+
+
+class AuthError(APIError):
+    """Report failed QQ authentication."""
+
+
+class ForbiddenError(APIError):
+    """Report a denied QQ permission or capability."""
+
+
+class NotFoundError(APIError):
+    """Report a missing QQ resource or endpoint."""
+
+
+class BadRequestError(APIError):
+    """Report a rejected QQ request."""
+
+
+class RateLimitError(APIError):
+    """Report a QQ rate limit."""
+
+
+class PassiveReplyError(APIError):
+    """Report a rejected passive reply."""
+
+
+class ServerError(APIError):
+    """Report a QQ server failure."""
+
+
+class NetworkError(V2Error):
+    """Report a transport failure before a response was received."""
+
+
+class ValidationError(V2Error):
+    """Report invalid local input or an unusable request specification."""
 
 
 def unsupported(message="This capability is not supported."):

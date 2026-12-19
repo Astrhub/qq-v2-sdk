@@ -1,6 +1,6 @@
 """Configure the bot menu and command panels."""
 
-from ..errors import V2Error
+from ..errors import APIError, ValidationError
 from .group_admin import ids
 from .messages import segment
 
@@ -13,7 +13,7 @@ def returned_field(data: dict, field: str, kind: type = str) -> None:
         or kind is str
         and not data[field]
     ):
-        raise V2Error(
+        raise APIError(
             "invalid_panel_response",
             "QQ did not confirm the requested panel or menu.",
             phase="result_unknown",
@@ -28,7 +28,7 @@ def panel_body(panel: dict) -> dict:
         or not isinstance(panel.get("items", []), list)
         or len(panel.get("items", [])) > 20
     ):
-        raise V2Error("invalid_panel", "A panel needs at most 20 items.")
+        raise ValidationError("invalid_panel", "A panel needs at most 20 items.")
     return panel
 
 
@@ -42,14 +42,16 @@ class NativeMenuMixin:
             or not isinstance(menu.get("items", []), list)
             or len(menu.get("items", [])) > 10
         ):
-            raise V2Error("invalid_menu", "Menu requires at most ten items.")
+            raise ValidationError("invalid_menu", "Menu requires at most ten items.")
         for item in menu.get("items", []):
             if (
                 not isinstance(item, dict)
                 or not isinstance(item.get("sub_menu_items", []), list)
                 or len(item.get("sub_menu_items", [])) > 5
             ):
-                raise V2Error("invalid_menu", "A menu item has at most five subitems.")
+                raise ValidationError(
+                    "invalid_menu", "A menu item has at most five subitems."
+                )
         return await self._native_write(
             "PUT",
             "/v2/menu",
@@ -77,7 +79,9 @@ class NativeMenuMixin:
             "all",
             "specific",
         ):
-            raise V2Error("invalid_panel", "Use a documented scope and target type.")
+            raise ValidationError(
+                "invalid_panel", "Use a documented scope and target type."
+            )
         body = {"scope": scope, "target_type": target_type, "panel": panel_body(panel)}
         if target_type == "specific":
             key = (
@@ -88,12 +92,12 @@ class NativeMenuMixin:
                 else None
             )
             if key is None or (user_openids is None) == (group_openids is None):
-                raise V2Error(
+                raise ValidationError(
                     "invalid_panel", "Only group or C2C may select matching targets."
                 )
             body[key] = ids(group_openids if key == "group_openids" else user_openids)
         elif user_openids is not None or group_openids is not None:
-            raise V2Error(
+            raise ValidationError(
                 "invalid_panel", "An all-target panel cannot select identities."
             )
         return await self._native_write(
@@ -143,7 +147,7 @@ class NativeMenuMixin:
         if op not in ("add", "del") or (user_openids is None) == (
             group_openids is None
         ):
-            raise V2Error(
+            raise ValidationError(
                 "invalid_panel", "Choose add or del and exactly one target kind."
             )
         body = (

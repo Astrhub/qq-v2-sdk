@@ -154,6 +154,14 @@ class IdentifyBudget:
             self.lock.release()
 
 
+class _DispatchFailure(Exception):
+    """Carry a failed business event handler out of a shard connection."""
+
+    def __init__(self, original: Exception) -> None:
+        super().__init__(original)
+        self.original = original
+
+
 class ShardIngress:
     """Track the last accepted WebSocket sequence for one shard."""
 
@@ -164,13 +172,25 @@ class ShardIngress:
 
     async def accept(self, envelope: RawEnvelope) -> object:
         """Advance the cursor only after the receiver accepts the event."""
-        result = await self.ingress.accept(envelope)
         seq = envelope.payload.get("s")
+        result = await self.ingress.accept(envelope)
         if type(seq) is int and (
             self.last_sequence is None or seq > self.last_sequence
         ):
             self.last_sequence = seq
         return result
+
+
+class _GroupIngress(ShardIngress):
+    """Distinguish application exceptions from gateway and transport errors."""
+
+    async def accept(self, envelope: RawEnvelope) -> object:
+        if envelope.payload.get("op") != 0:
+            return await super().accept(envelope)
+        try:
+            return await super().accept(envelope)
+        except Exception as exc:
+            raise _DispatchFailure(exc) from exc
 
 
 class GatewayGroup:
@@ -302,6 +322,21 @@ class GatewayGroup:
             ],
         }
 
+    def _record_handler_failure(self, gateway, error: Exception) -> None:
+        self.terminal_failures[gateway.shard[0]] = V2Error(
+            "handler_failed",
+            "QQ event handler failed.",
+            status=503,
+            details={
+                "attempts": gateway.attempts,
+                "exception_type": type(error).__name__,
+            },
+        ).as_dict()
+        logger.error(
+            f"QQ V2 shard {gateway.shard[0]}/{gateway.shard[1]} stopped after "
+            f"event handler failure: {type(error).__name__}"
+        )
+
     async def run(self) -> None:
         """Discover the gateway and supervise the configured shards.
 
@@ -362,7 +397,7 @@ class GatewayGroup:
             self.gateways = [
                 Gateway(
                     self.http,
-                    ShardIngress(self.ingress),
+                    _GroupIngress(self.ingress),
                     guard=self.guard,
                     budget=self.budget,
                     shard=shard,
@@ -382,8 +417,11 @@ class GatewayGroup:
                     pending, return_when=asyncio.FIRST_COMPLETED
                 )
                 for task in done:
+                    handler_error: Exception | None = None
                     try:
                         await task
+                    except _DispatchFailure as exc:
+                        handler_error = exc.original
                     except V2Error as exc:
                         if exc.code not in {"reconnect_exhausted", "ws_close_timeout"}:
                             raise
@@ -398,6 +436,11 @@ class GatewayGroup:
                         }
                     else:
                         return
+                    if handler_error is not None:
+                        if self.planned == 1:
+                            raise handler_error
+                        gateway = by_task[task]
+                        self._record_handler_failure(gateway, handler_error)
             code = (
                 "reconnect_exhausted"
                 if all(

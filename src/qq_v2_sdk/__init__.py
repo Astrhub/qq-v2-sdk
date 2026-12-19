@@ -14,7 +14,21 @@ from .catalog import (
     Endpoint,
 )
 from .client import Client
-from .errors import V2Error, not_ready, unsupported
+from .errors import (
+    APIError,
+    AuthError,
+    BadRequestError,
+    ForbiddenError,
+    NetworkError,
+    NotFoundError,
+    PassiveReplyError,
+    RateLimitError,
+    ServerError,
+    V2Error,
+    ValidationError,
+    not_ready,
+    unsupported,
+)
 from .event_types import SHAPES, EventShape, TypedNotice
 from .events import EventBus, EventContext, NativeEvent, Subscription
 from .identifiers import text_id
@@ -56,6 +70,9 @@ __all__ = (
     "MAX_AUTO_SHARDS",
     "QQAPI",
     "SHAPES",
+    "APIError",
+    "AuthError",
+    "BadRequestError",
     "CallOptions",
     "Client",
     "Endpoint",
@@ -63,6 +80,7 @@ __all__ = (
     "EventContext",
     "EventShape",
     "FilePart",
+    "ForbiddenError",
     "Gateway",
     "GatewayClosed",
     "GatewayGroup",
@@ -73,16 +91,22 @@ __all__ = (
     "MediaInput",
     "NativeEvent",
     "NativeUploadHandle",
+    "NetworkError",
+    "NotFoundError",
+    "PassiveReplyError",
     "ProfileResult",
+    "RateLimitError",
     "RawEnvelope",
     "RequestSpec",
     "RobotKey",
+    "ServerError",
     "ShardIngress",
     "Subscription",
     "TransportConfig",
     "TransportIdentity",
     "TypedNotice",
     "V2Error",
+    "ValidationError",
     "Webhook",
     "__version__",
     "avatar_url",

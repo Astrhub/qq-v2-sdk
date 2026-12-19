@@ -13,8 +13,14 @@ from email.utils import parsedate_to_datetime
 
 import aiohttp
 
+from .. import errors
 from .._timeout import timeout
-from ..errors import V2Error
+from ..errors import (
+    APIError,
+    NetworkError,
+    V2Error,
+    ValidationError,
+)
 from ..media_types import MAX_DIRECT_FILE_BYTES, FilePart, _DirectFileBody
 from ..protocol import (
     ONCE_RETRY_CODES,
@@ -31,6 +37,29 @@ logger = logging.getLogger(__name__)
 
 TOKEN_URL = "https://api.bot.qq.com/app/getAppAccessToken"
 READ_METHODS = {"GET", "HEAD"}
+retry_after_seconds = errors.retry_after_seconds
+
+
+def _token_error(exc: V2Error, *, refresh: bool) -> V2Error:
+    """Re-wrap a token failure with the delivery phase for the caller's request."""
+    error_type = type(exc)
+    if error_type.__init__ is not V2Error.__init__:
+        error_type = V2Error
+    return error_type(
+        "token_refresh_failed" if refresh else exc.code,
+        "QQ rejected the message authentication and token refresh failed."
+        if refresh
+        else str(exc),
+        retcode=1400 if refresh else exc.retcode,
+        status=exc.status,
+        business_code=exc.business_code,
+        trace_id=exc.trace_id,
+        retry_after=exc.retry_after,
+        phase="rejected" if refresh else "not_sent",
+        http_status=exc.http_status,
+        operation_id=exc.operation_id,
+        details=exc.details,
+    )
 
 
 def resolve_ssl_context(ssl_context: ssl.SSLContext | None) -> ssl.SSLContext:
@@ -44,22 +73,6 @@ def resolve_ssl_context(ssl_context: ssl.SSLContext | None) -> ssl.SSLContext:
             raise
         return ssl.create_default_context()
     return ssl.create_default_context(cafile=certifi.where())
-
-
-def retry_after_seconds(
-    value: str | float | None, *, wall: Callable[[], float] = time.time
-) -> float | None:
-    """Convert a Retry-After delay or HTTP date to nonnegative seconds."""
-    if value is None or isinstance(value, bool):
-        return None
-    try:
-        delay = float(value)
-    except (ValueError, TypeError, OverflowError):
-        try:
-            delay = parsedate_to_datetime(value).timestamp() - wall()
-        except (ValueError, TypeError, AttributeError, OverflowError):
-            return None
-    return max(0, delay) if math.isfinite(delay) else None
 
 
 @dataclass(frozen=True)
@@ -173,7 +186,7 @@ class HTTPTransport:
         try:
             async with session.put(url, data=data, allow_redirects=False) as response:
                 if not 200 <= response.status < 300:
-                    raise V2Error(
+                    raise APIError(
                         "upload_failed",
                         "Part upload failed.",
                         phase="result_unknown",
@@ -181,7 +194,7 @@ class HTTPTransport:
                         http_status=response.status,
                     )
         except (asyncio.TimeoutError, aiohttp.ClientError, OSError):
-            raise V2Error(
+            raise NetworkError(
                 "upload_failed",
                 "Part upload was interrupted.",
                 phase="result_unknown",
@@ -213,7 +226,7 @@ class HTTPTransport:
         headers=None,
         json_body=None,
         multipart=None,
-        direct_body: bytes | None = None,
+        encoded_body: bytes | None = None,
     ):
         validate_openapi_url(url, self.identity.robot.environment)
         self.start()
@@ -222,28 +235,30 @@ class HTTPTransport:
             "headers": {"Accept-Encoding": "identity", **(headers or {})},
             "allow_redirects": False,
         }
-        if direct_body is not None:
-            kwargs["data"] = io.BytesIO(direct_body)
+        if encoded_body is not None:
+            kwargs["data"] = (
+                io.BytesIO(encoded_body)
+                if len(encoded_body) > 1024 * 1024
+                else encoded_body
+            )
             kwargs["headers"]["Content-Type"] = "application/json"
         elif json_body is not None:
             kwargs["json"] = json_body
         if multipart is not None:
             form = aiohttp.FormData()
-            if not isinstance(multipart, dict):
-                raise V2Error("invalid_request", "Multipart requires a finite mapping.")
             total = 0
             for key, value in multipart.items():
                 if not isinstance(key, str) or not isinstance(
                     value, (str, bytes, FilePart)
                 ):
-                    raise V2Error(
+                    raise ValidationError(
                         "invalid_request",
                         "Multipart fields must be text, bytes or owned media.",
                     )
                 if isinstance(value, FilePart):
                     value.check()
                     if value.blob.closed:
-                        raise V2Error(
+                        raise ValidationError(
                             "invalid_media_handle",
                             "Multipart requires an open owned media resource.",
                         )
@@ -262,7 +277,7 @@ class HTTPTransport:
                 else 8 * 1024 * 1024
             )
             if total > limit:
-                raise V2Error(
+                raise ValidationError(
                     "request_too_large",
                     "Multipart exceeds its bounded request size.",
                     status=413,
@@ -280,7 +295,7 @@ class HTTPTransport:
                     body.extend(chunk)
                     if len(body) > 1024 * 1024:
                         safe = self._safe_headers(dict(response.headers))
-                        raise V2Error(
+                        raise APIError(
                             "response_too_large",
                             "QQ response exceeds 1 MiB.",
                             status=502,
@@ -306,14 +321,14 @@ class HTTPTransport:
             raise
         except aiohttp.ClientConnectorError:
             self.last_outcome = "not_sent"
-            raise V2Error(
+            raise NetworkError(
                 "connect_failed",
                 "QQ connection could not be established.",
                 status=503,
                 phase="not_sent",
             ) from None
         except (asyncio.TimeoutError, aiohttp.ClientError, OSError):
-            raise V2Error(
+            raise NetworkError(
                 "network_failure",
                 "QQ request interrupted; a write may have reached QQ.",
                 status=503,
@@ -346,14 +361,18 @@ class HTTPTransport:
                     },
                 )
                 data = decode_response(
-                    status, body, self._safe_headers(headers), phase="rejected"
+                    status,
+                    body,
+                    self._safe_headers(headers),
+                    phase="rejected",
+                    path="/app/getAppAccessToken",
                 )
                 if (
                     not isinstance(data, dict)
                     or not isinstance(data.get("access_token"), str)
                     or not 1 <= len(data["access_token"]) <= 4096
                 ):
-                    raise V2Error(
+                    raise APIError(
                         "invalid_token_response",
                         "QQ token response is incomplete.",
                         status=502,
@@ -362,7 +381,7 @@ class HTTPTransport:
                     any(not 33 <= ord(c) < 127 for c in data["access_token"])
                     or type(data.get("expires_in")) is bool
                 ):
-                    raise V2Error(
+                    raise APIError(
                         "invalid_token_response",
                         "QQ returned an invalid token or expiry.",
                         status=502,
@@ -375,7 +394,7 @@ class HTTPTransport:
                 self._expires = self.clock() + duration - min(60, duration * 0.1)
                 return self._token
             except (ValueError, TypeError):
-                raise V2Error(
+                raise APIError(
                     "invalid_token_response", "QQ token expiry is invalid.", status=502
                 ) from None
             except V2Error as exc:
@@ -436,22 +455,31 @@ class HTTPTransport:
             "PATCH",
             "DELETE",
         }:
-            raise V2Error(
+            raise ValidationError(
                 "invalid_request",
                 "Request must use this instance's environment and a supported method.",
             )
         url = spec.url
         validate_openapi_url(url, self.identity.robot.environment)
         direct_upload = isinstance(spec.json_body, _DirectFileBody)
+        encoded_body: bytes | None = None
         if spec.json_body is not None and not direct_upload:
             try:
-                if len(json.dumps(spec.json_body, allow_nan=False)) > 1024 * 1024:
+                encoded_body = json.dumps(spec.json_body, allow_nan=False).encode()
+                if len(encoded_body) > 1024 * 1024:
                     raise ValueError
             except (TypeError, ValueError):
-                raise V2Error(
+                raise ValidationError(
                     "invalid_request",
                     "JSON must be finite and no larger than 1 MiB.",
                 ) from None
+        multipart = spec.multipart
+        if multipart is not None:
+            if not isinstance(multipart, dict):
+                raise ValidationError(
+                    "invalid_request", "Multipart requires a finite mapping."
+                )
+            multipart = multipart.copy()
         if len(self._active) >= self.transport_config.max_pending:
             raise V2Error(
                 "request_capacity", "Too many outstanding QQ requests.", status=429
@@ -461,34 +489,23 @@ class HTTPTransport:
         request_phase = "not_sent"
         try:
             async with timeout(self.timeout * 5), self._slots:
-                direct_body = None
                 if direct_upload:
                     limit = 1024 * 1024 + 4 * ((MAX_DIRECT_FILE_BYTES + 2) // 3)
                     try:
-                        direct_body = json.dumps(
+                        encoded_body = json.dumps(
                             spec.json_body, allow_nan=False
                         ).encode()
-                        if len(direct_body) > limit:
+                        if len(encoded_body) > limit:
                             raise ValueError
                     except (TypeError, ValueError):
-                        raise V2Error(
+                        raise ValidationError(
                             "invalid_request",
                             "Direct file upload JSON exceeds its size limit.",
                         ) from None
                 try:
                     token = await self.token()
                 except V2Error as exc:
-                    raise V2Error(
-                        exc.code,
-                        str(exc),
-                        retcode=exc.retcode,
-                        status=exc.status,
-                        business_code=exc.business_code,
-                        trace_id=exc.trace_id,
-                        retry_after=exc.retry_after,
-                        phase="not_sent",
-                        http_status=exc.http_status,
-                    ) from None
+                    raise _token_error(exc, refresh=False) from None
                 refreshed = False
                 attempts = 0
                 while True:
@@ -504,9 +521,8 @@ class HTTPTransport:
                                 "Authorization": f"QQBot {token}",
                                 "X-Union-Appid": self.identity.robot.appid,
                             },
-                            json_body=None if direct_upload else spec.json_body,
-                            multipart=spec.multipart,
-                            direct_body=direct_body,
+                            encoded_body=encoded_body,
+                            multipart=multipart,
                         )
                         safe = self._safe_headers(headers)
                         # Retrying on error text alone could duplicate a successful write.
@@ -516,16 +532,7 @@ class HTTPTransport:
                             try:
                                 token = await self.token(rejected=token)
                             except V2Error as exc:
-                                raise V2Error(
-                                    "token_refresh_failed",
-                                    "QQ rejected the message authentication and token refresh failed.",
-                                    status=exc.status,
-                                    business_code=exc.business_code,
-                                    trace_id=exc.trace_id,
-                                    retry_after=exc.retry_after,
-                                    phase="rejected",
-                                    http_status=exc.http_status,
-                                ) from None
+                                raise _token_error(exc, refresh=True) from None
                             continue
                         phase = (
                             "result_unknown"
@@ -593,7 +600,7 @@ class HTTPTransport:
             exc.phase = request_phase
             raise
         except asyncio.TimeoutError:
-            raise V2Error(
+            raise NetworkError(
                 "request_deadline",
                 "QQ request deadline exceeded.",
                 status=504,

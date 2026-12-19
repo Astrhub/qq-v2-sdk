@@ -2,7 +2,7 @@
 
 import hashlib
 
-from .errors import V2Error
+from .errors import ValidationError
 
 
 def text_id(value):
@@ -13,7 +13,7 @@ def text_id(value):
         or len(value) > 512
         or any(ord(c) < 32 for c in value)
     ):
-        raise V2Error("invalid_id", "Expected a nonempty string identifier.")
+        raise ValidationError("invalid_id", "Expected a nonempty string identifier.")
     return value
 
 

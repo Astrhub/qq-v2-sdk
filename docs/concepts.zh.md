@@ -4,7 +4,7 @@
 
 WebSocket 按事件族订阅。比如，群聊和单聊共用一个订阅位，所以即使只指定 `C2C_MESSAGE_CREATE`，也会同时订阅群聊事件。`Intents.default()` 包含公开频道消息、群聊和单聊事件，以及互动事件。`READY` 和 `RESUMED` 属于连接事件，无需订阅。
 
-你可以设置 `intents.interaction` 这样的布尔属性来选择事件族，也可以把事件名传给 `Intents.from_events()`。请在创建客户端之前选好要订阅的事件，因为客户端会复制当时的订阅掩码。`Intents.all()` 会选中所有事件族，但不会授予额外权限。
+你可以设置 `intents.interaction` 这样的布尔属性来选择事件族，也可以把事件名传给 `Intents.from_events()`。请在创建客户端之前选好要订阅的事件，因为客户端会复制当时的订阅掩码。`Intents.all()` 会选中所有事件族，但不会授予额外权限。`Intents.from_raw(mask)` 接受 `0..2**32-1` 范围内的整数，用于 SDK 未列出的订阅位；订阅这些位对应的事件仍需要机器人具备 QQ 相应权限。`|` 和 `&` 按整个 32 位掩码做并集或交集，其中也包括未知位；`~` 只返回 SDK 已知事件族中的补集，因此两次取反不会恢复未知位。要移除指定订阅位并保留其余未知位，请用减法。
 
 如果使用 Webhook，请在 QQ 开放平台配置事件订阅。
 
@@ -15,7 +15,7 @@ messages = Intents.from_events("C2C_MESSAGE_CREATE")
 extra = Intents.none()
 extra.interaction = True
 selected = messages | extra
-without_messages = selected & ~messages
+without_messages = selected - messages
 print(int(selected))
 ~~~
 
@@ -23,7 +23,11 @@ print(int(selected))
 
 客户端根据事件名调用对应的异步处理函数，并传入一个 `RawEnvelope`。例如，收到 `READY` 时，客户端会调用 `on_ready`。如果你还用 `@client.event` 注册了同名函数，当前实例就会调用这个函数，代替子类中的同名方法。
 
+如果要查看每个 `op=0` 分发事件（包括 `READY`、`RESUMED` 以及未来新增的未知事件），可以用 `@client.event` 注册异步函数，或在子类中定义同名方法 `on_raw_event(envelope)`。SDK 会先等待它完成，再调用专用回调；它收到独立的 `payload` 深拷贝，修改不会影响后续回调、会话状态或确认序号。如果钩子抛出异常、被取消，或在钩子内关闭客户端，SDK 不会确认该事件。
+
 只有当回调成功返回后，SDK 才会更新分片序号或确认收到 Webhook 事件；同一 `Webhook` 实例上同签名的并发重试共用一次回调。如果需要持久化事件，可以在回调返回前保存数据，把耗时的处理留到回调之外。
+
+单个 WebSocket 分片上的回调异常会向上抛出。多个分片时，原始回调或具名回调抛出的普通异常只会停止失败的那个分片；`GatewayGroup.status()` 会把它标为 `handler_failed` 和 `reload_required`，该事件不会自动重放。如果所有分片都故障，整个组判定失败。取消异常和网关鉴权错误不在回调隔离范围内。
 
 自动分片时，客户端会采用 QQ 建议的分片数。如果建议值超过 `max_auto_shards`（默认为 32），客户端会抛出 `shard_capacity` 错误，不会打开 WebSocket 连接。
 
@@ -35,6 +39,9 @@ from qq_v2_sdk import Client, RawEnvelope
 
 
 class Bot(Client):
+    async def on_raw_event(self, event: RawEnvelope) -> None:
+        print(event.payload.get("t"))
+
     async def on_ready(self, event: RawEnvelope) -> None:
         print(event.shard)
 
@@ -50,6 +57,37 @@ async def serve():
 ~~~
 
 在同步程序中调用 `client.run()` 即可启动机器人。如果已有事件循环，请像上例那样使用 `await client.start()`。进入 `async with` 时，客户端只打开 HTTP 连接池，不会自动启动 WebSocket。退出时，客户端和它创建的 Webhook 都会关闭；如果要重新启动，请新建客户端。
+
+## 异常
+
+`V2Error` 保留 `code`、`http_status`、`business_code`、`trace_id`、`retry_after` 字段和 `as_dict()` 方法。`retry_after_seconds` 是只读属性，把 `Retry-After` 的秒数或 HTTP 日期转换为秒，响应头缺失或无法解析时返回 `None`。常见错误按类别细分为子类：
+
+| 类 | 触发条件 |
+| --- | --- |
+| `APIError` | 没有更具体类别的 QQ 业务错误。 |
+| `AuthError`、`ForbiddenError`、`NotFoundError`、`BadRequestError` | HTTP 401、403、404 和其他 4xx 响应。 |
+| `RateLimitError` | HTTP 429、已知限流错误码，以及单聊流式接口的业务码 50002。 |
+| `PassiveReplyError` | 被动回复错误，如 304027、304103，包括额度耗尽码 40034128（`code` 为 `passive_quota_exhausted`，`status` 为 429）。它优先于 `RateLimitError`。 |
+| `ServerError` | HTTP 5xx 响应。 |
+| `NetworkError`、`ValidationError` | 连接失败和发送前的参数校验失败。 |
+| `GatewayClosed` | WebSocket 关闭，关闭码保存在 `business_code` 中。 |
+
+被动回复错误（304027、304103、40034024、40034025、40034005、40034026、40034027、40034128）不属于一般限流，重发同一条回复不会恢复回复额度。请按业务码和 `phase` 处理错误，不要盲目重放写入操作。
+
+```python
+from qq_v2_sdk import PassiveReplyError, RateLimitError, V2Error
+
+try:
+    await client.api.post_group_message(group_openid, content="你好", msg_id=msg_id)
+except PassiveReplyError as exc:
+    print("回复未送达", exc.business_code, exc.phase)
+except RateLimitError as exc:
+    print("稍后重试", exc.retry_after_seconds)
+except V2Error as exc:
+    print(exc.code, exc.phase, exc.operation_id)
+```
+
+Token 接口返回业务码 100001 时，SDK 抛出 `RateLimitError`。如果首次获取令牌时收到 HTTP 200 和这个业务码，`http_status` 为 200，旧字段仍为 `code="qq_api_error"` 和 `status=502`。收到 HTTP 401 后刷新令牌失败时，SDK 保留 `code="token_refresh_failed"`。业务码 100007 和 100016 表示鉴权失败。
 
 ## 错误与幂等
 

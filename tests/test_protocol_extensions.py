@@ -1,0 +1,207 @@
+import pytest
+from aiohttp import web
+from test_transport_http import MappedSession, upstream
+
+from qq_v2_sdk import QQAPI, V2Error
+from qq_v2_sdk.transport.http import HTTPTransport
+
+
+def build_api(config, base):
+    http = HTTPTransport(
+        config["identity"],
+        config["secret"],
+        session_factory=lambda: MappedSession(base),
+    )
+    return http, QQAPI(http)
+
+
+def forbidden_api(config):
+    def forbidden_session():
+        raise AssertionError("request must be rejected before opening a session")
+
+    http = HTTPTransport(
+        config["identity"], config["secret"], session_factory=forbidden_session
+    )
+    return http, QQAPI(http)
+
+
+def assert_not_sent(exc):
+    assert exc.value.code == "invalid_request" and exc.value.phase == "not_sent"
+
+
+async def test_raw_request_unknown_post_and_business_error(config):
+    body = {"echo": {"nested": [1, {"drop": None}], "extra": "kept"}, "big": 2**64 + 7}
+    api_calls = 0
+
+    async def handler(request):
+        nonlocal api_calls
+        if request.path == "/app/getAppAccessToken":
+            return web.json_response(
+                {"access_token": "fixture-token", "expires_in": "7200"}
+            )
+        assert (request.method, request.path) == ("POST", "/v9/unknown/items")
+        assert request.headers["Authorization"] == "QQBot fixture-token"
+        assert request.headers["X-Union-Appid"] == config["identity"].robot.appid
+        assert await request.json() == body
+        api_calls += 1
+        if api_calls == 2:
+            return web.json_response(
+                {"code": 40099, "trace_id": "op-trace"}, status=200
+            )
+        return web.json_response(
+            body, status=202, headers={"X-Tps-Trace-Id": "raw-trace"}
+        )
+
+    async with upstream(handler) as base:
+        http, api = build_api(config, base)
+        view = api.with_options(operation_id="op-view")
+        try:
+            result = await view.request("POST", "/v9/unknown/items", json_body=body)
+            assert (result.status, result.trace_id, result.data) == (
+                202,
+                "raw-trace",
+                body,
+            )
+            assert type(result.data["big"]) is int and result.data["big"] == 2**64 + 7
+            with pytest.raises(V2Error) as inherited:
+                await view.request("POST", "/v9/unknown/items", json_body=body)
+            assert inherited.value.business_code == 40099
+            assert inherited.value.phase == "rejected"
+            assert inherited.value.trace_id == "op-trace"
+            assert inherited.value.operation_id == "op-view"
+        finally:
+            await http.close()
+
+
+async def test_extra_body_and_query_sent_on_wire(config):
+    received = []
+
+    async def handler(request):
+        if request.raw_path == "/app/getAppAccessToken":
+            return web.json_response(
+                {"access_token": "fixture-token", "expires_in": "7200"}
+            )
+        body = await request.json() if request.can_read_body else None
+        received.append(
+            (request.method, request.raw_path.split("?")[0], request.query, body)
+        )
+        if request.method == "GET":
+            return web.json_response({"announces": [], "next_cursor": "c2"})
+        return web.json_response({"id": "receipt-1", "timestamp": 1700000000})
+
+    extra = {"custom": {"nested": [1, None]}, "flag": False, "nothing": None}
+    async with upstream(handler) as base:
+        http, api = build_api(config, base)
+        try:
+            data = await api.post_group_message("g/1", 0, content="x", extra_body=extra)
+            assert data["id"] == "receipt-1"
+            method, path, _, body = received[-1]
+            assert (method, path) == ("POST", "/v2/groups/g%2F1/messages")
+            assert body["content"] == "x" and body["msg_type"] == 0
+            assert {key: body[key] for key in extra} == extra
+
+            page = await api.get_group_announces(
+                "g/1",
+                cursor="a+b",
+                limit=10,
+                extra_query={"extra": ["值", "last"], "flag": "1"},
+            )
+            assert page == {"announces": [], "next_cursor": "c2"}
+            method, path, query, body = received[-1]
+            assert (method, path, body) == ("GET", "/v2/groups/g%2F1/announces", None)
+            assert query.getall("cursor") == ["a+b"] and query["limit"] == "10"
+            assert query["flag"] == "1"
+            assert query.getall("extra") == ["值", "last"]
+            assert [call[0] for call in received] == ["POST", "GET"]
+        finally:
+            await http.close()
+
+
+async def test_raw_and_extra_conflicts_rejected_before_network(config):
+    http, api = forbidden_api(config)
+    try:
+        for path in (
+            "http://api.bot.qq.com/v2/menu",
+            "https://api.bot.qq.com/v2/menu",
+            "//api.bot.qq.com/v2/menu",
+            "/v2/menu?x=1",
+        ):
+            with pytest.raises(V2Error) as exc:
+                await api.request("GET", path)
+            assert_not_sent(exc)
+        with pytest.raises(V2Error) as exc:
+            await api.request(
+                "POST",
+                "/v9/unknown/items",
+                json_body={"a": 1},
+                multipart={"file": b"x"},
+            )
+        assert_not_sent(exc)
+        keys = (
+            "msg_id",
+            "event_id",
+            "msg_seq",
+            "msg_type",
+            "card",
+            "group_openid",
+            "operation_id",
+            "Authorization",
+            "X-Union-Appid",
+        )
+        for key in keys:
+            with pytest.raises(V2Error) as exc:
+                await api.post_group_message("g", 0, content="x", extra_body={key: "x"})
+            assert_not_sent(exc)
+        for params in (
+            {"cursor": "x"},
+            {"limit": "10"},
+            {"group_openid": "x"},
+            {"Authorization": "x"},
+            {"X-Union-Appid": "x"},
+            {"operation_id": "x"},
+        ):
+            with pytest.raises(V2Error) as exc:
+                await api.get_group_announces("g", extra_query=params)
+            assert_not_sent(exc)
+        assert http.session is None and http._refresh is None
+    finally:
+        await http.close()
+
+
+@pytest.mark.parametrize("multipart", [False, True])
+async def test_raw_request_snapshots_fields_before_token_and_retry(config, multipart):
+    body = {"values": ["original"]}
+    form = {"text": "original", "file": b"original"}
+    params = {"key": ["a", "b"]}
+    sent = []
+    tokens = 0
+
+    async def handler(request):
+        nonlocal tokens
+        if request.path == "/app/getAppAccessToken":
+            tokens += 1
+            body["values"][0] = f"changed-{tokens}"
+            form.update(text="changed", file=b"changed")
+            params["key"].clear()
+            return web.json_response(
+                {"access_token": f"fixture-{tokens}", "expires_in": 7200}
+            )
+        if multipart:
+            data = await request.post()
+            value = (data["text"], data["file"].file.read())
+        else:
+            value = await request.json()
+        sent.append((request.query.getall("key"), value))
+        return web.Response(status=401 if len(sent) == 1 else 204)
+
+    async with upstream(handler) as base:
+        http, api = build_api(config, base)
+        try:
+            kwargs = {"multipart": form} if multipart else {"json_body": body}
+            await api.request("POST", "/future", params=params, **kwargs)
+        finally:
+            await http.close()
+
+    expected = ("original", b"original") if multipart else {"values": ["original"]}
+    assert tokens == 2
+    assert sent == [(["a", "b"], expected)] * 2
