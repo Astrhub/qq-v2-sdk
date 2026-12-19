@@ -21,7 +21,7 @@
 | `environment` | 默认使用生产环境 `production`。当前版本不支持沙箱请求，选择 `sandbox` 后发起连接会抛出 `unsupported_environment`。 |
 | `transport_config` | 传给该客户端的传输配置，默认使用 `TransportConfig()`。客户端的 HTTP 传输和 Webhook 共用这份配置。 |
 
-你可以用 `@client.event` 注册异步回调，也可以在子类中覆写对应的 `on_*` 方法。回调接收一个 `RawEnvelope`，通过 `event.payload` 即可读取原始事件。关于客户端的启动和关闭，请参阅[核心概念](concepts.md)。
+你可以用 `@client.event` 注册异步回调，也可以在子类中覆写对应的 `on_*` 方法。默认情况下，专用回调接收 `RawEnvelope`，可通过 `event.payload` 读取原始事件。设置 `event_mode="typed"` 后，专用回调会收到类型化模型。关于客户端的启动和关闭，请参阅[核心概念](concepts.md)。
 
 ::: qq_v2_sdk.Client
     options:
@@ -79,7 +79,9 @@ await stream.send("！", final=True)
 Webhook 的 `op=12` 只确认投递。类型为 11 或 12 的互动还需要单独调用 `ack()`，使用 `d.id` 应答，结果码为 0 到 5。收到指令回调后，请在 3 秒内应答，再做耗时操作。
 
 ```python
-from qq_v2_sdk import Interaction
+from qq_v2_sdk import Client, Interaction
+
+client = Client(app_id, app_secret, event_mode="typed")
 
 
 @client.event

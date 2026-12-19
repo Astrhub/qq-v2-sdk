@@ -79,7 +79,9 @@ Use `reply()` on `GROUP_ADD_ROBOT`, `GROUP_MSG_RECEIVE`, `FRIEND_ADD`, `C2C_MSG_
 Webhook `op=12` confirms delivery. For interaction types 11 and 12, call `ack()` separately with a result code from 0 to 5. It uses `d.id`. Acknowledge command callbacks within three seconds, before doing slow work.
 
 ```python
-from qq_v2_sdk import Interaction
+from qq_v2_sdk import Client, Interaction
+
+client = Client(app_id, app_secret, event_mode="typed")
 
 
 @client.event
