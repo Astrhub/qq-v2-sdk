@@ -10,7 +10,8 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from pathlib import Path
 
-from .errors import ValidationError
+from ._media_cache import Flight, share
+from .errors import V2Error, ValidationError
 
 _CHUNK_SIZE = 256 * 1024
 _PREFIX = 10_002_432
@@ -84,7 +85,7 @@ class UploadSource:
                 prefix.update(chunk[: _PREFIX - offset])
 
         try:
-            reader = await asyncio.to_thread(_Reader.open, value)
+            reader = value if isinstance(value, _Reader) else await _open_reader(value)
             for offset in range(0, reader.size, _CHUNK_SIZE):
                 await asyncio.to_thread(update, offset)
         except (OSError, ValueError) as exc:
@@ -96,6 +97,57 @@ class UploadSource:
             prefix.hexdigest(),
             sha256.hexdigest(),
         )
+
+
+async def _open_reader(value: object) -> _Reader:
+    try:
+        return await asyncio.to_thread(_Reader.open, value)
+    except (OSError, ValueError) as exc:
+        raise ValidationError("invalid_media_input", "Cannot read media.") from exc
+
+
+class UploadPreparations:
+    """Bound local work independently of HTTP requests and presigned PUTs."""
+
+    def __init__(self, concurrency: int, max_pending: int) -> None:
+        self._slots = asyncio.Semaphore(concurrency)
+        self._limit = max_pending
+        self._callers: set[asyncio.Task] = set()
+        self._jobs: dict[_Reader, Flight[UploadSource]] = {}
+
+    async def prepare(self, value: object) -> UploadSource:
+        """Admit callers before stat and share only concurrent file versions."""
+        if len(self._callers) >= self._limit:
+            raise V2Error("media_busy", "Too many pending preparations.", status=429)
+        task = asyncio.current_task()
+        if task is None:
+            raise RuntimeError("File preparation requires an asyncio task.")
+        self._callers.add(task)
+        try:
+            async with self._slots:
+                if not isinstance(value, Path):
+                    return await UploadSource.prepare(value)
+                reader = await _open_reader(value)
+            # Never keep a slot while waiting for a shared worker to acquire one.
+            return await share(
+                self._jobs,
+                reader,
+                lambda: self._hash(reader),
+                limit=self._limit,
+                name="qq-v2-media-prepare",
+            )
+        finally:
+            self._callers.discard(task)
+
+    async def _hash(self, reader: _Reader) -> UploadSource:
+        async with self._slots:
+            return await UploadSource.prepare(reader)
+
+    def close(self) -> set[asyncio.Task]:
+        """Collect callers and shared workers for transport shutdown."""
+        tasks = self._callers | {job.task for job in self._jobs.values()}
+        self._jobs.clear()
+        return tasks
 
 
 class UploadPart:

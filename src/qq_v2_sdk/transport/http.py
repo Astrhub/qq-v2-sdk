@@ -16,6 +16,7 @@ import aiohttp
 from .. import errors
 from .._media_cache import MediaCache
 from .._timeout import timeout
+from .._upload import UploadPreparations
 from ..errors import (
     APIError,
     NetworkError,
@@ -145,6 +146,9 @@ class HTTPTransport:
         self._refresh = None
         self._active = set()
         self._upload_tasks = set()
+        self._preparations = UploadPreparations(
+            self.transport_config.upload_concurrency, self.transport_config.max_pending
+        )
         capacity = self.transport_config.media_cache_capacity
         self._media_cache = (
             MediaCache(capacity, self.transport_config.max_pending, clock)
@@ -640,6 +644,7 @@ class HTTPTransport:
 
     async def _close_owned(self, caller):
         tasks = self._active | self._upload_tasks
+        tasks.update(self._preparations.close())
         if self._media_cache is not None:
             tasks.update(self._media_cache.close())
         if self._refresh is not None:

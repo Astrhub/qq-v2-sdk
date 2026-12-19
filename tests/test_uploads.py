@@ -12,6 +12,7 @@ from qq_v2_sdk import (
     MediaUpload,
     RobotKey,
     TransportConfig,
+    V2Error,
     ValidationError,
 )
 from qq_v2_sdk._media_cache import MediaCache
@@ -241,3 +242,31 @@ async def test_bad_file_receipt_never_sends_or_enters_cache(receipt):
                 assert (exc.phase, exc.operation_id) == ("result_unknown", "job:files")
             assert len(client.api.reply_sequencer) == 0
     assert paths == ["/v2/users/u/files"] * 2
+
+
+async def test_file_preparation_bounds_and_shares_reads(tmp_path, monkeypatch):
+    path = tmp_path / "sample.bin"
+    path.write_bytes(b"first")
+    reads = []
+    original = type(path).open
+
+    def counted(file, *args, **kwargs):
+        if file == path:
+            reads.append(file)
+        return original(file, *args, **kwargs)
+
+    monkeypatch.setattr(type(path), "open", counted)
+    config = TransportConfig(upload_concurrency=1, max_concurrency=1, max_pending=2)
+    async with Client("app", "fixture-secret", transport_config=config) as client:
+        pool = client.http._preparations
+        a, b, rejected = await asyncio.gather(
+            pool.prepare(path),
+            pool.prepare(path),
+            pool.prepare(tmp_path / "missing"),
+            return_exceptions=True,
+        )
+        assert isinstance(rejected, V2Error) and rejected.code == "media_busy"
+        assert rejected.phase == "not_sent"
+        assert a is b and reads == [path]
+        path.write_bytes(b"second version")
+        assert (await pool.prepare(path)).md5 != a.md5

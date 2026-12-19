@@ -57,14 +57,9 @@ def _invalid_upload_response(parent_id: str, exc: ValidationError) -> APIError:
 
 
 async def _prepare_source(http: HTTPTransport, value: object) -> UploadSource:
-    """Stop reading at the current block when the transport closes."""
+    """Check transport state before admitting local file work."""
     http.check()
-    task = asyncio.current_task()
-    http._upload_tasks.add(task)
-    try:
-        return await UploadSource.prepare(value)
-    finally:
-        http._upload_tasks.discard(task)
+    return await http._preparations.prepare(value)
 
 
 class NativeUploadHandle:
