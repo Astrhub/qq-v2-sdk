@@ -5,7 +5,16 @@ import pytest
 from aiohttp import web
 from test_transport_http import MappedSession, upstream
 
-from qq_v2_sdk import APIError, Client, MediaInput, TransportConfig, ValidationError
+from qq_v2_sdk import (
+    APIError,
+    Client,
+    MediaInput,
+    MediaUpload,
+    RobotKey,
+    TransportConfig,
+    ValidationError,
+)
+from qq_v2_sdk._media_cache import MediaCache
 from qq_v2_sdk._upload import UploadPart, UploadSource
 
 
@@ -158,3 +167,77 @@ async def test_close_cancels_pending_file_preparation(tmp_path):
         await asyncio.sleep(0)
         await client.close()
         assert upload.cancelled()
+
+
+@pytest.mark.parametrize("other_key", [False, True])
+async def test_failed_upload_releases_slot_before_waiters_resume(other_key):
+    cache = MediaCache(1, 1, lambda: 0.0)
+    key = (RobotKey("app"), "group", "g", "image", "pic.png", "one")
+    next_key = (*key[:-1], "two") if other_key else key
+    failing = asyncio.Event()
+    receipt = MediaUpload(file_info="ok", ttl=0, raw={})
+
+    async def fail():
+        failing.set()
+        raise RuntimeError("upload failed")
+
+    async def retry():
+        await failing.wait()
+        return await cache.get(next_key, lambda: asyncio.sleep(0, result=receipt))
+
+    result, first, second = await asyncio.gather(
+        retry(), cache.get(key, fail), cache.get(key, fail), return_exceptions=True
+    )
+    assert result is receipt
+    assert isinstance(first, RuntimeError) and second is first
+
+
+async def test_upload_ttl_starts_before_waiters_resume():
+    now = [0.0]
+    cache = MediaCache(1, 1, lambda: now[0])
+    key = (RobotKey("app"), "group", "g", "image", "pic.png", "one")
+
+    async def upload():
+        asyncio.get_running_loop().call_soon(now.__setitem__, 0, 5.0)
+        return MediaUpload(file_info="ok", ttl=5, raw={})
+
+    original = await cache.get(key, upload)
+    assert await cache.get(key, upload) is not original
+
+
+@pytest.mark.parametrize(
+    "receipt",
+    [
+        {"ttl": 10},
+        {"file_info": "", "ttl": 10},
+        {"file_info": "ref"},
+        {"file_info": "ref", "ttl": True},
+        {"file_info": "ref", "ttl": -1},
+        {"file_info": "ref", "ttl": "10"},
+    ],
+)
+async def test_bad_file_receipt_never_sends_or_enters_cache(receipt):
+    paths = []
+
+    async def serve(request):
+        if request.path == "/app/getAppAccessToken":
+            return web.json_response({"access_token": "fixture", "expires_in": 7200})
+        paths.append(request.path)
+        return web.json_response(receipt)
+
+    async with upstream(serve) as base:
+        config = TransportConfig(media_cache_capacity=1)
+        client = Client("app", "fixture-secret", transport_config=config)
+        client.http._factory = lambda: MappedSession(base)
+        async with client:
+            file = MediaInput.from_bytes(b"abc")
+            for _ in range(2):
+                with pytest.raises(APIError) as error:
+                    await client.api.send_c2c_media(
+                        "u", file, msg_id="m", operation_id="job"
+                    )
+                exc = error.value
+                assert (exc.code, exc.status) == ("invalid_upload_response", 502)
+                assert (exc.phase, exc.operation_id) == ("result_unknown", "job:files")
+            assert len(client.api.reply_sequencer) == 0
+    assert paths == ["/v2/users/u/files"] * 2

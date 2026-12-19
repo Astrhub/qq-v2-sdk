@@ -26,6 +26,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ### Fixed
 
+- Release shared upload slots on completion and count receipt lifetimes from upload success.
 - Reserve separate capacity for subscription gap reports and expose `Client.has_listener()`.
 - Allow background tasks started by event handlers to use `wait_for()`.
 - Prevent late READY callbacks from restoring invalidated sessions and preserve fatal gateway close codes.

@@ -92,7 +92,7 @@ Pass either text or a file when replying to a group or C2C message, notification
 
 Set `TransportConfig(media_cache_capacity=128)` to cache up to 128 upload receipts on one HTTP transport. The default is off. API views share uploads only for the same bot, environment, scene, destination, type, filename and content. URLs are matched exactly; use a different URL when the resource changes. Local files are hashed on each call.
 
-QQ specifies `ttl` in seconds. Zero means no time limit, but the least recently used entry can still be evicted. Only concurrent uploads are combined, never sends. Cancelling one caller leaves the others running; cancelling the last stops the upload. Failed uploads are not cached. Closing the transport clears the cache.
+The SDK counts `ttl` in seconds from the successful upload, not from when a waiting caller resumes. Zero means no time limit, but the least recently used entry can still be evicted. Only concurrent uploads are combined, never sends. Cancelling one caller leaves the others running; cancelling the last stops the upload. Failed uploads immediately release their slots and are not cached. Closing the transport clears the cache.
 
 ## Presigned uploads
 
