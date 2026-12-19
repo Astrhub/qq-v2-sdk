@@ -45,6 +45,8 @@ def register(client: Client) -> None:
 
 只有当回调成功返回后，SDK 才会更新分片序号或确认收到 Webhook 事件；同一 `Webhook` 实例上同签名的并发重试共用一次回调。如果需要持久化事件，可以在回调返回前保存数据，把耗时的处理留到回调之外。
 
+每个分片都独立读取控制帧，并由一个任务按顺序处理事件。心跳与 Resume 使用最后一次接收成功的序号。队列满时，SDK 会报告 `gateway_queue_full`，断开连接并丢弃本地尚未确认的事件。恢复会话后，QQ 可能再次投递这些事件，处理器应当能识别重复投递。如果 QQ 撤销了会话，即使之前的 READY 回调随后成功返回，下一次连接也会重新 Identify。终止性关闭和回调异常同时发生时，SDK 优先报告关闭原因。
+
 单个 WebSocket 分片上的回调异常会向上抛出。多个分片时，原始回调或具名回调抛出的普通异常只会停止失败的那个分片；`GatewayGroup.status()` 会把它标为 `handler_failed` 和 `reload_required`，该事件不会自动重放。如果所有分片都故障，整个组判定失败。取消异常和网关鉴权错误不在回调隔离范围内。
 
 自动分片时，客户端会采用 QQ 建议的分片数。如果建议值超过 `max_auto_shards`（默认为 32），客户端会抛出 `shard_capacity` 错误，不会打开 WebSocket 连接。
@@ -74,7 +76,19 @@ async def serve():
         await bot.start()
 ~~~
 
-在同步程序中调用 `client.run()` 即可启动机器人。如果已有事件循环，请像上例那样使用 `await client.start()`。进入 `async with` 时，客户端只打开 HTTP 连接池，不会自动启动 WebSocket。退出时，客户端和它创建的 Webhook 都会关闭；如果要重新启动，请新建客户端。
+在同步程序中用 `client.run()` 启动网关，已有事件循环时用 `await client.start()`。可以在子类中覆写异步方法 `setup_hook()`。客户端打开 HTTP 连接池后、启动网关或内置 Webhook 服务前会执行一次这个方法。进入 `async with` 时只初始化客户端，不会自动启动服务。如果直接嵌入 Webhook 而没有进入上下文，客户端会在首次投递通过验签后、调用事件回调前完成初始化。初始化失败或退出上下文时，客户端会关闭。重新启动需要新建客户端。
+
+## 独立监听
+
+用 `@client.listen("READY")` 或 `client.add_listener("READY", handler, capacity=64, timeout=5)` 注册独立监听器。后者返回 `Subscription`。用 `await subscription.close()` 或 `client.remove_listener("READY", handler)` 取消订阅。每个监听器按顺序处理已经接收的事件，不阻塞投递确认。原始模式下各监听器拿到独立副本，类型化模式下共用只读模型。用 `"*"` 还可以接收未知或异常事件。
+
+在独立监听器中用 `await client.wait_for(name, check=predicate, timeout=seconds)` 等待下一条匹配事件，条件函数必须是同步函数。匹配成功、超时（`asyncio.TimeoutError`）、取消或客户端关闭（`service_stopped`）时，SDK 会移除临时订阅。在主回调或 `setup_hook()` 中直接调用 `wait_for` 会抛出 `RuntimeError`。可以另起任务等待后续事件，但主回调不能等待这个任务结束。
+
+每个客户端最多有 32 个订阅（含等待项），共用 16 MiB 队列容量，每个订阅最多排队 64 条事件。监听器默认超时 5 秒，最长 60 秒。下面的示例给监听器留出 45 秒，用于等待 30 秒并发送回复。
+
+用 `@client.event` 注册 `async def on_error(name, error)` 可以接收错误通知。队列溢出时，SDK 会关闭对应订阅并报告 `subscription_gap`。普通错误和订阅缺口各自最多同时发送 32 个通知，超出各自上限的通知只记日志。用 `client.has_listener(name, callback)` 可以按注册时的事件名和回调查询订阅是否仍然有效，通配订阅请传 `"*"`。重新注册只能接收后续事件。
+
+[查看完整的监听器示例。](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/listeners.py)
 
 ## 异常
 

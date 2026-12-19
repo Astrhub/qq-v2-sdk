@@ -45,6 +45,8 @@ To observe every `op=0` dispatch, including `READY`, `RESUMED` and unknown futur
 
 The SDK waits for the handler to return successfully before it advances the shard’s sequence number or acknowledges a webhook. Concurrent retries with the same signature share one handler call on the same `Webhook` instance. If you need durable delivery, save the event before returning and process it separately.
 
+Each shard reads control frames independently while one worker delivers events in order. Heartbeats and Resume use the last sequence the receiver accepted. If the queue fills, the SDK reports `gateway_queue_full`, disconnects and discards unacknowledged local events. QQ may redeliver them on Resume, so make handlers idempotent. If QQ invalidates a session, the next connection uses Identify even if a pending READY handler returns later. A fatal close takes precedence over a simultaneous handler failure.
+
 In a single WebSocket shard, an exception from a callback propagates to the caller. With multiple shards, an ordinary exception from a raw or named callback stops only that shard; `GatewayGroup.status()` marks it `handler_failed` and `reload_required`, and the SDK does not automatically replay the event. If every shard fails, the group fails. Cancellation and gateway authentication errors are not isolated.
 
 In automatic mode, the client uses the shard count QQ recommends. If that count exceeds `max_auto_shards` (32 by default), the client raises `shard_capacity` before opening any WebSocket connections. To run a single shard manually, set `shard=(index, count)` with a zero-based index. Each shard tracks its own sequence number, but all shards in the group share QQ’s Identify rate limit.
@@ -72,7 +74,19 @@ async def serve():
         await bot.start()
 ~~~
 
-Call `client.run()` from a synchronous entry point. If an event loop is already running, use `await client.start()` as shown above. Entering `async with` opens the HTTP pool without starting the gateway. Leaving the block closes the client and its Webhook, so create a new client if you need to reconnect after shutdown.
+Use `client.run()` in synchronous code or `await client.start()` in a running event loop. Override `setup_hook()` to initialize the client once after the HTTP pool opens and before the gateway or built-in Webhook server starts. Entering `async with` runs setup without starting either server. For an embedded Webhook outside a context manager, setup runs before the first verified dispatch. Setup failure or leaving the context closes the client. Create a new client to restart.
+
+## Event listeners
+
+Register an independent listener with `@client.listen("READY")` or `client.add_listener("READY", handler, capacity=64, timeout=5)`. The latter returns a `Subscription`. Use `await subscription.close()` or `client.remove_listener("READY", handler)` to unsubscribe. Each listener processes accepted events in order without holding up acknowledgement. Raw listeners receive independent copies; typed listeners share a read-only model. Use `"*"` to include unknown or malformed events.
+
+Use `await client.wait_for(name, check=predicate, timeout=seconds)` in a listener, not a blocking primary handler. The predicate is synchronous. The temporary subscription ends on a match, timeout (`asyncio.TimeoutError`), cancellation or shutdown (`service_stopped`). Calling `wait_for` directly in a primary handler or `setup_hook()` raises `RuntimeError`. A separate task can wait for later events, but the handler must return without waiting for that task.
+
+Up to 32 subscriptions, including waits, share a 16 MiB queue budget. Each queue holds up to 64 events. The default listener timeout is 5 seconds (maximum 60). The example allows 45 seconds for a 30-second wait and the reply.
+
+Register `async def on_error(name, error)` with `@client.event` to handle failures. Overflow stops the affected subscription with `subscription_gap`. Ordinary failures and gap notifications each allow 32 concurrent reports. If a limit is reached, the SDK logs further reports instead. Use `client.has_listener(name, callback)` to check whether the exact registration is still active, using `"*"` for a wildcard. Registering again only restores future delivery.
+
+[See the complete listener example.](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/listeners.py)
 
 ## Errors
 

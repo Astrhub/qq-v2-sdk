@@ -6,8 +6,9 @@
 
 - 102 HTTP endpoints and 62 event types from the QQ Bot API v2.
 - Fully asynchronous HTTP requests and automatic sharding for WebSocket connections.
-- Ed25519 signature verification for incoming webhooks.
+- Use the built-in webhook server or plug into an existing HTTP app; the SDK verifies signatures with Ed25519. See [webhook_bot.py](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/webhook_bot.py).
 - A high-level `Client` for event handlers and direct access to `QQAPI` and `HTTPTransport` for framework integrations.
+- Register independent listeners with `client.listen()`, check them with `client.has_listener()` and wait for matching events with `client.wait_for()`. See [listeners.py](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/listeners.py).
 - Parse typed events with `parse_event()` and handle unknown or malformed events with `on_unknown_event` in typed mode.
 - Stream C2C replies with `C2CMessage.reply_stream()`.
 - Call new QQ OpenAPI endpoints with `QQAPI.request()` and pass new fields to supported methods with `extra_body` or `extra_query`.

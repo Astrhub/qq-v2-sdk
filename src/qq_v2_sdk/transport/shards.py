@@ -169,11 +169,19 @@ class ShardIngress:
         """Give a shared event receiver an independent sequence cursor."""
         self.ingress = ingress
         self.last_sequence = None
+        self._epoch = 0
+
+    def _invalidate(self) -> None:
+        self._epoch += 1
 
     async def accept(self, envelope: RawEnvelope) -> object:
         """Advance the cursor only after the receiver accepts the event."""
         seq = envelope.payload.get("s")
+        epoch = self._epoch
         result = await self.ingress.accept(envelope)
+        # A receiver may suppress cancellation while its socket is closing.
+        if epoch != self._epoch:
+            raise asyncio.CancelledError
         if type(seq) is int and (
             self.last_sequence is None or seq > self.last_sequence
         ):

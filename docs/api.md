@@ -64,13 +64,21 @@ if isinstance(event, GroupMessage):
 
 `await message.reply_stream(content)` sends the first C2C fragment at index 0. The returned `StreamReply` reuses its stream ID and `msg_seq` for every fragment. The default `append` mode adds text. With `input_mode="replace"`, send the full text and preserve the prefix QQ has already delivered. Use `content_type="markdown"` for Markdown.
 
-Await each `stream.send(content)` before sending the next fragment. Concurrent sends fail with `stream_busy`. Only a successful receipt advances `stream.index`. After a successful final fragment, cancellation during a send or an uncertain outcome, the stream closes and later calls fail with `stream_closed`.
+Await each `stream.send(content)` before sending the next fragment. Concurrent sends fail with `stream_busy`. Only a successful receipt advances `stream.index`. If cancelled before sending or after an explicit rejection, you can retry the same fragment manually. A successful final fragment or an uncertain outcome closes the stream (`stream_closed`).
 
 ```python
 stream = await message.reply_stream("Hello")
 await stream.send(", world")
 await stream.send("!", final=True)
 ```
+
+## Webhook server
+
+```python
+host, port = await client.start_webhook()
+```
+
+`start_webhook()` returns the bound `(host, port)`, and `port=0` picks a free port. Pass a server-side TLS context separately with `ssl_context`. The webhook server and the gateway `start()` cannot run on the same client at the same time. `run_webhook()` blocks with the same arguments and must be called outside a running event loop. `await client.close()` stops the built-in server. To embed the webhook in an external application, use `create_webhook()` instead, which leaves the caller's server running.
 
 ## Interaction acknowledgement
 
@@ -90,7 +98,7 @@ async def on_interaction_create(event: Interaction) -> None:
         await event.ack()
 ```
 
-The same `QQAPI` and its `with_options()` views remember outcomes for 300 seconds. A duplicate with the same successful code returns without sending. A different code raises `interaction_conflict`; an overlapping call raises `interaction_in_progress`. After cancellation during a send or an uncertain result, later calls raise `interaction_ack_unknown`. Only retry explicitly rejected or unsent acknowledgements.
+The same `QQAPI` and its `with_options()` views remember outcomes for 300 seconds. A duplicate with the same successful code returns without sending. A different code raises `interaction_conflict`; an overlapping call raises `interaction_in_progress`. An uncertain outcome blocks further calls with `interaction_ack_unknown`. After cancellation, retry manually only if the request was never sent or was explicitly rejected.
 
 ## Intents
 
@@ -126,6 +134,7 @@ A custom `session_factory` and a `ws_session` you pass in configure their proxy 
 | `connector_limit` | 8 | Size of the default HTTP connection pool; must be greater than `max_concurrency`. |
 | `proxy` | `None` | HTTP or HTTPS proxy URL for connections the SDK creates. |
 | `max_pending` | 32 | `HTTPTransport.request()` calls waiting or in progress; at least `max_concurrency`. |
+| `gateway_queue_size` | 64 | Positive integer; Dispatch events per WebSocket shard that can wait to be processed, excluding the event currently being received. |
 | `webhook_max_concurrency` | 16 | In-flight tasks and HTTP callback requests handled by the Webhook, each limited to this many at a time. |
 | `body_timeout` | 5.0 | Seconds allowed for reading an inbound Webhook request body. |
 | `handler_timeout` | 5.0 | Seconds allowed for the shared Webhook receive task; retries do not extend it. |

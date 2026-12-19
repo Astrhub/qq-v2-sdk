@@ -6,6 +6,9 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ### Added
 
+- Add `Client.setup_hook()`, `Client.start_webhook()` and `Client.run_webhook()` for running the built-in webhook server.
+- Add independent event listeners with `Client.listen()`, `add_listener()`, `remove_listener()` and `wait_for()`.
+- Add `TransportConfig.gateway_queue_size` and a per-shard WebSocket dispatch queue that fails with `gateway_queue_full` when full.
 - Add `QQAPI.request()` for QQ endpoints without a typed method, and keyword extensions `extra_body` on message methods and `extra_query` on `get_group_announces`.
 - Add an immutable `TransportConfig` for HTTP connection pooling, concurrency limits and timeouts; `Client`, `HTTPTransport` and `Webhook` accept it as `transport_config`. Its optional `proxy` field routes the Token, OpenAPI, WebSocket and presigned upload connections the SDK creates through an HTTP(S) proxy.
 - Add `Client` raw event hook `on_raw_event` for every `op=0` dispatch before event-specific handlers, and `Intents.from_raw()` for explicit 32-bit masks, with subtraction to remove subscription bits.
@@ -19,6 +22,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ### Fixed
 
+- Reserve separate capacity for subscription gap reports and expose `Client.has_listener()`.
+- Allow background tasks started by event handlers to use `wait_for()`.
+- Prevent late READY callbacks from restoring invalidated sessions and preserve fatal gateway close codes.
+- Allow manual retries of cancelled interaction acknowledgements and stream fragments when the write was not sent or was rejected.
 - Avoid materializing known events for a generic-only callback, and omit payloads that exceed structural limits or contain non-finite numbers in `GenericEvent` with `payload_omitted=True`.
 - Clarify why an interaction without an outer event ID cannot receive a passive reply.
 - Allow validated `file_data` uploads up to 5 MiB to pass the JSON request size check and encode the body once per request, reusing it across the Access Token retry.

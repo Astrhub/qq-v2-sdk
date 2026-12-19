@@ -180,14 +180,24 @@ class Subscription:
         self.gap = None
         self.failures = 0
         self.bytes = 0
-        self.task = (
-            asyncio.create_task(self._run(), name="qq-v2-sdk-observer")
-            if callback
-            else None
-        )
+        self.task: asyncio.Task | None = None
+
+    def _enqueue(self, event, size: int) -> None:
+        if self.closed or self.bus.closed:
+            return
+        if self.queue.full() or self.bus.queued_bytes + size > self.bus.max_bytes:
+            self._stop("subscription_gap")
+            return
+        self.queue.put_nowait((event, size))
+        self.bytes += size
+        self.bus.queued_bytes += size
+        if self.callback is not None and self.task is None:
+            self.task = asyncio.create_task(self._run(), name="qq-v2-sdk-observer")
+            self.bus._tasks.add(self.task)
+            self.task.add_done_callback(self.bus._tasks.discard)
 
     async def _run(self):
-        while True:
+        while not self.closed:
             event, size = await self.queue.get()
             self.bytes -= size
             self.bus.queued_bytes -= size
@@ -200,9 +210,10 @@ class Subscription:
                     self.bus.failures += 1
                     self._stop("subscription_gap")
                 raise
-            except Exception:  # noqa: BLE001 - Isolate subscriber failures without logging callback data.
+            except Exception as exc:  # noqa: BLE001 - Isolate subscriber failures without logging callback data.
                 self.failures += 1
                 self.bus.failures += 1
+                self.bus._report(self, exc)
             finally:
                 self.queue.task_done()
 
@@ -217,12 +228,20 @@ class Subscription:
             self.bytes -= size
             self.bus.queued_bytes -= size
             self.queue.task_done()
-        if self.task:
-            self.task.cancel()
-        else:
+        if self.callback is None:
             self.queue.put_nowait((_STOP, 0))
+        elif self.task is not None and self.task is not asyncio.current_task():
+            self.task.cancel()
         if reason:
             self.bus.gaps += 1
+            self.bus._report(
+                self,
+                V2Error(
+                    reason,
+                    "The event subscription has a delivery gap.",
+                    status=503,
+                ),
+            )
 
     async def close(self):
         """Discard queued events and stop the subscription worker."""
@@ -273,6 +292,10 @@ class EventBus:
         self.gaps = 0
         self.failures = 0
         self.closed = False
+        self._tasks: set[asyncio.Task] = set()
+
+    def _report(self, sub: Subscription, exc: Exception) -> None:
+        """Let clients report delivery failures in addition to the counters."""
 
     def progress(self, receipt):
         """Look up receipt progress using the configured provider."""
@@ -294,7 +317,7 @@ class EventBus:
         callback=None,
         owner,
         capacity=64,
-        timeout=5,
+        timeout: float = 5,
         include_recovered=False,
     ):
         """Subscribe to matching events for one owner.
@@ -362,16 +385,11 @@ class EventBus:
                 and not sub.include_recovered
             ):
                 continue
-            if sub.queue.full() or self.queued_bytes + size > self.max_bytes:
-                sub._stop("subscription_gap")
-                continue
             delivered = event
             if event.client is not None:
                 delivered = copy.copy(event)
                 delivered.client = event.client.with_options(owner=sub.owner)
-            sub.queue.put_nowait((delivered, size))
-            sub.bytes += size
-            self.queued_bytes += size
+            sub._enqueue(delivered, size)
 
     def close_owner(self, owner):
         """Stop all subscriptions belonging to the given owner."""
@@ -396,9 +414,8 @@ class EventBus:
 
     async def close(self):
         """Stop delivery and wait for active subscription workers to exit."""
-        self.closed = True
-        tasks = [sub.task for sub in self.subscriptions if sub.task]
-        for sub in tuple(self.subscriptions):
-            sub._stop()
+        self.invalidate()
+        current = asyncio.current_task()
+        tasks = [task for task in self._tasks if task is not current]
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)

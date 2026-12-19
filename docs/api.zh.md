@@ -64,13 +64,21 @@ if isinstance(event, GroupMessage):
 
 `await message.reply_stream(content)` 发送索引为 0 的单聊首片。返回的 `StreamReply` 在后续分片中沿用同一个流式消息 ID 和 `msg_seq`。默认的 `append` 模式会追加文本。使用 `input_mode="replace"` 时，请传入全文并保留 QQ 已经下发的前缀。发送 Markdown 时设置 `content_type="markdown"`。
 
-请等待 `stream.send(content)` 返回后再发下一片，并发发送会报 `stream_busy`。只有收到成功回执，`stream.index` 才会递增。结束片发送成功、发送中被取消或发送结果未知时，流会关闭，后续调用会报 `stream_closed`。
+请等待 `stream.send(content)` 返回后再发下一片，并发发送会报 `stream_busy`。只有收到成功回执，`stream.index` 才会递增。如果在请求发出前或被明确拒绝后取消，可以手动重试同一片。结束片发送成功或发送结果未知时，流会关闭，后续调用会报 `stream_closed`。
 
 ```python
 stream = await message.reply_stream("你好")
 await stream.send("，世界")
 await stream.send("！", final=True)
 ```
+
+## Webhook 服务
+
+```python
+host, port = await client.start_webhook()
+```
+
+`start_webhook()` 返回实际绑定的 `(host, port)`，`port=0` 会选择空闲端口。服务端 TLS 上下文通过 `ssl_context` 单独传入。同一个客户端不能同时启动 Webhook 服务和网关的 `start()`。`run_webhook()` 接受相同参数并阻塞运行，不能在已运行的事件循环中调用。`await client.close()` 会释放内置服务；嵌入外部应用时继续使用 `create_webhook()`，它不会关闭调用方的服务器。
 
 ## 互动应答
 
@@ -90,7 +98,7 @@ async def on_interaction_create(event: Interaction) -> None:
         await event.ack()
 ```
 
-同一 `QQAPI` 实例及其 `with_options()` 视图共享应答记录，结果保留 300 秒。成功后用相同结果码重复应答不会再次发送，改用其他结果码会报 `interaction_conflict`。前一次应答尚未完成时会报 `interaction_in_progress`。如果发送中被取消或结果未知，后续调用会报 `interaction_ack_unknown`。只有明确被拒绝或尚未发出的应答才可手动重试。
+同一 `QQAPI` 实例及其 `with_options()` 视图共享应答记录，结果保留 300 秒。成功后用相同结果码重复应答不会再次发送，改用其他结果码会报 `interaction_conflict`。前一次应答尚未完成时会报 `interaction_in_progress`。应答结果未知时，后续调用会报 `interaction_ack_unknown`。取消后，只有确定请求尚未发出或已被明确拒绝时，才可手动重试。
 
 ## 事件订阅
 
@@ -186,6 +194,7 @@ print(result.data, result.status, result.trace_id)
 | `connector_limit` | 8 | 默认 HTTP 连接池的大小，必须大于 `max_concurrency`。 |
 | `proxy` | `None` | SDK 自建连接使用的 HTTP 或 HTTPS 代理地址。 |
 | `max_pending` | 32 | 排队中与进行中的 `HTTPTransport.request()` 请求总数，至少为 `max_concurrency`。 |
+| `gateway_queue_size` | 64 | 正整数，每个 WebSocket 分片可等待处理的 Dispatch 数，不含正在接收的那条。 |
 | `webhook_max_concurrency` | 16 | Webhook 同时处理的 HTTP 回调数和独立在途任务数，两者分别受此上限限制。 |
 | `body_timeout` | 5.0 | 读取 Webhook 入站请求体的超时秒数。 |
 | `handler_timeout` | 5.0 | 共享 Webhook 接收任务的超时秒数，重试不会延长这个时间。 |

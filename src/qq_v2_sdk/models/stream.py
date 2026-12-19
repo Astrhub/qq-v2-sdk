@@ -8,6 +8,7 @@ from ..api import QQAPI
 from ..errors import APIError, V2Error, ValidationError
 from ..events import freeze
 from ..identifiers import text_id
+from ..replies import _write_not_applied
 from .sent import reserve_reply
 
 InputMode = Literal["append", "replace"]
@@ -152,13 +153,9 @@ class StreamReply:
             self._index = index
             self._closed = final
             return raw
-        except V2Error as exc:
-            # A rejected or unsent fragment leaves the stream open for a new call.
-            if exc.phase not in ("not_sent", "rejected"):
+        except BaseException as exc:
+            if not _write_not_applied(exc):
                 self._closed = True
-            raise
-        except BaseException:
-            self._closed = True
             raise
         finally:
             self._busy = False

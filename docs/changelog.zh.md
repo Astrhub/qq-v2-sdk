@@ -6,6 +6,9 @@
 
 ### 新增
 
+- 新增 `Client.setup_hook()`、`Client.start_webhook()` 和 `Client.run_webhook()`，用于运行内置 Webhook 服务。
+- 新增独立事件监听 `Client.listen()`、`add_listener()`、`remove_listener()` 和 `wait_for()`。
+- 新增 `TransportConfig.gateway_queue_size` 和每个 WebSocket 分片的独立分发队列，队列满时报 `gateway_queue_full`。
 - 新增 `QQAPI.request()`，用于调用未内置方法的 QQ 接口；消息发送方法接受 `extra_body`、`get_group_announces` 接受 `extra_query` 扩展关键字。
 - 新增 `Client` 原始事件钩子 `on_raw_event`，在每个 `op=0` 分发事件进入专用回调前调用；新增 `Intents.from_raw()` 显式构造 32 位订阅掩码，并支持用减法移除订阅位。
 - 新增 `V2Error` 子类，覆盖 `APIError`、`NetworkError` 和 `ValidationError` 三大分类，并新增只读属性 `retry_after_seconds`。
@@ -19,6 +22,10 @@
 
 ### 修复
 
+- 为订阅缺口通知预留独立容量，新增 `Client.has_listener()` 查询监听器状态。
+- 允许事件回调创建的后台任务使用 `wait_for()`。
+- 防止尚未结束的 READY 回调恢复失效会话，保留与回调异常同时到达的终止性网关关闭码。
+- 取消互动应答或流式续片时，如果请求尚未发出或已被明确拒绝，可以手动重试。
 - 只注册通用回调时，已知且有效的事件不再构造模型；含有非有限数值或超过结构上限的载荷在 `GenericEvent` 中省略，并标记 `payload_omitted=True`。
 - 互动事件缺少外层 ID 时，明确提示无法被动回复。
 - 允许已校验且不超过 5 MiB 的 `file_data` 上传通过请求 JSON 大小检查；直传请求体每次请求只编码一次，Token 刷新重试复用同一份字节。

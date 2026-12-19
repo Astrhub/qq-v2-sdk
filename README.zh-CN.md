@@ -6,8 +6,9 @@
 
 - 覆盖 QQ 官方机器人 API v2 的 102 个 HTTP 接口和 62 种事件。
 - HTTP 请求全程异步，WebSocket 连接支持自动分片。
-- 使用 Ed25519 验证 Webhook 回调签名。
+- 可使用内置 Webhook 服务或接入现有 HTTP 应用，SDK 使用 Ed25519 校验签名，示例见 [webhook_bot.py](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/webhook_bot.py)。
 - 可以用 `Client` 注册事件回调，也可以在框架中直接使用 `QQAPI` 和 `HTTPTransport`。
+- 用 `client.listen()` 注册独立监听器，用 `client.has_listener()` 查询订阅状态，用 `client.wait_for()` 等待匹配的事件。示例见 [listeners.py](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/listeners.py)。
 - 用 `parse_event()` 解析事件，在类型化模式下用 `on_unknown_event` 处理未知或异常事件。
 - 用 `C2CMessage.reply_stream()` 发送单聊流式回复。
 - 可以用 `QQAPI.request()` 调用尚未封装的 QQ OpenAPI 接口，也可以用 `extra_body` 或 `extra_query` 给已有方法传入 QQ 新开放的字段。
