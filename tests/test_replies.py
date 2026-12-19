@@ -181,3 +181,45 @@ async def test_empty_sequence_from_custom_store_never_reaches_qq(method):
         assert error.value.phase == "not_sent" and error.value.operation_id == "trace"
     finally:
         await client.close()
+
+
+async def test_cancelling_queued_writes_allows_explicit_retry():
+    received = []
+
+    async def serve(request):
+        if request.path == "/app/getAppAccessToken":
+            return web.json_response({"access_token": "fixture", "expires_in": 7200})
+        received.append((request.method, await request.json()))
+        return web.json_response({"id": "stream"})
+
+    async with upstream(serve) as base:
+        client = Client("app", "fixture-secret")
+        client.http._factory = lambda: MappedSession(base)
+        async with client:
+
+            def event(name, api):
+                payload = {"op": 0, "t": name, "d": dict(DOCUMENTED)[name]}
+                return parse_event(RawEnvelope(payload, 100), api)
+
+            interaction = event("INTERACTION_CREATE", client.api)
+            stream = await event("C2C_MESSAGE_CREATE", client.api).reply_stream("a")
+            slots = client.http._slots
+            for _ in range(client.http.transport_config.max_concurrency):
+                await slots.acquire()
+            try:
+                for write in (interaction.ack(), stream.send("b", final=True)):
+                    task = asyncio.create_task(write)
+                    await asyncio.sleep(0)
+                    assert not task.done()
+                    task.cancel()
+                    with pytest.raises(asyncio.CancelledError):
+                        await task
+            finally:
+                for _ in range(client.http.transport_config.max_concurrency):
+                    slots.release()
+
+            assert len(received) == 1 and not stream.closed and stream.index == 0
+            await event("INTERACTION_CREATE", client.api.with_options()).ack()
+            await stream.send("b", final=True)
+            assert [method for method, _ in received] == ["POST", "PUT", "POST"]
+            assert received[-1][1]["index"] == 1 and stream.closed

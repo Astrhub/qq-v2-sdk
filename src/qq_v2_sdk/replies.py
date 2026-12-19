@@ -1,5 +1,6 @@
 """Allocate increasing message sequence numbers for passive replies."""
 
+import asyncio
 import time
 from collections import OrderedDict
 from collections.abc import Callable, Iterator
@@ -108,6 +109,13 @@ class ReplySequencer:
             del self._slots[oldest_key]
 
 
+def _write_not_applied(exc: BaseException) -> bool:
+    """Allow manual retry only when the transport ruled out a successful write."""
+    if not isinstance(exc, (V2Error, asyncio.CancelledError)):
+        return False
+    return getattr(exc, "phase", None) in ("not_sent", "rejected")
+
+
 _INTERACTION_ACK_TTL = 300.0
 
 
@@ -183,11 +191,7 @@ class _InteractionAcks:
         try:
             yield True
         except BaseException as exc:
-            known_unsent = isinstance(exc, V2Error) and exc.phase in (
-                "not_sent",
-                "rejected",
-            )
-            if not known_unsent:
+            if not _write_not_applied(exc):
                 self._record(interaction_id, None)
             raise
         else:

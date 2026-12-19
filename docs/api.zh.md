@@ -64,7 +64,7 @@ if isinstance(event, GroupMessage):
 
 `await message.reply_stream(content)` 发送索引为 0 的单聊首片。返回的 `StreamReply` 在后续分片中沿用同一个流式消息 ID 和 `msg_seq`。默认的 `append` 模式会追加文本。使用 `input_mode="replace"` 时，请传入全文并保留 QQ 已经下发的前缀。发送 Markdown 时设置 `content_type="markdown"`。
 
-请等待 `stream.send(content)` 返回后再发下一片，并发发送会报 `stream_busy`。只有收到成功回执，`stream.index` 才会递增。结束片发送成功、发送中被取消或发送结果未知时，流会关闭，后续调用会报 `stream_closed`。
+请等待 `stream.send(content)` 返回后再发下一片，并发发送会报 `stream_busy`。只有收到成功回执，`stream.index` 才会递增。如果在请求发出前或被明确拒绝后取消，可以手动重试同一片。结束片发送成功或发送结果未知时，流会关闭，后续调用会报 `stream_closed`。
 
 ```python
 stream = await message.reply_stream("你好")
@@ -90,7 +90,7 @@ async def on_interaction_create(event: Interaction) -> None:
         await event.ack()
 ```
 
-同一 `QQAPI` 实例及其 `with_options()` 视图共享应答记录，结果保留 300 秒。成功后用相同结果码重复应答不会再次发送，改用其他结果码会报 `interaction_conflict`。前一次应答尚未完成时会报 `interaction_in_progress`。如果发送中被取消或结果未知，后续调用会报 `interaction_ack_unknown`。只有明确被拒绝或尚未发出的应答才可手动重试。
+同一 `QQAPI` 实例及其 `with_options()` 视图共享应答记录，结果保留 300 秒。成功后用相同结果码重复应答不会再次发送，改用其他结果码会报 `interaction_conflict`。前一次应答尚未完成时会报 `interaction_in_progress`。应答结果未知时，后续调用会报 `interaction_ack_unknown`。取消后，只有确定请求尚未发出或已被明确拒绝时，才可手动重试。
 
 ## 事件订阅
 
