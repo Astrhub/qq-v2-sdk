@@ -28,7 +28,10 @@ async def test_message_builders_use_scene_fields():
         client.http._factory = lambda: MappedSession(base)
         async with client:
             api = client.api
-            keys = KeyboardBuilder().row(Button("Go", "/go", type=2))
+            keys = KeyboardBuilder().row(
+                Button("Go", "/go", type=2),
+                Button("More", "info", type=1, unsupport_tips="Please update QQ"),
+            )
             await api.post_group_message("g", 2, markdown=Markdown("hi"), keyboard=keys)
             card = TuwenCard("Title", "Text", "https://qq.com", "https://qq.com/p")
             await api.post_c2c_message("u", 8, card=card)
@@ -46,7 +49,8 @@ async def test_message_builders_use_scene_fields():
 
     group, c2c, channel, dm, extended = received
     assert group["markdown"] == {"content": "hi"}
-    button = group["keyboard"]["content"]["rows"][0]["buttons"][0]
+    button, more = group["keyboard"]["content"]["rows"][0]["buttons"]
+    assert more["action"]["unsupport_tips"] == "Please update QQ"
     assert button["action"] == {"type": 2, "data": "/go", "permission": {"type": 2}}
     assert c2c["card"]["type"] == "tuwen"
     assert channel["embed"]["fields"] == [{"name": "one"}]
@@ -59,6 +63,8 @@ def test_template_parameters_and_keyboard_limits():
     assert md.to_dict()["params"] == [{"key": "k", "values": ["a", "b"]}]
     with pytest.raises(ValidationError):
         Markdown("hi", template_id=1).to_dict()
+    with pytest.raises(ValidationError):
+        Button("Go", "data", type=1, unsupport_tips="").to_dict()
     button = Button("Go", "data", type=1, id="go")
     with pytest.raises(ValidationError):
         KeyboardBuilder().row(button).row(button).to_dict()

@@ -64,6 +64,7 @@ class Button:
     enter: bool | None = None
     reply: bool | None = None
     permission: dict | None = None
+    unsupport_tips: str | None = None
 
     def to_dict(self) -> dict:
         """Validate the button and return a detached API mapping."""
@@ -92,6 +93,10 @@ class Button:
         if self.visited_label is not None:
             render_data["visited_label"] = self.visited_label
         action = {"type": self.type, "data": self.data, "permission": permission}
+        if self.unsupport_tips is not None:
+            if not isinstance(self.unsupport_tips, str) or not self.unsupport_tips:
+                raise _invalid("Button unsupport_tips must be a non-empty string.")
+            action["unsupport_tips"] = self.unsupport_tips
         for name in ("enter", "reply"):
             if (value := getattr(self, name)) is not None:
                 action[name] = value

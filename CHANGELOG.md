@@ -18,6 +18,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 - Add `V2Error` subclasses covering the `APIError`, `NetworkError` and `ValidationError` categories, plus a read-only `retry_after_seconds` property.
 - Support typed callbacks and `on_unknown_event` with `event_mode="typed"`.
 - Add `Markdown`, `TuwenCard`, `Embed`, `Ark`, `Button` and `KeyboardBuilder` message builders accepted directly by message methods or through `.to_dict()`.
+- Support optional `Button.unsupport_tips` for clients that cannot perform a button action.
 - Add `tools/protocol_diff.py` to compare the SDK against QQ official API v2 Markdown snapshots, and add `source`, `since` and `deprecated` fields to `Endpoint`.
 - Add `parse_event()` and immutable high-level event models (`Event`, `GenericEvent`, `ConnectionEvent`, `Notification`, `Interaction` and the message models) for decoding `op=0` envelopes outside the client.
 - Add per-message reply helpers on message models (`reply`, `reply_private`) with `ReplySequencer` and `SentMessage.recall`.

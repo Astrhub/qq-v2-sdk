@@ -14,9 +14,9 @@
 - Call new QQ OpenAPI endpoints with `QQAPI.request()` and pass new fields to supported methods with `extra_body` or `extra_query`.
 - Inline type hints and a `py.typed` marker for type checkers.
 - An immutable `TransportConfig` to tune HTTP connection pooling, concurrency limits, timeouts and an optional HTTP(S) proxy.
-- Build Markdown, templates, image-text cards, Embed, Ark, buttons and keyboards with typed builders accepted directly by message methods or via `.to_dict()`.
+- Use typed builders for Markdown, templates, image-text cards, Embed, Ark, buttons and keyboards. Pass them directly or call `.to_dict()`. Buttons can include a hint for older clients.
 - Send images, audio, video and files by URL, bytes or path with `send_group_media()`, `send_c2c_media()` or `reply(file=...)`. Local files stream in bounded chunks.
-- Optionally reuse upload receipts for the same destination without combining message sends.
+- Compute the checksum once for concurrent uploads of the same file. Optionally reuse upload receipts for the same destination while sending each message separately.
 
 ## Installation
 

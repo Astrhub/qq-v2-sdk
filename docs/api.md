@@ -120,7 +120,7 @@ Pass a builder directly in the corresponding field or call `.to_dict()` for a pl
 - `Markdown(content=None, *, template_id=None, custom_template_id=None, params=None, force_verify_image_resource=None)`: Use native Markdown in group and C2C chats, where QQ has deprecated templates. `content` and the template fields are mutually exclusive. Choose either `template_id` or `custom_template_id`; `params` maps strings to lists of strings.
 - `TuwenCard(title, description, url, pic_url)`: Use for a type 8 image-text card.
 - `Embed(title, *, prompt=None, thumbnail=None, fields=None)` and `Ark(template_id, kv)`: Use Embed and Ark in guild channels and guild direct messages.
-- `Button(label, data, *, type, id=None, style=0, visited_label=None, enter=None, reply=None, permission=None)`: Types 0, 1 and 2 are link, callback and command buttons. `enter=True` applies only to C2C chats.
+- `Button(label, data, *, type, id=None, style=0, visited_label=None, enter=None, reply=None, permission=None, unsupport_tips=None)`: Types 0, 1 and 2 are link, callback and command buttons. `enter=True` applies only to C2C chats. Set `unsupport_tips` to a non-empty message for clients that cannot perform the action. Omit it to leave the field out of the request.
 - `KeyboardBuilder(*, id=None).row(*buttons)`: Chain up to 5 rows of 5 buttons. The default permission type is 2; custom permission dictionaries are accepted. Identity-group permissions apply only to guild subchannels.
 
 ```python
