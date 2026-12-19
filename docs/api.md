@@ -72,6 +72,68 @@ await stream.send(", world")
 await stream.send("!", final=True)
 ```
 
+## Sending media
+
+Use `api.send_group_media()` or `api.send_c2c_media()` to upload and send a file. QQ fetches URLs. The SDK uploads up to 5 MiB of bytes directly and splits larger inputs and local files into parts.
+
+```python
+from qq_v2_sdk import MediaInput
+
+image = MediaInput.from_url("https://example.org/a.png")
+sent = await api.send_group_media(group_openid, image)
+reply = await message.reply(file=MediaInput.from_bytes(data, name="photo.png"))
+```
+
+Pass either text or a file when replying to a group or C2C message, notification or interaction. `reply_private()` also supports files. Only `msg_id` replies reserve a sequence, after upload. Do not mix `msg_id` and `event_id`. Omit both for proactive messages.
+
+`SentMessage.upload` retains the upload receipt and `raw` contains the message response. If the second step fails, inspect `V2Error.upload` and `phase`. Do not repeat an ambiguous write. Low-level calls still return dictionaries; see `MessageResponse` and `FileResponse` in `qq_v2_sdk.responses`.
+
+If a media reference expires while the SDK waits for a reply sequence, an HTTP slot or a token, the send fails with `media_expired`. The phase is `not_sent` before the first attempt or `rejected` after a 401. The SDK keeps the receipt, does not reupload, and does not reuse a reserved sequence.
+
+### Reusing uploaded media
+
+Set `TransportConfig(media_cache_capacity=128)` to cache up to 128 upload receipts on one HTTP transport. The default is off. API views share uploads only for the same bot, environment, scene, destination, type, filename and content. URLs are matched exactly; use a different URL when the resource changes. The SDK shares in-progress checksums for the same path and file version, but does not cache them between calls.
+
+The SDK counts `ttl` in seconds from the successful upload, not from when a waiting caller resumes. Zero means no time limit, but the least recently used entry can still be evicted. Only concurrent uploads are combined, never sends. Cancelling one caller leaves the others running; cancelling the last stops the upload. Failed uploads immediately release their slots and are not cached. Closing the transport clears the cache.
+
+## Presigned uploads
+
+Use `MediaInput.from_path()` for local files and `MediaInput.from_bytes()` for bytes. `begin_upload()` uses the basename for a `Path` and `upload` for bytes unless you pass `name` explicitly. A `MediaInput` supplies its own name. Keep the file unchanged throughout the upload. The SDK reads and hashes up to 256 KiB at a time in worker threads. Files must contain 1 to 200,000,000 bytes.
+
+Each transport admits up to `max_pending` local preparations, including queued callers. Further requests fail with `media_busy` before any file access. Preparations and presigned PUTs have separate concurrency limits, both set by `upload_concurrency`.
+
+Choose either `upload_all()` or manual `put_part()` and `finish_part()` calls. Call `complete()` only after every part is confirmed. A failed or cancelled batch closes the handle without merging.
+
+```python
+from qq_v2_sdk import MediaInput
+
+file = MediaInput.from_path("report.pdf", kind="file")
+async with await api.begin_upload("group", group_openid, file) as upload:
+    await upload.upload_all()
+    receipt = await upload.complete()
+```
+
+## Message builders
+
+Pass a builder directly in the corresponding field or call `.to_dict()` for a plain dictionary; dictionaries remain supported. Invalid fields raise `ValidationError('invalid_message', ...)`.
+
+- `Markdown(content=None, *, template_id=None, custom_template_id=None, params=None, force_verify_image_resource=None)`: Use native Markdown in group and C2C chats, where QQ has deprecated templates. `content` and the template fields are mutually exclusive. Choose either `template_id` or `custom_template_id`; `params` maps strings to lists of strings.
+- `TuwenCard(title, description, url, pic_url)`: Use for a type 8 image-text card.
+- `Embed(title, *, prompt=None, thumbnail=None, fields=None)` and `Ark(template_id, kv)`: Use Embed and Ark in guild channels and guild direct messages.
+- `Button(label, data, *, type, id=None, style=0, visited_label=None, enter=None, reply=None, permission=None, unsupport_tips=None)`: Types 0, 1 and 2 are link, callback and command buttons. `enter=True` applies only to C2C chats. Set `unsupport_tips` to a non-empty message for clients that cannot perform the action. Omit it to leave the field out of the request.
+- `KeyboardBuilder(*, id=None).row(*buttons)`: Chain up to 5 rows of 5 buttons. The default permission type is 2; custom permission dictionaries are accepted. Identity-group permissions apply only to guild subchannels.
+
+```python
+from qq_v2_sdk import Button, KeyboardBuilder, Markdown
+
+await api.post_group_message(
+    group_openid,
+    msg_type=2,
+    markdown=Markdown("..."),
+    keyboard=KeyboardBuilder().row(Button("Next", "/next", type=2)),
+)
+```
+
 ## Webhook server
 
 ```python
@@ -136,6 +198,8 @@ A custom `session_factory` and a `ws_session` you pass in configure their proxy 
 | `max_pending` | 32 | `HTTPTransport.request()` calls waiting or in progress; at least `max_concurrency`. |
 | `gateway_queue_size` | 64 | Positive integer; Dispatch events per WebSocket shard that can wait to be processed, excluding the event currently being received. |
 | `webhook_max_concurrency` | 16 | In-flight tasks and HTTP callback requests handled by the Webhook, each limited to this many at a time. |
+| `upload_concurrency` | 3 | Separate per-instance caps for local file preparation and presigned PUT requests; each `upload_all()` task further limits concurrency to the smaller of this value and the server's `upload_config.concurrency` (default 1). |
+| `media_cache_capacity` | 0 | Maximum cached upload receipts. Zero disables caching and sharing. `max_pending` bounds distinct in-flight uploads when enabled. |
 | `body_timeout` | 5.0 | Seconds allowed for reading an inbound Webhook request body. |
 | `handler_timeout` | 5.0 | Seconds allowed for the shared Webhook receive task; retries do not extend it. |
 

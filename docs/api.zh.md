@@ -72,6 +72,68 @@ await stream.send("，世界")
 await stream.send("！", final=True)
 ```
 
+## 发送媒体
+
+使用 `api.send_group_media()` 或 `api.send_c2c_media()` 上传并发送文件。QQ 负责下载 URL 指向的资源。SDK 直接上传不超过 5 MiB 的字节数据，较大的字节数据和本地文件使用分片上传。
+
+```python
+from qq_v2_sdk import MediaInput
+
+image = MediaInput.from_url("https://example.org/a.png")
+sent = await api.send_group_media(group_openid, image)
+reply = await message.reply(file=MediaInput.from_bytes(data, name="photo.png"))
+```
+
+回复群聊和单聊的消息、通知或互动时，文本与文件二选一。`reply_private()` 也支持文件。只有按 `msg_id` 回复时，SDK 才在上传成功后预留序号。`msg_id` 和 `event_id` 不能同时传入，主动发送时两者都不传。
+
+`SentMessage.upload` 保留上传回执，`raw` 保留消息发送回执。第二步失败时，可以查看 `V2Error.upload` 和 `phase`，结果未知时不要重发。底层接口仍返回字典，类型标注见 `qq_v2_sdk.responses` 中的 `MessageResponse` 和 `FileResponse`。
+
+如果回执在等待回复序号、HTTP 并发名额或令牌时过期，SDK 会报 `media_expired`。首次发送前的阶段为 `not_sent`，收到 401 后为 `rejected`。SDK 会保留上传回执，不自动重新上传，也不复用已经预留的序号。
+
+### 复用已上传的媒体
+
+设置 `TransportConfig(media_cache_capacity=128)` 后，同一个 HTTP 传输实例最多缓存 128 条上传回执，默认不启用。只有机器人、环境、场景、目标、媒体类型、文件名和内容都相同时，多个 API 视图才会复用上传结果。URL 按完整地址匹配，资源变化时请更换地址。同一路径、同一版本的文件可以共享正在计算的摘要，计算完成后不保留摘要缓存。
+
+SDK 从上传成功时开始计算 `ttl`（秒），等待调用方恢复执行不会延长有效期。`0` 表示没有时间限制，容量满时仍会淘汰最久未使用的回执。并发请求只合并上传，每条消息单独发送。取消一个等待者不会影响其他调用方，最后一个等待者取消后才停止上传。上传失败时立即释放名额，不缓存失败结果。关闭传输实例时清空缓存。
+
+## 预签名上传
+
+本地文件用 `MediaInput.from_path()`，字节数据用 `MediaInput.from_bytes()`。调用 `begin_upload()` 时，`Path` 默认使用原文件名，字节数据默认使用 `upload`。显式传入 `name` 时使用指定的名称。传入 `MediaInput` 时使用它自带的名称。上传期间请保持文件不变。SDK 在线程中分块读取文件并计算校验值，每次最多读取 256 KiB。文件大小须为 1 至 200,000,000 字节。
+
+每个传输实例最多接纳 `max_pending` 个正在准备或排队等待的调用。超过上限时，SDK 会在访问文件前返回 `media_busy`。文件准备和预签名 PUT 分别限制并发数，两者都使用 `upload_concurrency` 设置的上限。
+
+可以调用 `upload_all()`，也可以逐片调用 `put_part()` 和 `finish_part()`。全部分片确认后，再调用 `complete()` 合并。批量上传失败或取消时，SDK 会关闭上传句柄，不会合并分片。
+
+```python
+from qq_v2_sdk import MediaInput
+
+file = MediaInput.from_path("report.pdf", kind="file")
+async with await api.begin_upload("group", group_openid, file) as upload:
+    await upload.upload_all()
+    receipt = await upload.complete()
+```
+
+## 消息构造器
+
+对应字段可以直接传入构造器，也可以调用 `.to_dict()` 取得普通字典；字典仍然可用。字段不合法时抛出 `ValidationError('invalid_message', ...)`。
+
+- `Markdown(content=None, *, template_id=None, custom_template_id=None, params=None, force_verify_image_resource=None)`：群聊和单聊优先使用原生 Markdown，QQ 已废弃模板。`content` 与模板字段互斥，`template_id` 和 `custom_template_id` 二选一，`params` 映射字符串到字符串列表。
+- `TuwenCard(title, description, url, pic_url)`：用于类型 8 的图文卡片。
+- `Embed(title, *, prompt=None, thumbnail=None, fields=None)` 和 `Ark(template_id, kv)`：在频道和频道私信中使用 Embed 和 Ark。
+- `Button(label, data, *, type, id=None, style=0, visited_label=None, enter=None, reply=None, permission=None, unsupport_tips=None)`：类型 0、1、2 分别为跳转、回调和指令按钮。`enter=True` 仅适用于单聊。可以用非空字符串 `unsupport_tips` 设置旧版客户端不支持该操作时的提示。省略时，SDK 不发送这个字段。
+- `KeyboardBuilder(*, id=None).row(*buttons)`：链式添加行，最多 5 行、每行 5 个按钮。默认权限类型为 2，支持自定义权限字典。身份组权限仅适用于子频道。
+
+```python
+from qq_v2_sdk import Button, KeyboardBuilder, Markdown
+
+await api.post_group_message(
+    group_openid,
+    msg_type=2,
+    markdown=Markdown("..."),
+    keyboard=KeyboardBuilder().row(Button("Next", "/next", type=2)),
+)
+```
+
 ## Webhook 服务
 
 ```python
@@ -196,6 +258,8 @@ print(result.data, result.status, result.trace_id)
 | `max_pending` | 32 | 排队中与进行中的 `HTTPTransport.request()` 请求总数，至少为 `max_concurrency`。 |
 | `gateway_queue_size` | 64 | 正整数，每个 WebSocket 分片可等待处理的 Dispatch 数，不含正在接收的那条。 |
 | `webhook_max_concurrency` | 16 | Webhook 同时处理的 HTTP 回调数和独立在途任务数，两者分别受此上限限制。 |
+| `upload_concurrency` | 3 | 每个实例的文件准备和预签名 PUT 各自的并发上限；每个 `upload_all()` 任务再取该值与服务端 `upload_config.concurrency`（默认 1）的较小值。 |
+| `media_cache_capacity` | 0 | 上传回执缓存条数。设为 0 时不缓存也不合并上传。启用后，同时上传的不同资源数受 `max_pending` 限制。 |
 | `body_timeout` | 5.0 | 读取 Webhook 入站请求体的超时秒数。 |
 | `handler_timeout` | 5.0 | 共享 Webhook 接收任务的超时秒数，重试不会延长这个时间。 |
 

@@ -7,6 +7,9 @@
 ### 新增
 
 - 新增 `Client.setup_hook()`、`Client.start_webhook()` 和 `Client.run_webhook()`，用于运行内置 Webhook 服务。
+- 新增 `MediaInput` 来源和 `QQAPI.begin_upload()`，支持用 `upload_all()` 并发分片预签名上传，并新增 `TransportConfig.upload_concurrency`（默认 3）。
+- 支持先上传再发送媒体，发送失败时保留上传回执。
+- 新增可选的有界媒体缓存，合并相同资源的并发上传并遵守 QQ 返回的有效期。
 - 新增独立事件监听 `Client.listen()`、`add_listener()`、`remove_listener()` 和 `wait_for()`。
 - 新增 `TransportConfig.gateway_queue_size` 和每个 WebSocket 分片的独立分发队列，队列满时报 `gateway_queue_full`。
 - 新增 `QQAPI.request()`，用于调用未内置方法的 QQ 接口；消息发送方法接受 `extra_body`、`get_group_announces` 接受 `extra_query` 扩展关键字。
@@ -14,6 +17,8 @@
 - 新增 `V2Error` 子类，覆盖 `APIError`、`NetworkError` 和 `ValidationError` 三大分类，并新增只读属性 `retry_after_seconds`。
 - 设置 `event_mode="typed"` 后，可使用类型化回调和 `on_unknown_event`。
 - 新增不可变的 `TransportConfig`，用于配置 HTTP 连接池、并发上限和超时；`Client`、`HTTPTransport` 和 `Webhook` 可以通过 `transport_config` 传入。其可选字段 `proxy` 让 SDK 自建的 Token、OpenAPI、WebSocket 和预签名上传连接经由 HTTP(S) 代理。
+- 新增 `Markdown`、`TuwenCard`、`Embed`、`Ark`、`Button` 和 `KeyboardBuilder` 消息构造器，消息方法可直接传入或通过 `.to_dict()` 转为字典。
+- 新增可选的 `Button.unsupport_tips`，用于提示旧版客户端不支持按钮操作。
 - 新增 `tools/protocol_diff.py`，用于比较 SDK 与 QQ 官方 API v2 Markdown 快照；`Endpoint` 新增 `source`、`since` 和 `deprecated` 字段。
 - 新增 `parse_event()` 和不可变的高层事件模型（`Event`、`GenericEvent`、`ConnectionEvent`、`Notification`、`Interaction` 及各类消息），用于在客户端之外解析 `op=0` 事件信封。
 - 消息模型新增回复方法（`reply`、`reply_private`），配合 `ReplySequencer` 和 `SentMessage.recall` 使用。
@@ -22,6 +27,9 @@
 
 ### 修复
 
+- 保留显式指定的上传文件名，发送前拦截已经过期的媒体回执。
+- 限制本地文件准备的并发数，同一文件版本的并发请求共享摘要计算。
+- 共享上传结束时立即释放名额，回执有效期从上传成功时开始计算。
 - 为订阅缺口通知预留独立容量，新增 `Client.has_listener()` 查询监听器状态。
 - 允许事件回调创建的后台任务使用 `wait_for()`。
 - 防止尚未结束的 READY 回调恢复失效会话，保留与回调异常同时到达的终止性网关关闭码。

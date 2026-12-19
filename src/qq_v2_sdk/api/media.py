@@ -2,19 +2,22 @@
 
 import asyncio
 import base64
-import hashlib
 import math
+from pathlib import Path
 from typing import TypeVar
 from uuid import uuid4
 
+from .._upload import UploadPart, UploadSource
 from ..errors import APIError, V2Error, ValidationError
 from ..identifiers import child_operation_id, text_id
 from ..media_types import (
     MAX_DIRECT_FILE_BYTES,
+    FilePart,
     MediaInput,
     _DirectFileBody,
     media_url,
 )
+from ..responses import FileResponse
 from ..transport.http import HTTPTransport
 from .messages import fields, segment
 
@@ -53,6 +56,12 @@ def _invalid_upload_response(parent_id: str, exc: ValidationError) -> APIError:
     )
 
 
+async def _prepare_source(http: HTTPTransport, value: object) -> UploadSource:
+    """Check transport state before admitting local file work."""
+    http.check()
+    return await http._preparations.prepare(value)
+
+
 class NativeUploadHandle:
     """Manage a multipart upload from the first PUT through the final merge.
 
@@ -67,6 +76,8 @@ class NativeUploadHandle:
         file: MediaInput,
         parent_id: str,
         response: dict,
+        *,
+        source: UploadSource | None = None,
     ) -> None:
         """Validate the server's part list against the local file size."""
         self.view, self.scene, self.target = view, scene, target
@@ -75,10 +86,20 @@ class NativeUploadHandle:
             self.upload_id = text_id(response.get("upload_id"))
         except ValidationError as exc:
             raise _invalid_upload_response(self.parent_id, exc) from None
+        self._source = source
+        if source is not None:
+            self._size = source.size
+        elif isinstance(file.value, bytes):
+            self._size = len(file.value)
+        else:
+            raise ValidationError(
+                "invalid_media_input", "A local upload source is required."
+            )
         block = response.get("block_size")
         if (
             not isinstance(block, str)
             or not block.isdecimal()
+            or len(block) > 9
             or not 1 <= int(block) <= 200_000_000
         ):
             raise APIError(
@@ -89,7 +110,7 @@ class NativeUploadHandle:
             )
         self.block = int(block)
         parts = response.get("parts")
-        count = math.ceil(len(file.value) / self.block)
+        count = math.ceil(self._size / self.block)
         if not isinstance(parts, list) or not 1 <= count <= 1024 or len(parts) != count:
             raise APIError(
                 "invalid_upload_response",
@@ -106,7 +127,7 @@ class NativeUploadHandle:
                 status=502,
             )
         for position, part in enumerate(parts):
-            actual = min(self.block, len(file.value) - position * self.block)
+            actual = min(self.block, self._size - position * self.block)
             if (
                 not isinstance(part, dict)
                 or type(part.get("index")) is not int
@@ -125,11 +146,27 @@ class NativeUploadHandle:
                 raise _invalid_upload_response(self.parent_id, exc) from None
         self.parts = tuple(part["presigned_url"] for part in parts)
         self.index_base = base
+        config = response.get("upload_config", {})
+        if not isinstance(config, dict) or (
+            type(config.get("concurrency", 1)) is not int
+            or config.get("concurrency", 1) <= 0
+        ):
+            raise APIError(
+                "invalid_upload_response",
+                "QQ returned an invalid upload concurrency.",
+                phase="result_unknown",
+                status=502,
+            )
+        self.concurrency = min(
+            config.get("concurrency", 1),
+            self.view.http.transport_config.upload_concurrency,
+        )
         self.put_done, self.finish_done = set(), set()
+        self._checksums: dict[int, str] = {}
         self._lock = asyncio.Lock()
         self.closed = False
 
-    def _part(self, index):
+    def _check_part(self, index) -> None:
         self.view.http.check()
         if self.closed:
             raise ValidationError("invalid_part_state", "The upload task is closed.")
@@ -141,8 +178,42 @@ class NativeUploadHandle:
             raise ValidationError(
                 "invalid_part_index", "Use a server-issued upload part index."
             )
-        start = (index - self.index_base) * self.block
-        return memoryview(self.file.value)[start : start + self.block]
+
+    def _offset_size(self, index: int) -> tuple[int, int]:
+        position = index - self.index_base
+        offset = position * self.block
+        return offset, min(self.block, self._size - offset)
+
+    async def _put(self, index: int) -> None:
+        self._check_part(index)
+        if index in self.put_done:
+            raise V2Error(
+                "operation_already_attempted", "This part was already uploaded."
+            )
+        file = self.file
+        if file is None:
+            raise ValidationError("invalid_part_state", "The upload task is closed.")
+        if self._source is None:
+            self._source = await _prepare_source(self.view.http, file.value)
+        offset, size = self._offset_size(index)
+        part = UploadPart(self._source, offset, size)
+        payload = FilePart(part, file.name, "application/octet-stream").payload()
+        try:
+            await self.view.http._put_upload_part(
+                self.parts[index - self.index_base], payload
+            )
+            if part.sent != size:
+                raise APIError(
+                    "upload_failed",
+                    "Part upload size mismatch.",
+                    phase="result_unknown",
+                    status=502,
+                )
+            self.put_done.add(index)
+            self._checksums[index] = part.digest.hexdigest()
+        except BaseException:
+            self.close()
+            raise
 
     async def put_part(self, index: int) -> None:
         """Upload one part to its presigned URL.
@@ -150,53 +221,80 @@ class NativeUploadHandle:
         The PUT sends no QQ credentials or cookies and does not follow redirects.
         """
         async with self._lock:
-            data = self._part(index)
-            if index in self.put_done:
-                raise V2Error(
-                    "operation_already_attempted", "This part was already uploaded."
-                )
-            url = self.parts[index - self.index_base]
-            try:
-                await self.view.http._put_upload_part(url, data)
-                self.put_done.add(index)
-            except BaseException:
-                self.close()
-                raise
+            await self._put(index)
+
+    async def _finish(self, index: int) -> None:
+        self._check_part(index)
+        if index not in self.put_done or index in self.finish_done:
+            raise ValidationError(
+                "invalid_part_state", "A part must be PUT once before confirmation."
+            )
+        checksum = self._checksums[index]
+        _, size = self._offset_size(index)
+        try:
+            method = (
+                self.view.post_group_upload_part_finish
+                if self.scene == "group"
+                else self.view.post_c2c_upload_part_finish
+            )
+            await method(
+                self.target,
+                self.upload_id,
+                index,
+                str(size),
+                checksum,
+                operation_id=child_operation_id(self.parent_id, f"finish:{index}"),
+            )
+            self.finish_done.add(index)
+        except BaseException:
+            self.close()
+            raise
 
     async def finish_part(self, index: int) -> None:
         """Confirm a successful PUT with its original index, size and MD5 checksum."""
         async with self._lock:
-            data = self._part(index)
-            if index not in self.put_done or index in self.finish_done:
+            await self._finish(index)
+
+    async def upload_all(self) -> None:
+        """Upload and confirm every part with bounded concurrency."""
+        async with self._lock:
+            if self.closed:
                 raise ValidationError(
-                    "invalid_part_state", "A part must be PUT once before confirmation."
+                    "invalid_part_state", "The upload task is closed."
                 )
+            if self.put_done:
+                raise ValidationError(
+                    "invalid_part_state", "The upload task has already started."
+                )
+            iterator = iter(range(self.index_base, self.index_base + len(self.parts)))
+            workers = min(len(self.parts), self.concurrency)
+
+            async def run() -> None:
+                for position in iterator:
+                    await self._put(position)
+                    await self._finish(position)
+
+            tasks = [asyncio.create_task(run()) for _ in range(workers)]
             try:
-                method = (
-                    self.view.post_group_upload_part_finish
-                    if self.scene == "group"
-                    else self.view.post_c2c_upload_part_finish
-                )
-                await method(
-                    self.target,
-                    self.upload_id,
-                    index,
-                    str(len(data)),
-                    hashlib.md5(data).hexdigest(),
-                    operation_id=child_operation_id(self.parent_id, f"finish:{index}"),
-                )
-                self.finish_done.add(index)
+                await asyncio.gather(*tasks)
             except BaseException:
                 self.close()
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
                 raise
 
-    async def complete(self, *, srv_send_msg: bool = False) -> dict:
+    async def complete(self, *, srv_send_msg: bool = False) -> FileResponse:
         """Merge all confirmed parts and close the handle even if the request fails.
 
         Set `srv_send_msg` to ask QQ to send the file immediately.
         """
         async with self._lock:
-            if self.closed or len(self.finish_done) != len(self.parts):
+            if (
+                self.closed
+                or self.file is None
+                or len(self.finish_done) != len(self.parts)
+            ):
                 raise ValidationError(
                     "invalid_part_state",
                     "All parts must be PUT and confirmed before merge.",
@@ -223,6 +321,8 @@ class NativeUploadHandle:
         """Release the file contents and presigned URLs."""
         self.closed = True
         self.file = None
+        self._source = None
+        self._checksums.clear()
         self.parts = ()
 
     async def __aenter__(self: _UploadT) -> _UploadT:
@@ -314,7 +414,7 @@ class NativeMediaMixin:
         upload_id: str | None = None,
         file_data: bytes | None = None,
         operation_id: str | None = None,
-    ) -> dict:
+    ) -> FileResponse:
         """Upload group media using exactly one of `url`, `upload_id` or `file_data`.
 
         Set `srv_send_msg` only if QQ should send the file immediately.
@@ -342,7 +442,7 @@ class NativeMediaMixin:
         upload_id: str | None = None,
         file_data: bytes | None = None,
         operation_id: str | None = None,
-    ) -> dict:
+    ) -> FileResponse:
         """Upload C2C media using exactly one of `url`, `upload_id` or `file_data`.
 
         Set `srv_send_msg` only if QQ should send the file immediately.
@@ -558,29 +658,57 @@ class NativeMediaMixin:
         self,
         scene: str,
         target: str,
-        file: bytes,
+        file: bytes | Path | MediaInput,
         *,
         kind: str = "image",
-        name: str = "upload",
+        name: str | None = None,
         operation_id: str | None = None,
     ) -> NativeUploadHandle:
-        """Prepare an in-memory upload for a group or C2C chat.
+        """Prepare a local upload for a group or C2C chat.
 
         Args:
             scene: Use `group` for a group OpenID or `c2c` for a user OpenID.
-            file: Supply up to 200,000,000 bytes, not a path or URL.
+            file: Supply bytes, a local `Path`, or a non-URL `MediaInput`.
             kind: Choose `image`, `video`, `record` or `file`.
+            name: Default to the path basename or `upload` for bytes.
             operation_id: Derive related IDs for preparation, confirmation and merge.
 
         Returns:
             An upload handle that must be closed or used with `async with`.
         """
-        if scene not in {"group", "c2c"} or not isinstance(file, bytes):
-            raise ValidationError(
-                "invalid_media_input", "Use group or c2c and supply bytes."
+        if scene not in {"group", "c2c"}:
+            raise ValidationError("invalid_media_input", "Use group or c2c.")
+        text_id(target)
+        self.http.check()
+        if isinstance(file, MediaInput):
+            media = file.validate()
+            if not isinstance(media.value, (bytes, Path)):
+                raise ValidationError(
+                    "invalid_media_input",
+                    "Supply bytes or a Path for upload preparation.",
+                )
+        elif isinstance(file, bytes):
+            media = MediaInput.from_bytes(
+                file, kind=kind, name="upload" if name is None else name
             )
-        media = MediaInput(kind, file, name).validate()
+        elif isinstance(file, Path):
+            media = MediaInput.from_path(file, kind=kind, name=name)
+        else:
+            raise ValidationError(
+                "invalid_media_input", "Supply bytes, a Path, or a local MediaInput."
+            )
         parent = self._operation_id(operation_id) or uuid4().hex
+        source = await _prepare_source(self.http, media.value)
+        return await self._begin_prepared(scene, target, media, parent, source)
+
+    async def _begin_prepared(
+        self,
+        scene: str,
+        target: str,
+        media: MediaInput,
+        parent: str,
+        source: UploadSource,
+    ) -> NativeUploadHandle:
         prepare = (
             self.post_group_upload_prepare
             if scene == "group"
@@ -588,12 +716,14 @@ class NativeMediaMixin:
         )
         response = await prepare(
             target,
-            FILE_TYPES[kind],
-            str(len(file)),
-            name,
-            hashlib.md5(file).hexdigest(),
-            hashlib.sha1(file).hexdigest(),
-            hashlib.md5(memoryview(file)[:10002432]).hexdigest(),
+            FILE_TYPES[media.kind],
+            str(source.size),
+            media.name,
+            source.md5,
+            source.sha1,
+            source.md5_10m,
             operation_id=child_operation_id(parent, "prepare"),
         )
-        return NativeUploadHandle(self, scene, target, media, parent, response)
+        return NativeUploadHandle(
+            self, scene, target, media, parent, response, source=source
+        )

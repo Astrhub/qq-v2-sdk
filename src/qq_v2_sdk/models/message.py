@@ -4,6 +4,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from ..media_types import MediaInput
 from .base import Event
 from .sent import SentMessage, send_text
 from .stream import ContentType, InputMode, StreamReply
@@ -53,8 +54,9 @@ class GroupMessage(Message):
 
     async def reply(
         self,
-        content: str,
+        content: str | None = None,
         *,
+        file: MediaInput | None = None,
         msg_seq: int | None = None,
         operation_id: str | None = None,
     ) -> SentMessage:
@@ -67,13 +69,15 @@ class GroupMessage(Message):
             msg_id=self.id,
             msg_seq=msg_seq,
             operation_id=operation_id,
+            file=file,
         )
 
     async def reply_private(
         self,
         user_openid: str,
-        content: str,
+        content: str | None = None,
         *,
+        file: MediaInput | None = None,
         msg_seq: int | None = None,
         operation_id: str | None = None,
     ) -> SentMessage:
@@ -86,6 +90,7 @@ class GroupMessage(Message):
             msg_id=self.id,
             msg_seq=msg_seq,
             operation_id=operation_id,
+            file=file,
         )
 
 
@@ -95,8 +100,9 @@ class C2CMessage(Message):
 
     async def reply(
         self,
-        content: str,
+        content: str | None = None,
         *,
+        file: MediaInput | None = None,
         msg_seq: int | None = None,
         operation_id: str | None = None,
     ) -> SentMessage:
@@ -109,6 +115,7 @@ class C2CMessage(Message):
             msg_id=self.id,
             msg_seq=msg_seq,
             operation_id=operation_id,
+            file=file,
         )
 
     async def reply_stream(

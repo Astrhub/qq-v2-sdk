@@ -7,6 +7,9 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 ### Added
 
 - Add `Client.setup_hook()`, `Client.start_webhook()` and `Client.run_webhook()` for running the built-in webhook server.
+- Add `MediaInput` sources and `QQAPI.begin_upload()` with `upload_all()` for concurrent presigned chunk uploads, plus `TransportConfig.upload_concurrency` (default 3).
+- Send media in two steps and keep the upload receipt if the message write fails.
+- Add an opt-in, bounded media cache that shares concurrent uploads and respects QQ expiry times.
 - Add independent event listeners with `Client.listen()`, `add_listener()`, `remove_listener()` and `wait_for()`.
 - Add `TransportConfig.gateway_queue_size` and a per-shard WebSocket dispatch queue that fails with `gateway_queue_full` when full.
 - Add `QQAPI.request()` for QQ endpoints without a typed method, and keyword extensions `extra_body` on message methods and `extra_query` on `get_group_announces`.
@@ -14,6 +17,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 - Add `Client` raw event hook `on_raw_event` for every `op=0` dispatch before event-specific handlers, and `Intents.from_raw()` for explicit 32-bit masks, with subtraction to remove subscription bits.
 - Add `V2Error` subclasses covering the `APIError`, `NetworkError` and `ValidationError` categories, plus a read-only `retry_after_seconds` property.
 - Support typed callbacks and `on_unknown_event` with `event_mode="typed"`.
+- Add `Markdown`, `TuwenCard`, `Embed`, `Ark`, `Button` and `KeyboardBuilder` message builders accepted directly by message methods or through `.to_dict()`.
+- Support optional `Button.unsupport_tips` for clients that cannot perform a button action.
 - Add `tools/protocol_diff.py` to compare the SDK against QQ official API v2 Markdown snapshots, and add `source`, `since` and `deprecated` fields to `Endpoint`.
 - Add `parse_event()` and immutable high-level event models (`Event`, `GenericEvent`, `ConnectionEvent`, `Notification`, `Interaction` and the message models) for decoding `op=0` envelopes outside the client.
 - Add per-message reply helpers on message models (`reply`, `reply_private`) with `ReplySequencer` and `SentMessage.recall`.
@@ -22,6 +27,9 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ### Fixed
 
+- Preserve explicit upload names and stop media sends when the reference expires before dispatch.
+- Bound local file preparation and share concurrent checksum work for the same file version.
+- Release shared upload slots on completion and count receipt lifetimes from upload success.
 - Reserve separate capacity for subscription gap reports and expose `Client.has_listener()`.
 - Allow background tasks started by event handlers to use `wait_for()`.
 - Prevent late READY callbacks from restoring invalidated sessions and preserve fatal gateway close codes.

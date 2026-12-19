@@ -1,0 +1,77 @@
+import pytest
+from aiohttp import web
+from test_transport_http import MappedSession, upstream
+
+from qq_v2_sdk import (
+    Ark,
+    Button,
+    Client,
+    Embed,
+    KeyboardBuilder,
+    Markdown,
+    TuwenCard,
+    ValidationError,
+)
+
+
+async def test_message_builders_use_scene_fields():
+    received = []
+
+    async def serve(request):
+        if request.path == "/app/getAppAccessToken":
+            return web.json_response({"access_token": "fixture", "expires_in": 7200})
+        received.append(await request.json())
+        return web.json_response({"id": "sent"})
+
+    async with upstream(serve) as base:
+        client = Client("app", "fixture-secret")
+        client.http._factory = lambda: MappedSession(base)
+        async with client:
+            api = client.api
+            keys = KeyboardBuilder().row(
+                Button("Go", "/go", type=2),
+                Button("More", "info", type=1, unsupport_tips="Please update QQ"),
+            )
+            await api.post_group_message("g", 2, markdown=Markdown("hi"), keyboard=keys)
+            card = TuwenCard("Title", "Text", "https://qq.com", "https://qq.com/p")
+            await api.post_c2c_message("u", 8, card=card)
+            await api.post_message("c", embed=Embed("Title", fields=["one"]))
+            await api.post_dms("d", ark=Ark(24, {"#TITLE#": "Hi"}))
+            raw = {"content": "ok", "future": {"field": 1}}
+            await api.post_group_message("g", 2, markdown=raw)
+            with pytest.raises(ValidationError):
+                await api.post_group_message("g", embed=Embed("Title"))
+            keys = KeyboardBuilder().row(Button("Go", "/go", type=2, enter=True))
+            with pytest.raises(ValidationError):
+                await api.post_group_message(
+                    "g", 2, markdown=Markdown("hi"), keyboard=keys
+                )
+
+    group, c2c, channel, dm, extended = received
+    assert group["markdown"] == {"content": "hi"}
+    button, more = group["keyboard"]["content"]["rows"][0]["buttons"]
+    assert more["action"]["unsupport_tips"] == "Please update QQ"
+    assert button["action"] == {"type": 2, "data": "/go", "permission": {"type": 2}}
+    assert c2c["card"]["type"] == "tuwen"
+    assert channel["embed"]["fields"] == [{"name": "one"}]
+    assert dm["ark"]["kv"] == [{"key": "#TITLE#", "value": "Hi"}]
+    assert extended["markdown"] == raw
+
+
+def test_template_parameters_and_keyboard_limits():
+    md = Markdown(template_id=1, params={"k": ["a", "b"]})
+    assert md.to_dict()["params"] == [{"key": "k", "values": ["a", "b"]}]
+    with pytest.raises(ValidationError):
+        Markdown("hi", template_id=1).to_dict()
+    with pytest.raises(ValidationError):
+        Button("Go", "data", type=1, unsupport_tips="").to_dict()
+    button = Button("Go", "data", type=1, id="go")
+    with pytest.raises(ValidationError):
+        KeyboardBuilder().row(button).row(button).to_dict()
+    with pytest.raises(ValidationError):
+        KeyboardBuilder().row(*([button] * 6))
+    keys = KeyboardBuilder()
+    for _ in range(5):
+        keys.row(Button("Go", "data", type=1))
+    with pytest.raises(ValidationError):
+        keys.row(button)

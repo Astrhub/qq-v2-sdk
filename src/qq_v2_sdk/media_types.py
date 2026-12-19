@@ -2,6 +2,7 @@
 
 import inspect
 from dataclasses import dataclass, field
+from pathlib import Path
 from urllib.parse import urlsplit
 
 from .errors import ValidationError
@@ -22,6 +23,36 @@ class MediaInput:
     name: str = "upload"
     allow_file_fallback: bool = field(default=True, kw_only=True)
 
+    @classmethod
+    def from_path(
+        cls, path: str | Path, *, kind: str = "image", name: str | None = None
+    ) -> "MediaInput":
+        """Create a media input backed by a local file path."""
+        if not isinstance(path, (str, Path)) or (isinstance(path, str) and not path):
+            raise ValidationError(
+                "invalid_media_input", "Media path must be a non-empty string or Path."
+            )
+        resolved = Path(path)
+        return cls(
+            kind=kind, value=resolved, name=resolved.name if name is None else name
+        ).validate()
+
+    @classmethod
+    def from_bytes(
+        cls, data: bytes, *, kind: str = "image", name: str = "upload"
+    ) -> "MediaInput":
+        """Create a media input backed by raw bytes."""
+        if not isinstance(data, bytes):
+            raise ValidationError("invalid_media_input", "Media data must be bytes.")
+        return cls(kind=kind, value=data, name=name).validate()
+
+    @classmethod
+    def from_url(
+        cls, url: str, *, kind: str = "image", name: str = "upload"
+    ) -> "MediaInput":
+        """Create a media input backed by a validated URL."""
+        return cls(kind=kind, value=media_url(url), name=name).validate()
+
     def validate(self):
         """Check the media kind, source and file name without reading the stream."""
         if (
@@ -33,7 +64,9 @@ class MediaInput:
                 "invalid_media_input",
                 "Unsupported media kind or local file fallback policy.",
             )
-        if isinstance(self.value, str):
+        if isinstance(self.value, Path):
+            valid = bool(str(self.value))
+        elif isinstance(self.value, str):
             valid = bool(self.value) and len(self.value) <= 12 * 1024 * 1024
         elif isinstance(self.value, (bytes, bytearray, memoryview)):
             valid = 0 < len(self.value) <= 200_000_000
