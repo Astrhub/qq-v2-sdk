@@ -10,7 +10,7 @@ from aiohttp import web
 from qq_v2_sdk import QQAPI, V2Error
 from qq_v2_sdk.protocol import RequestSpec
 from qq_v2_sdk.transport.config import TransportConfig
-from qq_v2_sdk.transport.http import HTTPTransport
+from qq_v2_sdk.transport.http import HTTPTransport, retry_delay
 
 
 class MappedSession:
@@ -66,6 +66,14 @@ async def upstream(handler):
 
 def spec(config, method="GET", path="/items", **kwargs):
     return RequestSpec(config["identity"].robot.environment, method, path, **kwargs)
+
+
+def test_retry_delay_limits_explicit_and_default_delays():
+    assert retry_delay(None, 4) == 4
+    assert retry_delay(None, 5) is None
+    assert retry_delay("bad", 5) is None
+    assert retry_delay("5", 5) == 5
+    assert retry_delay("Thu, 01 Jan 1970 00:00:06 GMT", 0, wall=lambda: 0) is None
 
 
 async def test_real_http_query_multipart_empty_array_and_errors(config):

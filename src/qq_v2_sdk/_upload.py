@@ -238,6 +238,11 @@ class UploadPart:
         self.digest = hashlib.md5()
         self.sent = 0
 
+    @property
+    def closed(self) -> bool:
+        """Report whether the part reader has shut down."""
+        return self._pool.closed
+
     def _next_chunk(self, _stop: threading.Event) -> bytes:
         data = self.reader.read(self.offset + self.sent, self.size - self.sent)
         self.digest.update(data)

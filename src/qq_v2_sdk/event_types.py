@@ -65,9 +65,7 @@ class GuildMember(TypedDict, total=False):
     user: User
 
 
-class Message(TypedDict, total=False):
-    """Represent message content, references to participants and attachments."""
-
+class _MessageFields(TypedDict, total=False):
     id: str
     author: User
     content: str
@@ -78,17 +76,29 @@ class Message(TypedDict, total=False):
     union_group_openid: str
     member: GuildMember
     attachments: list[dict[str, object]]
+
+
+class _Mentions(TypedDict, total=False):
     mentions: list[User]
+
+
+class _GroupMentions(TypedDict, total=False):
+    mentions: list[GroupMentionsUser]
+
+
+class _MessageDetails(TypedDict, total=False):
     message_type: int
     message_scene: dict[str, object]
     msg_elements: list[dict[str, object]]
     seq: int
 
 
-class GroupMessage(Message, total=False):
-    """Include group-specific mention details in a message."""
+class Message(_MessageFields, _Mentions, _MessageDetails, total=False):
+    """Represent message content, references to participants and attachments."""
 
-    mentions: list[GroupMentionsUser]
+
+class GroupMessage(_MessageFields, _GroupMentions, _MessageDetails, total=False):
+    """Include group-specific mention details in a message."""
 
 
 class GroupMember(TypedDict, total=False):
@@ -582,7 +592,7 @@ add(
     "group_message",
     _AUTO + "group_message_create.html",
     ("id", "author", "group_openid"),
-    {**Message.__annotations__, **GroupMessage.__annotations__},
+    GroupMessage.__annotations__,
 )
 add(
     "C2C_MESSAGE_CREATE",

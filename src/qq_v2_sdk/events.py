@@ -118,16 +118,15 @@ class NativeEvent:
         self.s = payload.get("s")
         self.t = payload.get("t")
         self.d = self._payload.get("d")
-        self.known = diagnostic is None and self.op == 0 and self.t in EVENT_NAMES
-        self.intent = EVENT_INTENTS.get(self.t) if self.op == 0 else None
-
-        self.shape = SHAPES.get(self.t) if self.known else None
-        self.schema_missing = (
-            missing_fields(self.t, payload.get("d")) if self.shape else ()
-        )
-        self.schema_invalid = (
-            invalid_fields(self.t, payload.get("d")) if self.shape else ()
-        )
+        name = self.t if isinstance(self.t, str) and self.op == 0 else None
+        self.known = diagnostic is None and name in EVENT_NAMES
+        self.intent = EVENT_INTENTS.get(name) if name is not None else None
+        self.shape = SHAPES.get(name) if name is not None and self.known else None
+        if name is not None and self.shape:
+            self.schema_missing = missing_fields(name, payload.get("d"))
+            self.schema_invalid = invalid_fields(name, payload.get("d"))
+        else:
+            self.schema_missing = self.schema_invalid = ()
         self.schema_valid = (
             self.known and not self.schema_missing and not self.schema_invalid
         )

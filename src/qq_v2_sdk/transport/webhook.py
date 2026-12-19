@@ -51,10 +51,10 @@ async def bounded_body(
             )
     except ValueError:
         raise V2Error("invalid_request", "Invalid Content-Length.") from None
-    if hasattr(request, "stream"):
-        chunks = request.stream()
-    else:
+    if isinstance(request, Request):
         chunks = request.content.iter_chunked(65536)
+    else:
+        chunks = request.stream()
     body = bytearray()
     async with timeout(timeout_seconds):
         async for chunk in chunks:
@@ -100,7 +100,7 @@ class Webhook:
             and self.clock() - self.last_authenticated < 300
         )
 
-    def _timestamp(self, value):
+    def _timestamp(self, value: object) -> str:
         try:
             if (
                 not isinstance(value, str)
@@ -111,6 +111,7 @@ class Webhook:
                 raise ValueError
             if not self.clock() - 300 <= int(value) <= self.clock() + 60:
                 raise ValueError
+            return value
         except (ValueError, TypeError):
             raise V2Error(
                 "stale_signature",
@@ -150,21 +151,22 @@ class Webhook:
                 request, timeout_seconds=self.transport_config.body_timeout
             )
             self.guard()
-            if self.stopped:
+            if self.stopped or self._key is None:
                 raise V2Error("service_stopped", "Webhook is stopped.", status=503)
             envelope = RawEnvelope.parse(body)
             timestamp = request.headers.get("X-Signature-Timestamp")
             signature = request.headers.get("X-Signature-Ed25519")
             is_challenge = envelope.payload["op"] == 13
+            signed_body = None
             if timestamp is not None or signature is not None or not is_challenge:
-                self._timestamp(timestamp)
+                signed_body = self._timestamp(timestamp).encode() + body
                 try:
                     if not isinstance(signature, str) or len(signature) != 128:
                         raise ValueError
                     sig = bytes.fromhex(signature)
                     if len(sig) != 64 or sig[63] & 224:
                         raise ValueError
-                    self._key.public_key().verify(sig, timestamp.encode() + body)
+                    self._key.public_key().verify(sig, signed_body)
                 except (ValueError, InvalidSignature):
                     raise V2Error(
                         "invalid_signature",
@@ -201,12 +203,13 @@ class Webhook:
                 ).hex()
                 self.challenge_answered = True
                 return {"plain_token": data["plain_token"], "signature": signed}, 200
-            if envelope.payload["op"] != 0:
+            if envelope.payload["op"] != 0 or signed_body is None:
                 raise V2Error(
                     "unsupported_opcode",
                     "Only dispatch and validation callbacks are supported.",
                 )
-            replay = hashlib.sha256(timestamp.encode() + body).digest()
+            replay = hashlib.sha256(signed_body).digest()
+            del signed_body
             if self.replays.contains(replay):
                 self.last_authenticated = self.clock()
             else:
