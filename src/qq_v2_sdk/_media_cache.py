@@ -19,6 +19,8 @@ _Result = TypeVar("_Result")
 class Flight(Generic[_Result]):
     task: asyncio.Task[_Result]
     waiters: int = 0
+    stopped: bool = False
+    phase: str = "not_sent"
 
 
 async def share(
@@ -28,12 +30,18 @@ async def share(
     *,
     limit: int,
     name: str,
+    operation_id: str | None = None,
 ) -> _Result:
     """Release capacity before waiters resume, even on failure."""
 
     async def run() -> _Result:
         try:
             return await work()
+        except asyncio.CancelledError as exc:
+            current = flights.get(key)
+            if current is not None and current.task is asyncio.current_task():
+                current.phase = getattr(exc, "phase", "result_unknown")
+            raise
         finally:
             current = flights.get(key)
             if current is not None and current.task is asyncio.current_task():
@@ -51,6 +59,14 @@ async def share(
     try:
         # Waiting for completion does not transfer a caller's cancellation.
         await asyncio.wait((flight.task,))
+        if flight.stopped and flight.task.cancelled():
+            raise V2Error(
+                "stale_generation",
+                "Transport closed during a shared upload.",
+                status=409,
+                phase=flight.phase,
+                operation_id=operation_id,
+            )
         return flight.task.result()
     finally:
         flight.waiters -= 1
@@ -88,7 +104,11 @@ class MediaCache:
         self._flights: dict[MediaKey, Flight[TimedUpload]] = {}
 
     async def get(
-        self, key: MediaKey, upload: Callable[[], Coroutine[Any, Any, MediaUpload]]
+        self,
+        key: MediaKey,
+        upload: Callable[[], Coroutine[Any, Any, MediaUpload]],
+        *,
+        operation_id: str | None = None,
     ) -> TimedUpload:
         entry = self._entries.get(key)
         if entry is not None:
@@ -110,11 +130,12 @@ class MediaCache:
             store,
             limit=self._max_pending,
             name="qq-v2-media-upload",
+            operation_id=operation_id,
         )
 
     def close(self) -> set[asyncio.Task[TimedUpload]]:
-        """Detach outstanding jobs for the transport to cancel and drain."""
-        tasks = {flight.task for flight in self._flights.values()}
-        self._flights.clear()
+        """Mark jobs for shutdown so their waiters can distinguish caller cancellation."""
+        for flight in self._flights.values():
+            flight.stopped = True
         self._entries.clear()
-        return tasks
+        return {flight.task for flight in self._flights.values()}

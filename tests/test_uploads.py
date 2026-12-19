@@ -354,3 +354,45 @@ async def test_media_rejects_streams_before_admission(monkeypatch):
         assert error.value.code == "invalid_media_input"
         assert not stream.closed and stream.tell() == 0
         assert not client.api.reply_sequencer
+
+
+async def test_transport_close_is_not_a_caller_cancellation():
+    started, release = asyncio.Event(), asyncio.Event()
+    uploads = []
+
+    async def serve(request):
+        if request.path.endswith("/getAppAccessToken"):
+            return web.json_response({"access_token": "fixture", "expires_in": 7200})
+        await request.read()
+        uploads.append(request.path)
+        started.set()
+        await release.wait()
+        return web.json_response({"file_info": "unused", "ttl": 60})
+
+    config = TransportConfig(media_cache_capacity=1)
+    async with upstream(serve) as base:
+        client = Client("app", "fixture-secret", transport_config=config)
+        client.http._factory = lambda: MappedSession(base)
+        async with client:
+            file = MediaInput.from_url("https://example.org/a.png")
+            jobs = [
+                asyncio.create_task(
+                    client.api.send_group_media("g", file, operation_id=k)
+                )
+                for k in ("first", "second", "third")
+            ]
+            try:
+                await asyncio.wait_for(started.wait(), 2)
+                jobs[0].cancel()
+                await client.http.close()
+                with pytest.raises(asyncio.CancelledError):
+                    await jobs[0]
+                for task, key in zip(jobs[1:], ("second", "third"), strict=True):
+                    with pytest.raises(V2Error) as error:
+                        await task
+                    exc = error.value
+                    assert (exc.code, exc.status) == ("stale_generation", 409)
+                    assert exc.operation_id == key and exc.phase == "result_unknown"
+            finally:
+                release.set()
+    assert uploads == ["/v2/groups/g/files"]

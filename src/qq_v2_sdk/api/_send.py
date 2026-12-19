@@ -166,7 +166,9 @@ async def send_media(
         api.http.check()
         key = (api.http.identity.robot, scene, target, file.kind, file.name, identity)
         timed = await cache.get(
-            key, lambda: _upload(api, scene, target, file, parent, source)
+            key,
+            lambda: _upload(api, scene, target, file, parent, source),
+            operation_id=parent,
         )
     upload = timed.receipt
     media = {"file_info": upload.file_info}
