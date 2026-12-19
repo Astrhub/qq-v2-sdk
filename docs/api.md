@@ -72,6 +72,22 @@ await stream.send(", world")
 await stream.send("!", final=True)
 ```
 
+## Sending media
+
+Use `api.send_group_media()` or `api.send_c2c_media()` to upload and send a file. QQ fetches URLs. The SDK uploads up to 5 MiB of bytes directly and splits larger inputs and local files into parts.
+
+```python
+from qq_v2_sdk import MediaInput
+
+image = MediaInput.from_url("https://example.org/a.png")
+sent = await api.send_group_media(group_openid, image)
+reply = await message.reply(file=MediaInput.from_bytes(data, name="photo.png"))
+```
+
+Pass either text or a file when replying to a group or C2C message, notification or interaction. `reply_private()` also supports files. Only `msg_id` replies reserve a sequence, after upload. Do not mix `msg_id` and `event_id`. Omit both for proactive messages.
+
+`SentMessage.upload` retains the upload receipt and `raw` contains the message response. If the second step fails, inspect `V2Error.upload` and `phase`. Do not repeat an ambiguous write. Low-level calls still return dictionaries; see `MessageResponse` and `FileResponse` in `qq_v2_sdk.responses`.
+
 ## Presigned uploads
 
 Use `MediaInput.from_path()` for local files and `MediaInput.from_bytes()` for bytes. `begin_upload()` also accepts bytes or a `Path` directly. Keep the file unchanged throughout the upload. The SDK reads and hashes up to 256 KiB at a time in worker threads. Files must contain 1 to 200,000,000 bytes.

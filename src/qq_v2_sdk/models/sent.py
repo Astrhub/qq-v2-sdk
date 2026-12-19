@@ -10,7 +10,9 @@ from ..api.messages import source_fields
 from ..errors import APIError, V2Error, ValidationError
 from ..events import freeze
 from ..identifiers import text_id
+from ..media_types import MediaInput
 from ..replies import MAX_SEQUENCE
+from ..responses import MediaUpload
 
 Scene = Literal["group", "c2c", "channel", "dm"]
 _JSON_LIMIT = 1024 * 1024
@@ -26,6 +28,7 @@ class SentMessage:
     msg_seq: int | None
     raw: Mapping[str, Any]
     _api: QQAPI = field(repr=False, compare=False)
+    upload: MediaUpload | None = field(default=None, repr=False)
 
     @property
     def ref_idx(self) -> str | None:
@@ -49,9 +52,11 @@ def _receipt(
     api: QQAPI,
     scene: Scene,
     target_id: str,
-    result: dict | None,
+    result: Mapping[str, Any] | None,
     msg_seq: int | None,
     operation_id: str | None,
+    *,
+    upload: MediaUpload | None = None,
 ) -> SentMessage:
     try:
         message_id = text_id(result.get("id") if result else None)
@@ -69,6 +74,7 @@ def _receipt(
         target_id=target_id,
         msg_seq=msg_seq,
         raw=freeze(result),
+        upload=upload,
         _api=api,
     )
 
@@ -86,7 +92,7 @@ async def reserve_reply(
         source_fields({"msg_seq": msg_seq})
     # Escaping one Unicode character takes at most twelve ASCII bytes in JSON.
     chars = len(msg_id) + sum(len(v) for v in body.values() if isinstance(v, str))
-    if chars > (_JSON_LIMIT - 512) // 12:
+    if "media" in body or chars > (_JSON_LIMIT - 512) // 12:
         candidate = dict(body, msg_id=msg_id, msg_seq=msg_seq or MAX_SEQUENCE)
         if len(json.dumps(candidate, allow_nan=False)) > _JSON_LIMIT:
             raise ValidationError("invalid_request", "Reply JSON exceeds 1 MiB.")
@@ -105,14 +111,29 @@ async def send_text(
     api: QQAPI,
     scene: Scene,
     target_id: str,
-    content: str,
+    content: str | None,
     *,
+    file: MediaInput | None = None,
     msg_id: str | None = None,
     event_id: str | None = None,
     msg_seq: int | None = None,
     operation_id: str | None = None,
 ) -> SentMessage:
-    """Send a passive text reply to a message or event."""
+    """Send a passive text or media reply to a message or event."""
+    if file is not None:
+        if content is not None:
+            raise ValidationError("invalid_message", "Choose either text or a file.")
+        if scene not in ("group", "c2c") or (msg_id is None and event_id is None):
+            raise ValidationError("invalid_source", "Expected a media reply source.")
+        send = api.send_group_media if scene == "group" else api.send_c2c_media
+        return await send(
+            target_id,
+            file,
+            msg_id=msg_id,
+            event_id=event_id,
+            msg_seq=msg_seq,
+            operation_id=operation_id,
+        )
     if not isinstance(content, str) or not content:
         raise ValidationError("invalid_message", "Expected nonempty text.")
     if (msg_id is None) == (event_id is None):

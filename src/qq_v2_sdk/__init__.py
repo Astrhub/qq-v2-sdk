@@ -62,6 +62,7 @@ from .protocol import (
     decode_response,
 )
 from .replies import ReplySequencer, ReplySequenceStore
+from .responses import MediaUpload
 from .transport import (
     MAX_AUTO_SHARDS,
     Gateway,
@@ -124,6 +125,7 @@ __all__ = (
     "KeyboardBuilder",
     "Markdown",
     "MediaInput",
+    "MediaUpload",
     "Message",
     "NativeEvent",
     "NativeUploadHandle",

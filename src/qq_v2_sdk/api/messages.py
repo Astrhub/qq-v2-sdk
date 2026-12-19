@@ -11,6 +11,7 @@ from ..errors import APIError, V2Error, ValidationError
 from ..identifiers import text_id
 from ..media_types import FilePart, media_url
 from ..protocol import RequestSpec
+from ..responses import MessageResponse
 from ._extensions import merge_extra
 
 
@@ -282,7 +283,7 @@ class NativeMessageMixin:
         card: dict | TuwenCard | None = None,
         operation_id: str | None = None,
         extra_body: dict[str, object] | None = None,
-    ) -> dict:
+    ) -> MessageResponse:
         """Send a group message or reply to a group event.
 
         For a passive reply, set `msg_id` to the incoming message ID and use a
@@ -352,7 +353,7 @@ class NativeMessageMixin:
         card: dict | TuwenCard | None = None,
         operation_id: str | None = None,
         extra_body: dict[str, object] | None = None,
-    ) -> dict:
+    ) -> MessageResponse:
         """Send a C2C message to a user OpenID.
 
         For passive replies, pass the incoming message ID as `msg_id` and give

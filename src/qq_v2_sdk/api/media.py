@@ -17,6 +17,7 @@ from ..media_types import (
     _DirectFileBody,
     media_url,
 )
+from ..responses import FileResponse
 from ..transport.http import HTTPTransport
 from .messages import fields, segment
 
@@ -277,7 +278,7 @@ class NativeUploadHandle:
                 await asyncio.gather(*tasks, return_exceptions=True)
                 raise
 
-    async def complete(self, *, srv_send_msg: bool = False) -> dict:
+    async def complete(self, *, srv_send_msg: bool = False) -> FileResponse:
         """Merge all confirmed parts and close the handle even if the request fails.
 
         Set `srv_send_msg` to ask QQ to send the file immediately.
@@ -407,7 +408,7 @@ class NativeMediaMixin:
         upload_id: str | None = None,
         file_data: bytes | None = None,
         operation_id: str | None = None,
-    ) -> dict:
+    ) -> FileResponse:
         """Upload group media using exactly one of `url`, `upload_id` or `file_data`.
 
         Set `srv_send_msg` only if QQ should send the file immediately.
@@ -435,7 +436,7 @@ class NativeMediaMixin:
         upload_id: str | None = None,
         file_data: bytes | None = None,
         operation_id: str | None = None,
-    ) -> dict:
+    ) -> FileResponse:
         """Upload C2C media using exactly one of `url`, `upload_id` or `file_data`.
 
         Set `srv_send_msg` only if QQ should send the file immediately.

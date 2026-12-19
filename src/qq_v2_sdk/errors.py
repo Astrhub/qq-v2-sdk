@@ -5,6 +5,8 @@ import time
 from collections.abc import Callable
 from email.utils import parsedate_to_datetime
 
+from .responses import MediaUpload
+
 
 class V2Error(RuntimeError):
     """Describe a failed operation and its delivery status.
@@ -38,6 +40,7 @@ class V2Error(RuntimeError):
         self.phase = phase
         self.operation_id = operation_id
         self.details = details
+        self.upload: MediaUpload | None = None
 
     def as_dict(self):
         """Export the error with its QQ business code, trace ID and delivery phase."""

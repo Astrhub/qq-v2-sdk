@@ -9,6 +9,7 @@ from ..api import QQAPI
 from ..errors import ValidationError
 from ..events import thaw
 from ..identifiers import text_id
+from ..media_types import MediaInput
 from ..protocol import RawEnvelope
 from .sent import SentMessage, send_text
 
@@ -105,7 +106,11 @@ class GroupNotification(Notification):
     group_openid: str
 
     async def reply(
-        self, content: str, *, operation_id: str | None = None
+        self,
+        content: str | None = None,
+        *,
+        file: MediaInput | None = None,
+        operation_id: str | None = None,
     ) -> SentMessage:
         """Reply to this group notification using its outer event ID."""
         return await send_text(
@@ -115,6 +120,7 @@ class GroupNotification(Notification):
             content,
             event_id=self.event_id,
             operation_id=operation_id,
+            file=file,
         )
 
 
@@ -125,7 +131,11 @@ class C2CNotification(Notification):
     openid: str
 
     async def reply(
-        self, content: str, *, operation_id: str | None = None
+        self,
+        content: str | None = None,
+        *,
+        file: MediaInput | None = None,
+        operation_id: str | None = None,
     ) -> SentMessage:
         """Reply to this direct notification using its outer event ID."""
         return await send_text(
@@ -135,6 +145,7 @@ class C2CNotification(Notification):
             content,
             event_id=self.event_id,
             operation_id=operation_id,
+            file=file,
         )
 
 
@@ -174,7 +185,11 @@ class Interaction(Event):
                 )
 
     async def reply(
-        self, content: str, *, operation_id: str | None = None
+        self,
+        content: str | None = None,
+        *,
+        file: MediaInput | None = None,
+        operation_id: str | None = None,
     ) -> SentMessage:
         """Reply passively to this interaction in its group or direct scene."""
         if self.scene not in ("group", "c2c"):
@@ -199,4 +214,5 @@ class Interaction(Event):
             content,
             event_id=self.event_id,
             operation_id=operation_id,
+            file=file,
         )

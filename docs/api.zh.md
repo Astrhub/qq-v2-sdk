@@ -72,6 +72,22 @@ await stream.send("，世界")
 await stream.send("！", final=True)
 ```
 
+## 发送媒体
+
+使用 `api.send_group_media()` 或 `api.send_c2c_media()` 上传并发送文件。QQ 负责下载 URL 指向的资源。SDK 直接上传不超过 5 MiB 的字节数据，较大的字节数据和本地文件使用分片上传。
+
+```python
+from qq_v2_sdk import MediaInput
+
+image = MediaInput.from_url("https://example.org/a.png")
+sent = await api.send_group_media(group_openid, image)
+reply = await message.reply(file=MediaInput.from_bytes(data, name="photo.png"))
+```
+
+回复群聊和单聊的消息、通知或互动时，文本与文件二选一。`reply_private()` 也支持文件。只有按 `msg_id` 回复时，SDK 才在上传成功后预留序号。`msg_id` 和 `event_id` 不能同时传入，主动发送时两者都不传。
+
+`SentMessage.upload` 保留上传回执，`raw` 保留消息发送回执。第二步失败时，可以查看 `V2Error.upload` 和 `phase`，结果未知时不要重发。底层接口仍返回字典，类型标注见 `qq_v2_sdk.responses` 中的 `MessageResponse` 和 `FileResponse`。
+
 ## 预签名上传
 
 本地文件用 `MediaInput.from_path()`，字节数据用 `MediaInput.from_bytes()`。`begin_upload()` 也可以直接接收字节数据或 `Path`。上传期间请保持文件不变。SDK 在线程中分块读取文件并计算校验值，每次最多读取 256 KiB。文件大小须为 1 至 200,000,000 字节。

@@ -1,7 +1,10 @@
 """Call QQ Bot API v2 endpoints over a shared HTTP transport."""
 
+from typing import TYPE_CHECKING
+
 from ..errors import V2Error
 from ..identifiers import text_id
+from ..media_types import MediaInput
 from ..protocol import RequestSpec
 from ..replies import ReplySequencer, ReplySequenceStore, _InteractionAcks
 from ..transport import HTTPResult, HTTPTransport
@@ -14,6 +17,9 @@ from .media import NativeMediaMixin, NativeUploadHandle
 from .menus import NativeMenuMixin
 from .messages import NativeMessageMixin
 from .reads import NativeReadMixin
+
+if TYPE_CHECKING:
+    from ..models.sent import SentMessage
 
 __all__ = ("QQAPI", "NativeUploadHandle")
 
@@ -64,6 +70,54 @@ class QQAPI(
         )
         view._interaction_acks = self._interaction_acks
         return view
+
+    async def send_group_media(
+        self,
+        group_openid: str,
+        file: MediaInput,
+        *,
+        msg_id: str | None = None,
+        event_id: str | None = None,
+        msg_seq: int | None = None,
+        operation_id: str | None = None,
+    ) -> "SentMessage":
+        """Upload group media and send a separate message using its receipt."""
+        from ..models.media import send_media
+
+        return await send_media(
+            self,
+            "group",
+            group_openid,
+            file,
+            msg_id=msg_id,
+            event_id=event_id,
+            msg_seq=msg_seq,
+            operation_id=operation_id,
+        )
+
+    async def send_c2c_media(
+        self,
+        openid: str,
+        file: MediaInput,
+        *,
+        msg_id: str | None = None,
+        event_id: str | None = None,
+        msg_seq: int | None = None,
+        operation_id: str | None = None,
+    ) -> "SentMessage":
+        """Upload C2C media and send a separate message using its receipt."""
+        from ..models.media import send_media
+
+        return await send_media(
+            self,
+            "c2c",
+            openid,
+            file,
+            msg_id=msg_id,
+            event_id=event_id,
+            msg_seq=msg_seq,
+            operation_id=operation_id,
+        )
 
     async def request(
         self,
