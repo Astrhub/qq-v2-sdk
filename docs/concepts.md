@@ -2,13 +2,15 @@
 
 ## Intents
 
-WebSocket subscriptions apply to entire event families. For example, selecting `C2C_MESSAGE_CREATE` also subscribes you to group events because they share the same intent bit. `Intents.default()` includes public guild messages, group and C2C events, and interactions. Connection events (`READY` and `RESUMED`) need no subscription.
+WebSocket subscriptions apply to entire event families rather than individual event names. Because group and C2C events share one subscription bit, selecting `C2C_MESSAGE_CREATE` also subscribes the bot to group events. `Intents.default()` enables public guild messages, group and C2C events, and interactions. Connection events (`READY` and `RESUMED`) are delivered without a subscription.
 
-Choose event families by setting flags such as `intents.interaction`, or pass event names to `Intents.from_events()`. Set the flags before creating the client, which takes a copy of the mask. `Intents.all()` selects every family but doesn’t grant additional permissions. `Intents.from_raw(mask)` accepts an explicit integer in `0..2**32-1` for bits the SDK does not expose; your bot still needs QQ permission for the events those bits subscribe to. `|` and `&` apply union and intersection across the whole 32-bit mask, including unknown bits, while `~` returns only the complement within the SDK-known event families, so flipping twice does not restore unknown bits. To remove specified subscription bits and keep the remaining unknown bits, use subtraction.
+Select event families by setting boolean flags such as `intents.interaction`, or pass event names to `Intents.from_events()`. Finish configuring flags before creating `Client`, which copies the mask on initialization. `Intents.all()` selects every known family without granting platform permissions.
 
-For Webhooks, configure subscriptions in the QQ Bot developer console instead.
+To subscribe to bits that the SDK does not yet name, pass an integer in `0..2**32-1` to `Intents.from_raw(mask)`; your bot still requires QQ platform permission for those events. Bitwise `|` and `&` combine the full 32-bit mask, including unknown bits. Bitwise `~` complements only known event families, so inverting twice drops unknown bits; use subtraction (`-`) to clear specific bits while preserving any unknown bits.
 
-~~~python
+For Webhooks, configure event subscriptions in the QQ Bot developer console instead.
+
+```python
 from qq_v2_sdk import Intents
 
 messages = Intents.from_events("C2C_MESSAGE_CREATE")
@@ -17,17 +19,17 @@ extra.interaction = True
 selected = messages | extra
 without_messages = selected - messages
 print(int(selected))
-~~~
+```
 
 ## Dispatch and shards
 
-By default, named handlers such as `on_ready` receive a `RawEnvelope`. Set `event_mode="typed"` on `Client` to receive typed models instead. In either mode, `@client.event` overrides the subclass method of the same name on that instance.
+Named handlers such as `on_ready` receive a `RawEnvelope` by default, or typed event models when `event_mode="typed"` is set on `Client`. In either mode, `@client.event` overrides a subclass method of the same name on that instance.
 
-In typed mode, `on_unknown_event` receives a `GenericEvent` for unknown event types and malformed fields. Without a dedicated handler, the SDK validates known events but skips model construction for valid ones. If only a dedicated handler is registered, a field error raises `invalid_typed_event` and the event remains unacknowledged.
+In typed mode, `on_unknown_event` receives a `GenericEvent` for unrecognized event types and payloads with missing or invalid fields. When only `on_unknown_event` is registered, the SDK validates known events without constructing typed models for valid ones. When only a dedicated handler is registered, a field validation failure raises `invalid_typed_event` and leaves the dispatch unacknowledged.
 
-If the payload contains a non-finite number or exceeds 32 levels of nesting or 4,096 nodes, `on_unknown_event` receives only the available `op`, `t`, `id` and `s` fields and transport metadata. Check `event.payload_omitted` before reading `event.data`. The SDK acknowledges delivery only after the callback succeeds. Without this fallback, parsing still raises `ValidationError`.
+If a payload contains a non-finite number, exceeds 32 nesting levels, or exceeds 4,096 nodes, `on_unknown_event` receives a `GenericEvent` with `payload_omitted=True` containing only the valid `op`, `t`, `id`, and `s` header fields and transport metadata. Check `event.payload_omitted` before reading `event.data`. Without `on_unknown_event`, structural limit violations raise `ValidationError` and remain unacknowledged.
 
-~~~python
+```python
 from qq_v2_sdk import Client, GenericEvent, GroupMessage
 
 
@@ -39,19 +41,19 @@ def register(client: Client) -> None:
     @client.event
     async def on_unknown_event(event: GenericEvent) -> None:
         print(event.name, event.schema_missing, event.schema_invalid)
-~~~
+```
 
-To observe every `op=0` dispatch, including `READY`, `RESUMED` and unknown future events, register an async `on_raw_event(envelope)` with `@client.event` or as a subclass method. The SDK awaits it before the dedicated handler; it receives a deep copy of the payload, so changes do not affect later handlers, session state or acknowledgements. If it raises an exception or is cancelled, or if you close the client inside the hook, that event is not acknowledged.
+To inspect every `op=0` dispatch—including `READY`, `RESUMED`, and future unknown events—before event-specific handlers run, register an async `on_raw_event(envelope)` with `@client.event` or on a `Client` subclass. It receives a detached deep copy of the payload, so in-place edits do not affect later handlers, session state, or acknowledgements. If the hook raises an exception, is cancelled, or closes the client, the dispatch is not acknowledged.
 
-The SDK waits for the handler to return successfully before it advances the shard’s sequence number or acknowledges a webhook. Concurrent retries with the same signature share one handler call on the same `Webhook` instance. If you need durable delivery, save the event before returning and process it separately.
+The SDK advances a WebSocket shard's sequence cursor or acknowledges a Webhook callback only after the primary handler returns normally. On the same `Webhook` instance, concurrent retries with an identical signature share one handler execution. For durable delivery, persist the event before returning from the handler and run slow work in the background.
 
-Each shard reads control frames independently while one worker delivers events in order. Heartbeats and Resume use the last sequence the receiver accepted. If the queue fills, the SDK reports `gateway_queue_full`, disconnects and discards unacknowledged local events. QQ may redeliver them on Resume, so make handlers idempotent. If QQ invalidates a session, the next connection uses Identify even if a pending READY handler returns later. A fatal close takes precedence over a simultaneous handler failure.
+On WebSocket connections, each shard reads control frames and heartbeats independently while a single worker processes dispatches in arrival order. Heartbeats and `RESUME` report the last sequence number accepted by the handler. If a shard's dispatch queue fills, the SDK reports `gateway_queue_full`, disconnects that shard, and drops unacknowledged local events; because QQ may redeliver them on `RESUME`, handlers should be idempotent. If QQ invalidates a session, the next connection uses `IDENTIFY` even if an earlier `READY` callback finishes later. When a fatal gateway close and a handler failure happen together, the fatal close code takes precedence.
 
-In a single WebSocket shard, an exception from a callback propagates to the caller. With multiple shards, an ordinary exception from a raw or named callback stops only that shard; `GatewayGroup.status()` marks it `handler_failed` and `reload_required`, and the SDK does not automatically replay the event. If every shard fails, the group fails. Cancellation and gateway authentication errors are not isolated.
+With a single WebSocket shard, a callback exception propagates to the caller. Across multiple shards, an ordinary exception from a raw or named callback stops only that shard: `GatewayGroup.status()` marks it `handler_failed` and `reload_required` without replaying the event, while healthy shards keep running. If every shard fails, the group fails. Task cancellation and gateway authentication errors are never isolated.
 
-In automatic mode, the client uses the shard count QQ recommends. If that count exceeds `max_auto_shards` (32 by default), the client raises `shard_capacity` before opening any WebSocket connections. To run a single shard manually, set `shard=(index, count)` with a zero-based index. Each shard tracks its own sequence number, but all shards in the group share QQ’s Identify rate limit.
+In `auto` mode, the client uses the shard count QQ recommends, raising `shard_capacity` before opening any WebSocket connection if that count exceeds `max_auto_shards` (32 by default). To run one shard manually, set `shard_mode="manual"` and `shard=(index, count)` with a zero-based index. Each shard tracks its own sequence cursor, while all shards in the group share QQ's `IDENTIFY` rate limit.
 
-~~~python
+```python
 import os
 from qq_v2_sdk import Client, RawEnvelope
 
@@ -72,37 +74,35 @@ async def serve():
         shard=(0, 1),
     ) as bot:
         await bot.start()
-~~~
+```
 
-Use `client.run()` in synchronous code or `await client.start()` in a running event loop. Override `setup_hook()` to initialize the client once after the HTTP pool opens and before the gateway or built-in Webhook server starts. Entering `async with` runs setup without starting either server. For an embedded Webhook outside a context manager, setup runs before the first verified dispatch. Setup failure or leaving the context closes the client. Create a new client to restart.
+Call `client.run()` in synchronous code or `await client.start()` inside a running event loop. Override `setup_hook()` to run one-time async initialization after the HTTP pool opens and before the gateway or built-in Webhook server starts. Entering `async with` runs `setup_hook()` without starting either server; for an embedded Webhook used outside `async with`, `setup_hook()` runs before the first verified dispatch. Setup failure or exiting the context closes the client—create a new `Client` instance to start again.
 
 ## Event listeners
 
-Register an independent listener with `@client.listen("READY")` or `client.add_listener("READY", handler, capacity=64, timeout=5)`. The latter returns a `Subscription`. Use `await subscription.close()` or `client.remove_listener("READY", handler)` to unsubscribe. Each listener processes accepted events in order without holding up acknowledgement. Raw listeners receive independent copies; typed listeners share a read-only model. Use `"*"` to include unknown or malformed events.
+Register independent observers with `@client.listen("READY")` or `client.add_listener("READY", handler, capacity=64, timeout=5)`. `add_listener()` returns a `Subscription`; unsubscribe with `await subscription.close()` or `client.remove_listener("READY", handler)`. Each listener processes accepted events sequentially on its own queue without delaying primary acknowledgements. Raw listeners receive detached payload copies, while typed listeners share a read-only model. Pass `"*"` to observe all dispatches, including unknown or malformed events.
 
-Use `await client.wait_for(name, check=predicate, timeout=seconds)` in a listener, not a blocking primary handler. The predicate is synchronous. The temporary subscription ends on a match, timeout (`asyncio.TimeoutError`), cancellation or shutdown (`service_stopped`). Calling `wait_for` directly in a primary handler or `setup_hook()` raises `RuntimeError`. A separate task can wait for later events, but the handler must return without waiting for that task.
+Call `await client.wait_for(name, check=predicate, timeout=seconds)` from a listener—or from a background task that a primary handler does not await—using a synchronous `check` predicate. The temporary subscription closes on match, timeout (`asyncio.TimeoutError`), cancellation, or client shutdown (`service_stopped`). Calling `wait_for()` directly inside a blocking primary handler or `setup_hook()` raises `RuntimeError`.
 
-Up to 32 subscriptions, including waits, share a 16 MiB queue budget. Each queue holds up to 64 events. The default listener timeout is 5 seconds (maximum 60). The example allows 45 seconds for a 30-second wait and the reply.
+Up to 32 active subscriptions, including `wait_for()` calls, share a 16 MiB queue budget. Each subscription holds up to 64 queued events and defaults to a 5-second callback timeout (maximum 60 seconds). In [listeners.py](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/listeners.py), the listener sets `timeout=45` to cover a 30-second `wait_for()` window and the subsequent reply.
 
-Register `async def on_error(name, error)` with `@client.event` to handle failures. Overflow stops the affected subscription with `subscription_gap`. Ordinary failures and gap notifications each allow 32 concurrent reports. If a limit is reached, the SDK logs further reports instead. Use `client.has_listener(name, callback)` to check whether the exact registration is still active, using `"*"` for a wildcard. Registering again only restores future delivery.
-
-[See the complete listener example.](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/listeners.py)
+Register `async def on_error(name, error)` with `@client.event` to handle listener failures. Queue overflow or byte-budget exhaustion stops the affected subscription with `subscription_gap`. Regular failures and gap notifications each allow up to 32 concurrent `on_error` tasks; additional reports are logged instead. Use `client.has_listener(name, callback)` (with `"*"` for wildcard listeners) to check whether a subscription remains active. Re-registering restores future delivery only.
 
 ## Errors
 
-`V2Error` keeps the fields `code`, `http_status`, `business_code`, `trace_id`, `retry_after` and `as_dict()`. `retry_after_seconds` is a read-only property that converts the `Retry-After` delay or HTTP date to seconds, and returns `None` when the header is missing or unparseable. Its subclasses group common failures:
+`V2Error` exposes `code`, `http_status`, `business_code`, `trace_id`, `retry_after`, and `as_dict()`. The read-only `retry_after_seconds` property parses a `Retry-After` delay or HTTP date into nonnegative seconds, returning `None` when the header is absent or invalid. Subclasses group failures by category:
 
 | Class | Raised for |
 | --- | --- |
-| `APIError` | QQ business errors not covered by a more specific class. |
-| `AuthError`, `ForbiddenError`, `NotFoundError`, `BadRequestError` | HTTP 401, 403, 404 and other 4xx responses. |
-| `RateLimitError` | HTTP 429, known rate limit codes and error 50002 from the C2C streaming endpoint. |
-| `PassiveReplyError` | Passive reply errors such as 304027 and 304103, including the quota code 40034128 (`code` `passive_quota_exhausted`, `status` 429). It takes precedence over `RateLimitError`. |
+| `APIError` | QQ business errors not covered by a more specific subclass. |
+| `AuthError`, `ForbiddenError`, `NotFoundError`, `BadRequestError` | HTTP 401, 403, 404, and other 4xx responses. |
+| `RateLimitError` | HTTP 429, known rate-limit codes, and error 50002 on the C2C streaming endpoint. |
+| `PassiveReplyError` | Passive reply rejections (304027, 304103, 40034005, 40034024–40034027), including quota exhaustion 40034128 (`code="passive_quota_exhausted"`, `status=429`). Takes precedence over `RateLimitError`. |
 | `ServerError` | HTTP 5xx responses. |
-| `NetworkError`, `ValidationError` | Connection failures and invalid inputs before sending. |
-| `GatewayClosed` | WebSocket closures, with the close code as `business_code`. |
+| `NetworkError`, `ValidationError` | Transport failures and local input validation errors before sending. |
+| `GatewayClosed` | WebSocket closures, with the close code stored in `business_code`. |
 
-Passive reply errors (304027, 304103, 40034024, 40034025, 40034005, 40034026, 40034027, 40034128) are not ordinary rate limits: retrying the same reply does not restore the reply quota. Handle errors by business code and `phase`, and do not replay writes blindly.
+Passive reply errors are not ordinary rate limits: waiting and retrying the same passive reply will not restore an expired or exhausted reply window. Inspect `business_code` and `phase` instead of replaying writes blindly.
 
 ```python
 from qq_v2_sdk import PassiveReplyError, RateLimitError, V2Error
@@ -117,17 +117,17 @@ except V2Error as exc:
     print(exc.code, exc.phase, exc.operation_id)
 ```
 
-Token error 100001 raises `RateLimitError`. If the initial token request returns HTTP 200 with this code, `http_status` is 200 while the legacy fields remain `code="qq_api_error"` and `status=502`. A failed refresh after HTTP 401 keeps `code="token_refresh_failed"`. Codes 100007 and 100016 indicate authentication failures.
+Access Token error 100001 raises `RateLimitError`. When the initial token request returns HTTP 200 with code 100001, `http_status` is 200 while legacy fields stay `code="qq_api_error"` and `status=502`; a failed refresh after HTTP 401 keeps `code="token_refresh_failed"`. Codes 100007 and 100016 raise `AuthError`.
 
 ## Errors and idempotency
 
-When a call raises `V2Error`, use `code` to identify the SDK error and `http_status`, `business_code` and `trace_id` to investigate the response from QQ. An explicit HTTP 401 lets the SDK refresh the access token once and retry. For other failures, check `phase` before deciding whether to retry a write:
+When a call raises `V2Error`, use `code` to identify the SDK error alongside `http_status`, `business_code`, and `trace_id` from QQ. An explicit HTTP 401 triggers a single Access Token refresh and retry. For all other write failures, check `phase` before retrying:
 
-- `not_sent`: The request never went out. Check the parameters and connection before retrying.
-- `rejected`: QQ refused the request. Check the business code and follow `retry_after` if you hit a rate limit.
-- `partial`: Some operations succeeded. Inspect `details` rather than retrying the entire batch.
-- `result_unknown`: The write may have succeeded. The SDK won’t retry it automatically. Check the outcome with QQ before sending another request.
+- `not_sent`: The request never left the client. Fix invalid parameters or connectivity before retrying.
+- `rejected`: QQ explicitly refused the request. Inspect `business_code` and honor `retry_after_seconds` on rate limits.
+- `partial`: Part of a batch operation succeeded. Inspect `details` rather than repeating the entire batch.
+- `result_unknown`: The write may already have succeeded on QQ. The SDK never replays uncertain writes automatically; verify the state before sending again.
 
-Use `operation_id` to match a write error to an operation in your application. Reusing the ID won’t prevent duplicate writes. If you need idempotency, keep a record of the operation ID, target, payload digest and outcome.
+Pass `operation_id` to correlate write exceptions with application operations. Supplying the same `operation_id` does not deduplicate requests on QQ; track the operation ID, destination, payload digest, and outcome in your own store if you require end-to-end idempotency.
 
-For multiple replies to the same message, keep `msg_id` the same and use a different `msg_seq` for each reply.
+When sending multiple passive replies to the same incoming message, keep `msg_id` unchanged and assign a distinct `msg_seq` to each reply.
