@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass
 from typing import Any
 
@@ -19,6 +19,12 @@ def _text(value: object, name: str) -> None:
         raise _invalid(f"{name} must be a non-empty string.")
 
 
+def _is_sequence(value: object) -> bool:
+    return isinstance(value, Sequence) and not isinstance(
+        value, (str, bytes, bytearray, memoryview)
+    )
+
+
 def _positive(value: object, name: str) -> None:
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
         raise _invalid(f"{name} must be a positive integer.")
@@ -32,7 +38,7 @@ class Markdown:
     _: KW_ONLY
     template_id: int | None = None
     custom_template_id: str | None = None
-    params: dict[str, list[str]] | None = None
+    params: Mapping[str, Sequence[str]] | None = None
     force_verify_image_resource: bool | None = None
 
     def to_dict(self) -> dict[str, Any]:
@@ -61,9 +67,9 @@ class Markdown:
                 raise _invalid("Markdown params must be a mapping.")
             for key, values in self.params.items():
                 _text(key, "Markdown param key")
-                if not isinstance(values, (list, tuple)) or not values:
+                if not _is_sequence(values) or not values:
                     raise _invalid(
-                        "Markdown param values must be a non-empty list of strings."
+                        "Markdown param values must be a non-empty sequence of strings."
                     )
                 for value in values:
                     _text(value, "Markdown param value")
@@ -121,7 +127,7 @@ class Embed:
     _: KW_ONLY
     prompt: str | None = None
     thumbnail: str | None = None
-    fields: list[str] | None = None
+    fields: Sequence[str] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         """Validate the embed fields and return a detached mapping."""
@@ -136,8 +142,8 @@ class Embed:
         if self.thumbnail is not None:
             result["thumbnail"] = {"url": self.thumbnail}
         if self.fields is not None:
-            if not isinstance(self.fields, (list, tuple)):
-                raise _invalid("Embed fields must be a list of strings.")
+            if not _is_sequence(self.fields):
+                raise _invalid("Embed fields must be a sequence of strings.")
             for name in self.fields:
                 _text(name, "Embed field name")
             result["fields"] = [{"name": name} for name in self.fields]
@@ -149,7 +155,7 @@ class Ark:
     """Build an Ark template payload with string or object values."""
 
     template_id: int
-    kv: dict[str, str | list[dict[str, str]]]
+    kv: Mapping[str, str | Sequence[Mapping[str, str]]]
 
     def to_dict(self) -> dict[str, Any]:
         """Validate the Ark fields and return a detached mapping."""
@@ -163,8 +169,10 @@ class Ark:
                 _text(value, "Ark kv value")
                 entries.append({"key": key, "value": value})
                 continue
-            if not isinstance(value, (list, tuple)):
-                raise _invalid("Ark kv values must be strings or lists of mappings.")
+            if not _is_sequence(value):
+                raise _invalid(
+                    "Ark kv values must be strings or sequences of mappings."
+                )
             objects: list[dict[str, Any]] = []
             for item in value:
                 if not isinstance(item, Mapping):

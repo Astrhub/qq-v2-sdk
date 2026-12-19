@@ -1,3 +1,6 @@
+from collections import UserList
+from types import MappingProxyType
+
 import pytest
 from aiohttp import web
 from test_transport_http import MappedSession, upstream
@@ -28,6 +31,11 @@ async def test_message_builders_use_scene_fields():
         client.http._factory = lambda: MappedSession(base)
         async with client:
             api = client.api
+            for send in (api.post_group_message, api.post_c2c_message):
+                with pytest.raises(ValidationError, match="msg_type=2"):
+                    await send("id", markdown=Markdown("hi"))
+                with pytest.raises(ValidationError, match="on its own"):
+                    await send("id", 2, content="text", markdown=Markdown("hi"))
             keys = KeyboardBuilder().row(
                 Button("Go", "/go", type=2),
                 Button("More", "info", type=1, unsupport_tips="Please update QQ"),
@@ -59,8 +67,15 @@ async def test_message_builders_use_scene_fields():
 
 
 def test_template_parameters_and_keyboard_limits():
-    md = Markdown(template_id=1, params={"k": ["a", "b"]})
+    md = Markdown(template_id=1, params=MappingProxyType({"k": ("a", "b")}))
     assert md.to_dict()["params"] == [{"key": "k", "values": ["a", "b"]}]
+    assert Embed("T", fields=UserList(["F"])).to_dict()["fields"] == [{"name": "F"}]
+    ark = Ark(1, {"k": (MappingProxyType({"a": "b"}),)})
+    assert ark.to_dict()["kv"][0]["obj"][0]["obj_kv"] == [{"key": "a", "value": "b"}]
+    with pytest.raises(ValidationError):
+        Markdown(template_id=1, params={"k": "Alice"}).to_dict()
+    with pytest.raises(ValidationError):
+        Embed("T", fields=b"").to_dict()
     with pytest.raises(ValidationError):
         Markdown("hi", template_id=1).to_dict()
     with pytest.raises(ValidationError):
