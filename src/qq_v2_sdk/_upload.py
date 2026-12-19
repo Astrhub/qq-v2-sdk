@@ -12,6 +12,7 @@ from pathlib import Path
 
 from ._media_cache import Flight, share
 from .errors import V2Error, ValidationError
+from .media_types import _buffer_bytes
 
 _CHUNK_SIZE = 256 * 1024
 _PREFIX = 10_002_432
@@ -31,7 +32,8 @@ class _Reader:
 
     @classmethod
     def open(cls, value: object) -> _Reader:
-        if isinstance(value, bytes):
+        if isinstance(value, (bytes, bytearray, memoryview)):
+            value = _buffer_bytes(value)
             size, stamp = len(value), None
         elif isinstance(value, Path):
             stamp = _stamp(value.stat())

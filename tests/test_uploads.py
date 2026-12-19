@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+from io import BytesIO
 
 import pytest
 from aiohttp import web
@@ -12,6 +13,7 @@ from qq_v2_sdk import (
     HTTPTransport,
     MediaInput,
     MediaUpload,
+    NativeUploadHandle,
     RobotKey,
     TransportConfig,
     TransportIdentity,
@@ -319,3 +321,36 @@ async def test_expired_cached_media_is_not_sent_after_reservation():
         finally:
             await http.close()
     assert requests == ["upload", "message", "upload", "message"]
+
+
+async def test_manual_handle_snapshots_mutable_buffers_before_checking_parts():
+    part = {"index": 1, "block_size": "3", "presigned_url": "https://example.org/p"}
+    response = {"upload_id": "u", "block_size": "3", "parts": [part]}
+    async with Client("app", "fixture-secret") as client:
+        for data in (b"", bytearray(), memoryview(b"")):
+            with pytest.raises(ValidationError) as error:
+                NativeUploadHandle(
+                    client.api, "group", "g", MediaInput("file", data), "job", {}
+                )
+            assert error.value.code == "invalid_media_input"
+            assert error.value.phase == "not_sent"
+
+        original = bytearray(b"abc")
+        file = MediaInput("file", memoryview(original).toreadonly())
+        async with NativeUploadHandle(
+            client.api, "group", "g", file, "job", response
+        ) as handle:
+            original[:] = b"xyz"
+            assert handle.file.value == b"abc"
+
+
+async def test_media_rejects_streams_before_admission(monkeypatch):
+    stream = BytesIO(b"abc")
+    file = MediaInput("file", stream).validate()
+    async with Client("app", "fixture-secret") as client:
+        monkeypatch.setattr(client.http._preparations, "_limit", 0)
+        with pytest.raises(ValidationError) as error:
+            await client.api.send_group_media("g", file, msg_id="m")
+        assert error.value.code == "invalid_media_input"
+        assert not stream.closed and stream.tell() == 0
+        assert not client.api.reply_sequencer

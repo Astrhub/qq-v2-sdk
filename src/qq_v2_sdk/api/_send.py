@@ -13,7 +13,7 @@ from .._upload import UploadSource
 from ..errors import APIError, V2Error, ValidationError
 from ..events import freeze
 from ..identifiers import child_operation_id, text_id
-from ..media_types import MAX_DIRECT_FILE_BYTES, MediaInput, media_url
+from ..media_types import MAX_DIRECT_FILE_BYTES, MediaInput
 from ..replies import MAX_SEQUENCE
 from ..responses import MediaUpload, Scene, SentMessage
 from .media import FILE_TYPES, _prepare_source
@@ -140,9 +140,7 @@ async def send_media(
     text_id(target)
     if not isinstance(file, MediaInput):
         raise ValidationError("invalid_media_input", "Expected a MediaInput.")
-    file.validate()
-    if isinstance(file.value, str):
-        media_url(file.value)
+    file = file._for_upload(allow_url=True)
     if msg_id is not None:
         text_id(msg_id)
     if event_id is not None:
