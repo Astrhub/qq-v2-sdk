@@ -221,7 +221,7 @@ async def reply(client, event):
 
 对于尚未封装成类型化方法的 QQ OpenAPI 接口，可调用 `QQAPI.request(method, path, *, params=None, json_body=None, multipart=None, operation_id=None)`，传入大写 HTTP 方法和以 `/` 开头的相对路径。该入口复用与类型化方法相同的鉴权、并发限制、超时与写入语义，并返回包含 `data`、`status` 和 `trace_id` 的 `HTTPResult`。
 
-传输层会在等待并发名额或 Access Token 之前对查询参数、普通 JSON 请求体和表单字段做快照，并在 HTTP 401 重试时复用该快照。使用 `FilePart` 时，请在请求完成前保持底层媒体源可读。
+传输层会在等待并发名额或 Access Token 之前对查询参数、普通 JSON 请求体和表单字段做快照，并在 HTTP 401 重试时复用该快照。使用 `FilePart` 时，请在请求完成前保持底层媒体源可读。它的 `blob` 需要提供字节数 `size`、关闭状态 `closed` 和异步返回字节块的 `chunks()` 方法。
 
 ```python
 from urllib.parse import quote

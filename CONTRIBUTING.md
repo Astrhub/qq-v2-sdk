@@ -12,7 +12,7 @@ mkdocs build --strict
 python -m build
 ```
 
-Pyright runs in the Python 3.10 dev environment and requires Node.js. Run `python tools/check_pyright.py --update` only when the baseline should be tightened after verifying that existing diagnostics were reduced; new diagnostics are never accepted automatically.
+Run Pyright in the Python 3.10 dev environment with Node.js available. Keep the error baseline empty. The check and its `--update` option both reject new diagnostics.
 
 To run file checks and Ruff on staged files, install [pre-commit](https://pre-commit.com/) and run `pre-commit install` in this checkout.
 
@@ -20,6 +20,29 @@ Use local fixtures for protocol tests. Never commit credentials or contact real 
 
 For API changes, include a focused regression test, update both READMEs and the relevant examples or reference docs, and describe the behavior change in `CHANGELOG.md` and `docs/changelog.zh.md`.
 
+## Local performance checks
+
+Run these scripts from the repository root with the SDK installed. To compare wheels, use the same scripts, Python version, dependencies, CPU allocation, and arguments in each environment. All traffic stays on loopback; the scripts use synthetic messages and test credentials.
+
+```bash
+python benchmarks/parse.py
+python benchmarks/concurrent_http.py
+python benchmarks/verify_webhook.py
+python benchmarks/gateway.py
+python benchmarks/media.py
+python benchmarks/lifecycle.py --cycles 1000
+python benchmarks/lifecycle.py --seconds 86400
+```
+
+The first five scripts accept positive `--warmup`, `--rounds` and `--count` values. Each timed round emits one JSON line with batch throughput and nearest-rank P50, P95 and P99 latencies in microseconds. The final round measures peak Python allocations separately. Compare the median of multiple rounds, and check delivery counts before interpreting timings.
+
+- Parsing uses alternating group and C2C frames. Dispatch includes parsing; fan-out waits for two listeners to receive the same model.
+- HTTP uses 12 workers and six request slots. Each batch refreshes the token once. Time to send includes queueing and token acquisition.
+- Webhook verification uses pre-signed inputs. A duplicate operation covers four concurrent requests and one delivery.
+- Each heartbeat measurement holds the first of eight dispatches and checks the last accepted sequence. Throughput includes draining the burst.
+- Media sends use 128 KiB per file. Each cached batch starts cold and reuses the first upload for subsequent sends.
+
+The lifecycle check either reopens the server for each event or keeps it running at one event per second. It submits two identical signed requests per event and checks for one reply before acknowledgement. It reports task counts, scheduling lag, and, on Linux, resident memory and open file descriptors.
 ## Protocol diff
 
 ```bash

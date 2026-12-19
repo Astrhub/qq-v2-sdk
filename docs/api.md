@@ -166,7 +166,7 @@ Call QQ endpoints through `client.api`, or pass your own `HTTPTransport` to `QQA
 
 For QQ OpenAPI endpoints without a typed method, call `QQAPI.request(method, path, *, params=None, json_body=None, multipart=None, operation_id=None)` with an uppercase HTTP method and a relative path starting with `/`. It shares the same authentication, concurrency limits, timeouts, and write-safety semantics as typed methods and returns an `HTTPResult` with `data`, `status`, and `trace_id`.
 
-The transport snapshots query parameters, ordinary JSON bodies, and form fields before waiting for a request slot or Access Token, and reuses that snapshot on an HTTP 401 retry. Keep every `FilePart` source readable until the request completes.
+The transport snapshots query parameters, ordinary JSON bodies, and form fields before waiting for a request slot or Access Token, and reuses that snapshot on an HTTP 401 retry. Keep every `FilePart` source readable until the request completes. Its `blob` must expose the byte count `size`, a `closed` flag, and a `chunks()` method returning an async iterator of bytes.
 
 ```python
 from urllib.parse import quote
