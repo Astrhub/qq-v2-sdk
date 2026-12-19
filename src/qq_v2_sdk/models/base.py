@@ -187,6 +187,11 @@ class Interaction(Event):
             raise ValidationError(
                 "invalid_source", "Interaction has no reply target for its scene."
             )
+        if self.event_id is None:
+            raise ValidationError(
+                "invalid_source",
+                "Cannot reply to this interaction without an outer event_id.",
+            )
         return await send_text(
             self._api,
             "c2c" if self.scene == "c2c" else "group",

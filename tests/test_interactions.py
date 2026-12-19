@@ -41,7 +41,14 @@ async def test_interaction_uses_separate_ids_for_ack_and_reply():
             api = client.api
             event = parse("INTERACTION_CREATE", api)
             assert event.requires_ack is True
-            await event.ack()
+            payload = event.to_dict()
+            del payload["id"]
+            without_id = parse_event(RawEnvelope(payload, 100), api)
+            with pytest.raises(V2Error, match="interaction.*event_id") as missing:
+                await without_id.reply("no source")
+            assert missing.value.code == "invalid_source"
+            assert missing.value.phase == "not_sent"
+            await without_id.ack()
             await parse("INTERACTION_CREATE", api.with_options()).ack()
             with pytest.raises(V2Error) as conflict:
                 await event.ack(code=1)

@@ -74,7 +74,7 @@ await stream.send("!", final=True)
 
 ## Interaction acknowledgement
 
-Use `reply()` on `GROUP_ADD_ROBOT`, `GROUP_MSG_RECEIVE`, `FRIEND_ADD`, `C2C_MSG_RECEIVE` and group or C2C interactions. Replies use the outer `id` as `event_id` and do not reserve a message sequence.
+Use `reply()` on `GROUP_ADD_ROBOT`, `GROUP_MSG_RECEIVE`, `FRIEND_ADD`, `C2C_MSG_RECEIVE` and group or C2C interactions. Replies use the outer `id` as `event_id` and do not reserve a message sequence. Without the outer ID, `Interaction.reply()` raises `invalid_source`, but `ack()` still uses `d.id`.
 
 Webhook `op=12` confirms delivery. For interaction types 11 and 12, call `ack()` separately with a result code from 0 to 5. It uses `d.id`. Acknowledge command callbacks within three seconds, before doing slow work.
 
