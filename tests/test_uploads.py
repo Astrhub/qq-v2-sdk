@@ -146,3 +146,15 @@ async def test_cached_upload_is_shared_but_sends_are_independent():
     assert [body["msg_seq"] for body in messages] == [1, 2, 3]
     assert sent.upload is again.upload and sent.id != again.id
     assert sent.upload.file_info != direct.upload.file_info
+
+
+async def test_close_cancels_pending_file_preparation(tmp_path):
+    path = tmp_path / "sample.bin"
+    with path.open("wb") as stream:
+        stream.truncate(8 * 1024 * 1024)
+    client = Client("app", "fixture-secret")
+    async with client:
+        upload = asyncio.create_task(client.api.begin_upload("group", "g", path))
+        await asyncio.sleep(0)
+        await client.close()
+        assert upload.cancelled()

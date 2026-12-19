@@ -6,7 +6,7 @@ from uuid import uuid4
 
 from .._upload import UploadSource
 from ..api import QQAPI
-from ..api.media import FILE_TYPES
+from ..api.media import FILE_TYPES, _prepare_source
 from ..api.messages import source_fields
 from ..errors import V2Error, ValidationError
 from ..events import freeze
@@ -46,7 +46,7 @@ async def _upload(
         )
     else:
         if source is None:
-            source = await UploadSource.prepare(file.value)
+            source = await _prepare_source(api.http, file.value)
         async with await api._begin_prepared(
             scene, target, file, parent, source
         ) as task:
@@ -95,7 +95,7 @@ async def send_media(
         if isinstance(file.value, str):
             identity = "url:" + file.value
         else:
-            source = await UploadSource.prepare(file.value)
+            source = await _prepare_source(api.http, file.value)
             identity = source.sha256
         api.http.check()
         key = (api.http.identity.robot, scene, target, file.kind, file.name, identity)

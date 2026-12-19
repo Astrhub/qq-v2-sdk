@@ -56,6 +56,17 @@ def _invalid_upload_response(parent_id: str, exc: ValidationError) -> APIError:
     )
 
 
+async def _prepare_source(http: HTTPTransport, value: object) -> UploadSource:
+    """Stop reading at the current block when the transport closes."""
+    http.check()
+    task = asyncio.current_task()
+    http._upload_tasks.add(task)
+    try:
+        return await UploadSource.prepare(value)
+    finally:
+        http._upload_tasks.discard(task)
+
+
 class NativeUploadHandle:
     """Manage a multipart upload from the first PUT through the final merge.
 
@@ -188,7 +199,7 @@ class NativeUploadHandle:
         if file is None:
             raise ValidationError("invalid_part_state", "The upload task is closed.")
         if self._source is None:
-            self._source = await UploadSource.prepare(file.value)
+            self._source = await _prepare_source(self.view.http, file.value)
         offset, size = self._offset_size(index)
         part = UploadPart(self._source, offset, size)
         payload = FilePart(part, file.name, "application/octet-stream").payload()
@@ -691,7 +702,7 @@ class NativeMediaMixin:
                 "invalid_media_input", "Supply bytes, a Path, or a local MediaInput."
             )
         parent = self._operation_id(operation_id) or uuid4().hex
-        source = await UploadSource.prepare(media.value)
+        source = await _prepare_source(self.http, media.value)
         return await self._begin_prepared(scene, target, media, parent, source)
 
     async def _begin_prepared(

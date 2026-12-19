@@ -1,6 +1,6 @@
 """Call QQ Bot API v2 endpoints over a shared HTTP transport."""
 
-from typing import TYPE_CHECKING
+import qq_v2_sdk
 
 from ..errors import V2Error
 from ..identifiers import text_id
@@ -17,9 +17,6 @@ from .media import NativeMediaMixin, NativeUploadHandle
 from .menus import NativeMenuMixin
 from .messages import NativeMessageMixin
 from .reads import NativeReadMixin
-
-if TYPE_CHECKING:
-    from ..models.sent import SentMessage
 
 __all__ = ("QQAPI", "NativeUploadHandle")
 
@@ -80,7 +77,7 @@ class QQAPI(
         event_id: str | None = None,
         msg_seq: int | None = None,
         operation_id: str | None = None,
-    ) -> "SentMessage":
+    ) -> "qq_v2_sdk.SentMessage":
         """Upload group media and send a separate message using its receipt."""
         from ..models.media import send_media
 
@@ -104,7 +101,7 @@ class QQAPI(
         event_id: str | None = None,
         msg_seq: int | None = None,
         operation_id: str | None = None,
-    ) -> "SentMessage":
+    ) -> "qq_v2_sdk.SentMessage":
         """Upload C2C media and send a separate message using its receipt."""
         from ..models.media import send_media
 
