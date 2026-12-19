@@ -7,7 +7,6 @@ import copy
 import ssl
 from collections.abc import Awaitable, Callable
 from contextlib import AsyncExitStack
-from contextvars import ContextVar
 from dataclasses import replace
 from types import TracebackType
 from typing import Any, Literal, TypeVar
@@ -31,8 +30,6 @@ from .transport import (
     TransportConfig,
     Webhook,
 )
-
-_RECEIVING: ContextVar[object] = ContextVar("qq_receiving", default=None)
 
 _ClientT = TypeVar("_ClientT", bound="Client")
 _Callback = Callable[[Any], Awaitable[None]]
@@ -125,6 +122,7 @@ class Client:
         self._server: _WebhookServer | None = None
         self._runner: asyncio.Task[None] | None = None
         self._readers: set[asyncio.Task] = set()
+        self._receiving: set[asyncio.Task] = set()
         self._event_mode = event_mode
         self._listeners = _Listeners(self)
         self._closed = False
@@ -216,21 +214,28 @@ class Client:
         timeout: float | None = None,
     ) -> Event | RawEnvelope:
         """Wait for one matching event from a non-blocking context."""
-        if self._setup_owner is asyncio.current_task():
+        current = asyncio.current_task()
+        if self._setup_owner is current:
             raise RuntimeError("Cannot use wait_for inside setup_hook")
         self._check_open()
-        if _RECEIVING.get() is self:
+        if current in self._receiving:
             raise RuntimeError(
                 "Use wait_for from a listener, not a blocking event handler"
             )
         return await self._listeners.wait(name, check, timeout)
 
     async def _invoke(self, handler, event) -> None:
-        token = _RECEIVING.set(self)
+        current = asyncio.current_task()
+        assert current is not None
+        if current in self._receiving:
+            # Nested dispatch must leave the outer handler's guard in place.
+            await handler(event)
+            return
+        self._receiving.add(current)
         try:
             await handler(event)
         finally:
-            _RECEIVING.reset(token)
+            self._receiving.remove(current)
 
     async def accept(self, envelope: RawEnvelope) -> None:
         """Wait for the raw hook and matching handler before acknowledging delivery.

@@ -82,7 +82,7 @@ async def serve():
 
 用 `@client.listen("READY")` 或 `client.add_listener("READY", handler, capacity=64, timeout=5)` 注册独立监听器。后者返回 `Subscription`。用 `await subscription.close()` 或 `client.remove_listener("READY", handler)` 取消订阅。每个监听器按顺序处理已经接收的事件，不阻塞投递确认。原始模式下各监听器拿到独立副本，类型化模式下共用只读模型。用 `"*"` 还可以接收未知或异常事件。
 
-在独立监听器中用 `await client.wait_for(name, check=predicate, timeout=seconds)` 等待下一条匹配事件，条件函数必须是同步函数。匹配成功、超时（`asyncio.TimeoutError`）、取消或客户端关闭（`service_stopped`）时，SDK 会移除临时订阅。在主回调或 `setup_hook()` 中调用 `wait_for` 会抛出 `RuntimeError`。
+在独立监听器中用 `await client.wait_for(name, check=predicate, timeout=seconds)` 等待下一条匹配事件，条件函数必须是同步函数。匹配成功、超时（`asyncio.TimeoutError`）、取消或客户端关闭（`service_stopped`）时，SDK 会移除临时订阅。在主回调或 `setup_hook()` 中直接调用 `wait_for` 会抛出 `RuntimeError`。可以另起任务等待后续事件，但主回调不能等待这个任务结束。
 
 每个客户端最多有 32 个订阅（含等待项），共用 16 MiB 队列容量，每个订阅最多排队 64 条事件。用 `@client.event` 注册 `async def on_error(name, error)` 可接收监听器异常、超时和队列溢出通知。溢出时 SDK 会关闭对应订阅并报告 `subscription_gap`。监听器默认超时 5 秒，最长 60 秒。下面的示例给监听器留出 45 秒，用于等待 30 秒并发送回复。
 

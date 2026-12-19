@@ -113,3 +113,28 @@ async def test_waiters_release_capacity_on_timeout_cancellation_and_close():
         asyncio.gather(*waiters[1:], return_exceptions=True), 2
     )
     assert all(isinstance(e, V2Error) and e.code == "service_stopped" for e in results)
+
+
+async def test_background_wait_does_not_inherit_the_primary_handler_guard():
+    release, waiting = asyncio.Event(), asyncio.Event()
+    tasks = []
+    async with Client("app", "fixture-secret") as client:
+
+        async def follow_up():
+            await release.wait()
+            waiting.set()
+            return await client.wait_for("READY", timeout=2)
+
+        @client.event
+        async def on_ready(event):
+            if event.payload["s"] == 1:
+                tasks.append(asyncio.create_task(follow_up()))
+                await client.accept(ready(2))
+            with pytest.raises(RuntimeError, match="wait_for"):
+                await client.wait_for("READY", timeout=0)
+
+        await client.accept(ready(1))
+        release.set()
+        await asyncio.wait_for(waiting.wait(), 2)
+        await client.accept(ready(3))
+        assert (await tasks[0]).payload["s"] == 3
