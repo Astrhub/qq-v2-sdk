@@ -35,7 +35,11 @@ from .transport import (
 _RECEIVING: ContextVar[object] = ContextVar("qq_receiving", default=None)
 
 _ClientT = TypeVar("_ClientT", bound="Client")
-_Handler = TypeVar("_Handler", bound=Callable[[Any], Awaitable[None]])
+_Callback = Callable[[Any], Awaitable[None]]
+_Handler = TypeVar("_Handler", bound=_Callback)
+_EventHandler = TypeVar(
+    "_EventHandler", bound=_Callback | Callable[[str, Exception], Awaitable[None]]
+)
 _HANDLERS = {name: f"on_{name.lower()}" for name in EVENT_NAMES}
 
 
@@ -138,13 +142,15 @@ class Client:
         """Call QQ endpoints through the shared HTTP connection pool."""
         return self._api
 
-    def event(self, handler: _Handler) -> _Handler:
+    def event(self, handler: _EventHandler) -> _EventHandler:
         """Register an async handler for a QQ dispatch.
 
         Name the handler after the event, such as `on_ready` for `READY`.
-        It receives one `RawEnvelope` in `raw` mode or one parsed model in `typed` mode,
+        A dispatch handler receives one `RawEnvelope` in `raw` mode or one parsed model in
+        `typed` mode,
         and overrides the matching method on this instance. `on_raw_event` always receives a
         `RawEnvelope`; `on_unknown_event` is only available in `typed` mode.
+        Use `on_error(name, error)` to handle failures in independent listeners.
         """
         if not _is_async_callback(handler):
             raise TypeError("Event handlers must be async functions")
@@ -162,7 +168,7 @@ class Client:
     def add_listener(
         self,
         name: str,
-        callback: Callable[[Any], Awaitable[None]],
+        callback: _Callback,
         *,
         capacity: int = 64,
         timeout: float = 5.0,
@@ -197,7 +203,7 @@ class Client:
     def remove_listener(
         self,
         name: str,
-        callback: Callable[[Any], Awaitable[None]],
+        callback: _Callback,
     ) -> bool:
         """Remove a listener callback from an event name."""
         return self._listeners.remove(name, callback)
