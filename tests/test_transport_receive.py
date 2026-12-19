@@ -390,6 +390,8 @@ def gateway_document(url, *, shards=1, remaining=100, concurrency=100, reset=864
 
 
 class FakeGatewayHTTP:
+    transport_config = TransportConfig()
+
     def __init__(self, identity, sockets):
         self.identity, self.sockets = identity, list(sockets)
         self.session = self
@@ -605,3 +607,37 @@ async def test_webhook_config_limits_concurrency_and_handler_timeout():
     finally:
         receiver.release.set()
         await hook.aclose()
+
+
+async def test_gateway_overflow_resumes_from_last_accepted_sequence(config):
+    first, second = FakeWS([HELLO, READY, event()]), FakeWS([HELLO])
+    http = FakeGatewayHTTP(config["identity"], [first, second])
+    http.transport_config = TransportConfig(gateway_queue_size=1)
+    started = asyncio.Event()
+    seen = []
+
+    class SlowReceiver:
+        async def accept(self, envelope):
+            seen.append(envelope.payload["s"])
+            if seen[-1] == 2:
+                started.set()
+                try:
+                    await asyncio.Event().wait()
+                except asyncio.CancelledError:
+                    return
+
+    cursor = ShardIngress(SlowReceiver())
+    gateway = Gateway(http, cursor, sleep=reconnect_sleep, jitter=lambda: 0)
+    task = asyncio.create_task(gateway.run())
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        first.frames.put_nowait(event(seq=3))
+        first.frames.put_nowait(event(seq=4))
+        await asyncio.wait_for(second.idle.wait(), 2)
+        assert gateway.last_error == "gateway_queue_full"
+        assert first.closed and seen == [1, 2] and cursor.last_sequence == 1
+        assert second.sent[0]["op"] == 6 and second.sent[0]["d"]["seq"] == 1
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await gateway.close()

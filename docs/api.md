@@ -126,6 +126,7 @@ A custom `session_factory` and a `ws_session` you pass in configure their proxy 
 | `connector_limit` | 8 | Size of the default HTTP connection pool; must be greater than `max_concurrency`. |
 | `proxy` | `None` | HTTP or HTTPS proxy URL for connections the SDK creates. |
 | `max_pending` | 32 | `HTTPTransport.request()` calls waiting or in progress; at least `max_concurrency`. |
+| `gateway_queue_size` | 64 | Positive integer; Dispatch events per WebSocket shard that can wait to be processed, excluding the event currently being received. |
 | `webhook_max_concurrency` | 16 | In-flight tasks and HTTP callback requests handled by the Webhook, each limited to this many at a time. |
 | `body_timeout` | 5.0 | Seconds allowed for reading an inbound Webhook request body. |
 | `handler_timeout` | 5.0 | Seconds allowed for the shared Webhook receive task; retries do not extend it. |

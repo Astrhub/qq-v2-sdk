@@ -18,7 +18,7 @@ from test_transport_receive import (
     gateway_document,
 )
 
-from qq_v2_sdk import ShardIngress
+from qq_v2_sdk import ShardIngress, TransportConfig
 from qq_v2_sdk.errors import V2Error
 from qq_v2_sdk.transport.http import retry_after_seconds
 from qq_v2_sdk.transport.websocket import Gateway, reconnect_delay
@@ -85,6 +85,7 @@ async def test_stale_gateway_address_is_refreshed_after_repeated_failures(
         identity = config["identity"]
         session = None
         discovered = 0
+        transport_config = TransportConfig()
 
         def __init__(self):
             self.destinations = []
@@ -290,6 +291,7 @@ async def test_websocket_handshake_429_uses_header_and_recovers(config, receiver
         class HTTP:
             identity = config["identity"]
             session = aiohttp.ClientSession()
+            transport_config = TransportConfig()
 
             async def request(self, _):
                 return SimpleNamespace(data=gateway_document(url))
@@ -345,6 +347,7 @@ async def test_websocket_handshake_401_is_terminal(config, receiver):
         class HTTP:
             identity = config["identity"]
             session = aiohttp.ClientSession()
+            transport_config = TransportConfig()
 
             async def request(self, _):
                 return SimpleNamespace(data=gateway_document(url))

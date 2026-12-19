@@ -186,6 +186,7 @@ print(result.data, result.status, result.trace_id)
 | `connector_limit` | 8 | 默认 HTTP 连接池的大小，必须大于 `max_concurrency`。 |
 | `proxy` | `None` | SDK 自建连接使用的 HTTP 或 HTTPS 代理地址。 |
 | `max_pending` | 32 | 排队中与进行中的 `HTTPTransport.request()` 请求总数，至少为 `max_concurrency`。 |
+| `gateway_queue_size` | 64 | 正整数，每个 WebSocket 分片可等待处理的 Dispatch 数，不含正在接收的那条。 |
 | `webhook_max_concurrency` | 16 | Webhook 同时处理的 HTTP 回调数和独立在途任务数，两者分别受此上限限制。 |
 | `body_timeout` | 5.0 | 读取 Webhook 入站请求体的超时秒数。 |
 | `handler_timeout` | 5.0 | 共享 Webhook 接收任务的超时秒数，重试不会延长这个时间。 |

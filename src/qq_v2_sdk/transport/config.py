@@ -47,7 +47,7 @@ def _positive_seconds(value: object, name: str) -> None:
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class TransportConfig:
-    """Set HTTP and Webhook capacity, concurrency and timeouts for one instance.
+    """Set transport capacity, concurrency and timeouts for one instance.
 
     Raises:
         ValueError: A count is not a positive integer, or a timeout is not a finite
@@ -57,6 +57,7 @@ class TransportConfig:
     max_concurrency: int = 6
     connector_limit: int = 8
     max_pending: int = 32
+    gateway_queue_size: int = 64
     webhook_max_concurrency: int = 16
     body_timeout: float = 5.0
     handler_timeout: float = 5.0
@@ -67,6 +68,7 @@ class TransportConfig:
             "max_concurrency",
             "connector_limit",
             "max_pending",
+            "gateway_queue_size",
             "webhook_max_concurrency",
         )
         for name in counts:

@@ -541,3 +541,43 @@ async def test_single_shard_preserves_callback_exception_chain(group_env):
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+async def test_slow_dispatch_keeps_heartbeats_and_other_shards_live(group_env):
+    started, release, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
+    seen = []
+
+    class Receiver:
+        async def accept(self, envelope):
+            if envelope.payload["t"] == "READY":
+                return
+            seq = envelope.payload["s"]
+            seen.append(seq)
+            if seq == 101:
+                started.set()
+                await release.wait()
+            if seq == 102:
+                finished.set()
+
+    e = group_env
+    e.group.ingress = Receiver()
+    task, _, _ = await start_group(e, 2)
+    try:
+        left, right = e.sockets[0], e.sockets[1]
+        await left.send_json({"op": 0, "s": 101, "t": "SLOW"})
+        await asyncio.wait_for(started.wait(), 2)
+        await left.send_json({"op": 0, "s": 102, "t": "NEXT"})
+        await left.send_json({"op": 1})
+        assert await asyncio.wait_for(e.beats.get(), 2) == (0, 100)
+        await right.send_json({"op": 0, "s": 2, "t": "OTHER"})
+        await right.send_json({"op": 1})
+        assert await asyncio.wait_for(e.beats.get(), 2) == (1, 2)
+        assert seen == [101, 2]
+        release.set()
+        await asyncio.wait_for(finished.wait(), 2)
+        assert seen == [101, 2, 102]
+        assert e.group.gateways[0].ingress.last_sequence == 102
+    finally:
+        release.set()
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)

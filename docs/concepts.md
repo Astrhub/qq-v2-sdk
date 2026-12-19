@@ -45,6 +45,8 @@ To observe every `op=0` dispatch, including `READY`, `RESUMED` and unknown futur
 
 The SDK waits for the handler to return successfully before it advances the shard’s sequence number or acknowledges a webhook. Concurrent retries with the same signature share one handler call on the same `Webhook` instance. If you need durable delivery, save the event before returning and process it separately.
 
+Each shard reads control frames independently while one worker delivers events in order. Heartbeats and Resume use the last sequence the receiver accepted. If the queue fills, the SDK reports `gateway_queue_full`, disconnects and discards unacknowledged local events. QQ may redeliver them on Resume, so make handlers idempotent.
+
 In a single WebSocket shard, an exception from a callback propagates to the caller. With multiple shards, an ordinary exception from a raw or named callback stops only that shard; `GatewayGroup.status()` marks it `handler_failed` and `reload_required`, and the SDK does not automatically replay the event. If every shard fails, the group fails. Cancellation and gateway authentication errors are not isolated.
 
 In automatic mode, the client uses the shard count QQ recommends. If that count exceeds `max_auto_shards` (32 by default), the client raises `shard_capacity` before opening any WebSocket connections. To run a single shard manually, set `shard=(index, count)` with a zero-based index. Each shard tracks its own sequence number, but all shards in the group share QQ’s Identify rate limit.

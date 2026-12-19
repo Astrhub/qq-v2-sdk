@@ -339,13 +339,18 @@ class Gateway:
                         }
                     )
         self.state = "authenticating"
+        queue: asyncio.Queue[RawEnvelope] = asyncio.Queue(
+            self.http.transport_config.gateway_queue_size
+        )
+        consumer = asyncio.create_task(self._consume(queue), name="qq-v2-ws-dispatch")
         self.tasks = {
-            asyncio.create_task(self._read(), name="qq-v2-ws-read"),
+            consumer,
+            asyncio.create_task(self._read(queue), name="qq-v2-ws-read"),
             asyncio.create_task(self._heartbeat(), name="qq-v2-ws-heartbeat"),
         }
         done, _ = await asyncio.wait(self.tasks, return_when=asyncio.FIRST_COMPLETED)
-        for task in done:
-            await task
+        # Prefer the application error if the reader failed in the same turn.
+        await (consumer if consumer in done else next(iter(done)))
 
     async def _receive(self):
         self.guard()
@@ -364,10 +369,11 @@ class Gateway:
             msg.data.encode() if isinstance(msg.data, str) else msg.data
         )
 
-    async def _read(self):
+    async def _read(self, queue: asyncio.Queue[RawEnvelope]) -> None:
         deadline = self.clock() + self.hello_timeout
+        authenticated = False
         while True:
-            if not self.connected:
+            if not authenticated:
                 async with timeout(max(0, deadline - self.clock())):
                     envelope = await self._receive()
             else:
@@ -392,44 +398,70 @@ class Gateway:
                 if payload.get("d") is not True:
                     self._fresh()
                 raise GatewayClosed(4009)
-            elif op == 0:
-                ready = payload.get("t") == "READY"
-                resumed = payload.get("t") == "RESUMED"
-                session_id = self.session_id
-                if ready:
-                    data = payload.get("d")
-                    if (
-                        not isinstance(data, dict)
-                        or not isinstance(data.get("session_id"), str)
-                        or not 1 <= len(data["session_id"]) <= 512
-                    ):
-                        raise V2Error(
-                            "invalid_ready", "QQ READY lacks a session ID.", status=502
-                        )
-                    session_id = data["session_id"]
-                    self.ingress.last_sequence = None
-                envelope = replace(
-                    envelope,
-                    transport="websocket",
-                    shard=self.shard,
-                    session_id=session_id,
-                    generation=getattr(self.http.identity, "generation", None),
-                )
-                await self.ingress.accept(envelope)
-                if ready:
-                    self.session_id = envelope.session_id
-                if ready or resumed:
-                    if resumed and self.session_id is None:
-                        raise V2Error(
-                            "invalid_resume",
-                            "QQ resumed without a local session.",
-                            status=502,
-                        )
-                    self.connected = True
-                    self.state = "online"
-                    self.last_ack = self.clock()
             else:
-                await self.ingress.accept(envelope)
+                if op == 0 and payload.get("t") in ("READY", "RESUMED"):
+                    authenticated = True
+                try:
+                    queue.put_nowait(envelope)
+                except asyncio.QueueFull:
+                    raise V2Error(
+                        "gateway_queue_full",
+                        "WebSocket dispatch queue is full.",
+                        status=503,
+                    ) from None
+                if queue.qsize() == 1:
+                    # Let the consumer start on the first queued frame before reading another.
+                    await asyncio.sleep(0)
+
+    async def _consume(self, queue: asyncio.Queue[RawEnvelope]) -> None:
+        while True:
+            envelope = await queue.get()
+            try:
+                await self._dispatch(envelope)
+            finally:
+                queue.task_done()
+
+    async def _dispatch(self, envelope: RawEnvelope) -> None:
+        payload = envelope.payload
+        if payload["op"] != 0:
+            await self.ingress.accept(envelope)
+            return
+        ready = payload.get("t") == "READY"
+        resumed = payload.get("t") == "RESUMED"
+        session_id = self.session_id
+        if ready:
+            data = payload.get("d")
+            if (
+                not isinstance(data, dict)
+                or not isinstance(data.get("session_id"), str)
+                or not 1 <= len(data["session_id"]) <= 512
+            ):
+                raise V2Error(
+                    "invalid_ready", "QQ READY lacks a session ID.", status=502
+                )
+            session_id = data["session_id"]
+            self.session_id = None
+            self.ingress.last_sequence = None
+        if resumed and session_id is None:
+            raise V2Error(
+                "invalid_resume",
+                "QQ resumed without a local session.",
+                status=502,
+            )
+        envelope = replace(
+            envelope,
+            transport="websocket",
+            shard=self.shard,
+            session_id=session_id,
+            generation=getattr(self.http.identity, "generation", None),
+        )
+        await self.ingress.accept(envelope)
+        if ready:
+            self.session_id = envelope.session_id
+        if ready or resumed:
+            self.connected = True
+            self.state = "online"
+            self.last_ack = self.clock()
 
     async def _send_heartbeat(self):
         self.guard()
@@ -457,6 +489,8 @@ class Gateway:
 
     async def _disconnect(self, *, preserve_error=False):
         tasks, self.tasks = self.tasks, set()
+        if tasks:
+            self.ingress._invalidate()
         for task in tasks:
             task.cancel()
         if tasks:
