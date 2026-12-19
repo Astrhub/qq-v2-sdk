@@ -29,6 +29,18 @@
       show_docstring_parameters: false
       show_docstring_returns: false
 
+## 解析事件
+
+`parse_event(envelope, client.api)` 可以把 `op=0` 事件解析为模型。模型的 `author.id` 在群聊中取自 `author.member_openid`，在单聊中取自 `author.user_openid`，频道和频道私信则使用原始的 `author.id`。`event.raw` 的每一层都只读。需要修改时，用 `event.to_dict()` 或 `event.envelope.payload` 获取独立副本。未知事件或结构异常的事件返回 `GenericEvent`，可通过 `schema_missing` 和 `schema_invalid` 查看字段问题。
+
+```python
+from qq_v2_sdk import GroupMessage, parse_event
+
+event = parse_event(envelope, client.api)
+if isinstance(event, GroupMessage):
+    print(event.group_openid, event.author.id, event.content)
+```
+
 ## 事件订阅
 
 从 `Intents.none()`、`Intents.default()` 或 `Intents.all()` 开始，按需把下列属性设为 `True` 或 `False`。如果已经知道要处理的 QQ 事件名，也可以直接调用 `Intents.from_events()` 来选择对应的事件族。

@@ -11,6 +11,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 - Add `Client` raw event hook `on_raw_event` for every `op=0` dispatch before event-specific handlers, and `Intents.from_raw()` for explicit 32-bit masks, with subtraction to remove subscription bits.
 - Add `V2Error` subclasses covering the `APIError`, `NetworkError` and `ValidationError` categories, plus a read-only `retry_after_seconds` property.
 - Add `tools/protocol_diff.py` to compare the SDK against QQ official API v2 Markdown snapshots, and add `source`, `since` and `deprecated` fields to `Endpoint`.
+- Add `parse_event()` and immutable high-level event models (`Event`, `GenericEvent`, `ConnectionEvent`, `Notification`, `Interaction` and the message models) for decoding `op=0` envelopes outside the client.
 
 ### Fixed
 

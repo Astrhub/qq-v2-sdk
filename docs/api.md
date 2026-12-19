@@ -29,6 +29,18 @@ Some typed methods accept additional QQ fields through keyword arguments: `post_
 
 Pass only fields QQ has opened for that endpoint; call `request()` for endpoints and fields without typed support. An extension key that collides with any standard parameter of the method, including one left at its default, raises `V2Error` with code `invalid_request` before the request is sent. The same happens for a key that overrides authentication, identity, reply source or a validated field.
 
+## Event parsing
+
+`parse_event(envelope, client.api)` returns a model for an `op=0` dispatch. The sender’s `author.id` comes from `author.member_openid` in groups, `author.user_openid` in C2C chats and `author.id` in channels and direct messages. `event.raw` is read-only at every level. Use `event.to_dict()` or `event.envelope.payload` for a detached mutable copy. Unknown or malformed events yield `GenericEvent`; check `schema_missing` and `schema_invalid` for field diagnostics.
+
+```python
+from qq_v2_sdk import GroupMessage, parse_event
+
+event = parse_event(envelope, client.api)
+if isinstance(event, GroupMessage):
+    print(event.group_openid, event.author.id, event.content)
+```
+
 ## Intents
 
 `Intents.from_raw(mask)` builds an `Intents` from an explicit integer in `0..2**32-1`; `|` and `&` combine the whole 32-bit mask, including unknown bits, while `~` returns only the complement within the SDK-known event families, so flipping twice does not restore unknown bits. To remove specified subscription bits and keep the remaining unknown bits, use subtraction. Other constructors keep rejecting unknown bits.

@@ -135,17 +135,18 @@ class NativeEvent:
         payload = self.raw()
         return cast(TypedNotice, {"t": self.t, "d": payload["d"]})
 
-    def raw(self):
+    def raw(self) -> dict[str, Any]:
         """Copy the entire payload into mutable mappings and lists."""
-        return self._thaw(self._payload)
+        return thaw(self._payload)
 
-    @staticmethod
-    def _thaw(value):
-        if isinstance(value, MappingProxyType):
-            return {key: NativeEvent._thaw(item) for key, item in value.items()}
-        if isinstance(value, tuple):
-            return [NativeEvent._thaw(item) for item in value]
-        return value
+
+def thaw(value: Any) -> Any:
+    """Copy frozen mappings and tuples into mutable mappings and lists."""
+    if isinstance(value, MappingProxyType):
+        return {key: thaw(item) for key, item in value.items()}
+    if isinstance(value, tuple):
+        return [thaw(item) for item in value]
+    return value
 
 
 _STOP = object()
