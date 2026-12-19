@@ -14,6 +14,7 @@
 - Call new QQ OpenAPI endpoints with `QQAPI.request()` and pass new fields to supported methods with `extra_body` or `extra_query`.
 - Inline type hints and a `py.typed` marker for type checkers.
 - An immutable `TransportConfig` to tune HTTP connection pooling, concurrency limits, timeouts and an optional HTTP(S) proxy.
+- Build Markdown, templates, image-text cards, Embed, Ark, buttons and keyboards with typed builders accepted directly by message methods or via `.to_dict()`.
 
 ## Installation
 

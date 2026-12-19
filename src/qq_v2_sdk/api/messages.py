@@ -2,8 +2,10 @@
 
 import copy
 import json
+from typing import Any
 from urllib.parse import quote
 
+from ..builders import Ark, Embed, KeyboardBuilder, Markdown, TuwenCard
 from ..cards import official_tuwen_card
 from ..errors import APIError, V2Error, ValidationError
 from ..identifiers import text_id
@@ -22,6 +24,50 @@ def fields(**values: object) -> dict:
     return {
         key: copy.deepcopy(value) for key, value in values.items() if value is not None
     }
+
+
+_BUILDERS = {
+    "markdown": Markdown,
+    "keyboard": KeyboardBuilder,
+    "embed": Embed,
+    "ark": Ark,
+}
+
+
+def _message_fields(scene: str, **values: Any) -> dict:
+    body = {}
+    for key, value in values.items():
+        if value is None:
+            continue
+        builder = _BUILDERS.get(key)
+        if builder is None or isinstance(value, dict):
+            body[key] = copy.deepcopy(value)
+            continue
+        if not isinstance(value, builder):
+            raise ValidationError("invalid_message", f"Unexpected builder for {key}.")
+        if isinstance(value, (Ark, Embed)) and scene in ("group", "c2c"):
+            raise ValidationError("invalid_message", "Use Ark or Embed in a guild.")
+        if isinstance(value, Markdown):
+            conflicts = ("content", "ark", "embed", "media", "input_notify", "image")
+            if values.get("msg_type", 2) != 2 or any(
+                values.get(field) is not None for field in conflicts
+            ):
+                raise ValidationError("invalid_message", "Use Markdown on its own.")
+        payload = value.to_dict()
+        if isinstance(value, KeyboardBuilder):
+            _check_keyboard(scene, payload)
+        body[key] = payload
+    return body
+
+
+def _check_keyboard(scene: str, keyboard: dict) -> None:
+    for row in keyboard.get("content", {}).get("rows", ()):
+        for button in row["buttons"]:
+            action = button["action"]
+            if scene != "c2c" and action.get("enter"):
+                raise ValidationError("invalid_message", "Use enter only in C2C chats.")
+            if scene != "channel" and action["permission"]["type"] == 3:
+                raise ValidationError("invalid_message", "Use roles only in channels.")
 
 
 def source_fields(body: dict) -> dict:
@@ -223,17 +269,17 @@ class NativeMessageMixin:
         group_openid: str,
         msg_type: int = 0,
         content: str | None = None,
-        embed: dict | None = None,
-        ark: dict | None = None,
+        embed: dict | Embed | None = None,
+        ark: dict | Ark | None = None,
         message_reference: dict | None = None,
         media: dict | None = None,
         msg_id: str | None = None,
         msg_seq: int | None = None,
         event_id: str | None = None,
-        markdown: dict | None = None,
-        keyboard: dict | None = None,
+        markdown: dict | Markdown | None = None,
+        keyboard: dict | KeyboardBuilder | None = None,
         *,
-        card: dict | None = None,
+        card: dict | TuwenCard | None = None,
         operation_id: str | None = None,
         extra_body: dict[str, object] | None = None,
     ) -> dict:
@@ -255,12 +301,17 @@ class NativeMessageMixin:
                     "invalid_message",
                     "Image-text cards cannot mix content, Markdown or media.",
                 )
-            card = official_tuwen_card(card)
+            card = (
+                card.to_dict()
+                if isinstance(card, TuwenCard)
+                else official_tuwen_card(card)
+            )
         elif card is not None:
             raise ValidationError(
                 "invalid_message", "card is only valid for msg_type=8."
             )
-        body = fields(
+        body = _message_fields(
+            "group",
             msg_type=msg_type,
             content=content,
             embed=embed,
@@ -286,19 +337,19 @@ class NativeMessageMixin:
         openid: str,
         msg_type: int = 0,
         content: str | None = None,
-        embed: dict | None = None,
-        ark: dict | None = None,
+        embed: dict | Embed | None = None,
+        ark: dict | Ark | None = None,
         message_reference: dict | None = None,
         media: dict | None = None,
         msg_id: str | None = None,
         msg_seq: int | None = None,
         event_id: str | None = None,
-        markdown: dict | None = None,
-        keyboard: dict | None = None,
+        markdown: dict | Markdown | None = None,
+        keyboard: dict | KeyboardBuilder | None = None,
         *,
         is_wakeup: bool | None = None,
         input_notify: dict | None = None,
-        card: dict | None = None,
+        card: dict | TuwenCard | None = None,
         operation_id: str | None = None,
         extra_body: dict[str, object] | None = None,
     ) -> dict:
@@ -324,12 +375,17 @@ class NativeMessageMixin:
                     "invalid_message",
                     "Image-text cards cannot mix content, Markdown or media.",
                 )
-            card = official_tuwen_card(card)
+            card = (
+                card.to_dict()
+                if isinstance(card, TuwenCard)
+                else official_tuwen_card(card)
+            )
         elif card is not None:
             raise ValidationError(
                 "invalid_message", "card is only valid for msg_type=8."
             )
-        body = fields(
+        body = _message_fields(
+            "c2c",
             msg_type=msg_type,
             content=content,
             embed=embed,
@@ -420,15 +476,15 @@ class NativeMessageMixin:
         self,
         channel_id: str,
         content: str | None = None,
-        embed: dict | None = None,
-        ark: dict | None = None,
+        embed: dict | Embed | None = None,
+        ark: dict | Ark | None = None,
         message_reference: dict | None = None,
         image: str | None = None,
         file_image: bytes | FilePart | None = None,
         msg_id: str | None = None,
         event_id: str | None = None,
-        markdown: dict | None = None,
-        keyboard: dict | None = None,
+        markdown: dict | Markdown | None = None,
+        keyboard: dict | KeyboardBuilder | None = None,
         *,
         operation_id: str | None = None,
         extra_body: dict[str, object] | None = None,
@@ -439,7 +495,10 @@ class NativeMessageMixin:
         """
         if image is not None:
             media_url(image)
-        body = fields(
+        if isinstance(markdown, Markdown) and file_image is not None:
+            raise ValidationError("invalid_message", "Use Markdown on its own.")
+        body = _message_fields(
+            "channel",
             content=content,
             embed=embed,
             ark=ark,
@@ -463,14 +522,14 @@ class NativeMessageMixin:
     async def post_keyboard_message(
         self,
         channel_id: str,
-        keyboard: dict | None = None,
-        markdown: dict | None = None,
+        keyboard: dict | KeyboardBuilder | None = None,
+        markdown: dict | Markdown | None = None,
         *,
         operation_id: str | None = None,
         extra_body: dict[str, object] | None = None,
     ) -> dict:
         """Send a keyboard to a channel while the bot is connected over WebSocket."""
-        body = fields(keyboard=keyboard, markdown=markdown)
+        body = _message_fields("channel", keyboard=keyboard, markdown=markdown)
         body = merge_extra(body, extra_body, _MESSAGE_FIELDS)
         return await self._native_send(
             f"/channels/{segment(channel_id)}/messages", body, operation_id=operation_id
@@ -508,15 +567,15 @@ class NativeMessageMixin:
         self,
         guild_id: str,
         content: str | None = None,
-        embed: dict | None = None,
-        ark: dict | None = None,
+        embed: dict | Embed | None = None,
+        ark: dict | Ark | None = None,
         message_reference: dict | None = None,
         image: str | None = None,
         file_image: bytes | FilePart | None = None,
         msg_id: str | None = None,
         event_id: str | None = None,
-        markdown: dict | None = None,
-        keyboard: dict | None = None,
+        markdown: dict | Markdown | None = None,
+        keyboard: dict | KeyboardBuilder | None = None,
         *,
         operation_id: str | None = None,
         extra_body: dict[str, object] | None = None,
@@ -532,7 +591,8 @@ class NativeMessageMixin:
             )
         if image is not None:
             media_url(image)
-        body = fields(
+        body = _message_fields(
+            "dm",
             content=content,
             embed=embed,
             ark=ark,
@@ -621,15 +681,19 @@ class NativeMessageMixin:
         patch_msg_id: str,
         msg_id: str | None = None,
         event_id: str | None = None,
-        markdown: dict | None = None,
-        keyboard: dict | None = None,
+        markdown: dict | Markdown | None = None,
+        keyboard: dict | KeyboardBuilder | None = None,
         *,
         operation_id: str | None = None,
     ) -> dict | None:
         """Update the Markdown or keyboard of a channel message."""
         body = source_fields(
-            fields(
-                msg_id=msg_id, event_id=event_id, markdown=markdown, keyboard=keyboard
+            _message_fields(
+                "channel",
+                msg_id=msg_id,
+                event_id=event_id,
+                markdown=markdown,
+                keyboard=keyboard,
             )
         )
         return await self._native_write(

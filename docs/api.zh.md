@@ -72,6 +72,27 @@ await stream.send("，世界")
 await stream.send("！", final=True)
 ```
 
+## 消息构造器
+
+对应字段可以直接传入构造器，也可以调用 `.to_dict()` 取得普通字典；字典仍然可用。字段不合法时抛出 `ValidationError('invalid_message', ...)`。
+
+- `Markdown(content=None, *, template_id=None, custom_template_id=None, params=None, force_verify_image_resource=None)`：群聊和单聊优先使用原生 Markdown，QQ 已废弃模板。`content` 与模板字段互斥，`template_id` 和 `custom_template_id` 二选一，`params` 映射字符串到字符串列表。
+- `TuwenCard(title, description, url, pic_url)`：用于类型 8 的图文卡片。
+- `Embed(title, *, prompt=None, thumbnail=None, fields=None)` 和 `Ark(template_id, kv)`：在频道和频道私信中使用 Embed 和 Ark。
+- `Button(label, data, *, type, id=None, style=0, visited_label=None, enter=None, reply=None, permission=None)`：类型 0、1、2 分别为跳转、回调和指令按钮。`enter=True` 仅适用于单聊。
+- `KeyboardBuilder(*, id=None).row(*buttons)`：链式添加行，最多 5 行、每行 5 个按钮。默认权限类型为 2，支持自定义权限字典。身份组权限仅适用于子频道。
+
+```python
+from qq_v2_sdk import Button, KeyboardBuilder, Markdown
+
+await api.post_group_message(
+    group_openid,
+    msg_type=2,
+    markdown=Markdown("..."),
+    keyboard=KeyboardBuilder().row(Button("Next", "/next", type=2)),
+)
+```
+
 ## Webhook 服务
 
 ```python

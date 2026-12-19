@@ -72,6 +72,27 @@ await stream.send(", world")
 await stream.send("!", final=True)
 ```
 
+## Message builders
+
+Pass a builder directly in the corresponding field or call `.to_dict()` for a plain dictionary; dictionaries remain supported. Invalid fields raise `ValidationError('invalid_message', ...)`.
+
+- `Markdown(content=None, *, template_id=None, custom_template_id=None, params=None, force_verify_image_resource=None)`: Use native Markdown in group and C2C chats, where QQ has deprecated templates. `content` and the template fields are mutually exclusive. Choose either `template_id` or `custom_template_id`; `params` maps strings to lists of strings.
+- `TuwenCard(title, description, url, pic_url)`: Use for a type 8 image-text card.
+- `Embed(title, *, prompt=None, thumbnail=None, fields=None)` and `Ark(template_id, kv)`: Use Embed and Ark in guild channels and guild direct messages.
+- `Button(label, data, *, type, id=None, style=0, visited_label=None, enter=None, reply=None, permission=None)`: Types 0, 1 and 2 are link, callback and command buttons. `enter=True` applies only to C2C chats.
+- `KeyboardBuilder(*, id=None).row(*buttons)`: Chain up to 5 rows of 5 buttons. The default permission type is 2; custom permission dictionaries are accepted. Identity-group permissions apply only to guild subchannels.
+
+```python
+from qq_v2_sdk import Button, KeyboardBuilder, Markdown
+
+await api.post_group_message(
+    group_openid,
+    msg_type=2,
+    markdown=Markdown("..."),
+    keyboard=KeyboardBuilder().row(Button("Next", "/next", type=2)),
+)
+```
+
 ## Webhook server
 
 ```python

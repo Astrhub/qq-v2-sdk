@@ -12,6 +12,7 @@
 - 用 `parse_event()` 解析事件，在类型化模式下用 `on_unknown_event` 处理未知或异常事件。
 - 用 `C2CMessage.reply_stream()` 发送单聊流式回复。
 - 可以用 `QQAPI.request()` 调用尚未封装的 QQ OpenAPI 接口，也可以用 `extra_body` 或 `extra_query` 给已有方法传入 QQ 新开放的字段。
+- 用类型化构造器构建 Markdown、模板、图文卡片、Embed、Ark、按钮和键盘，消息方法可直接传入这些构造器或通过 `.to_dict()` 转为字典。
 - 源码自带类型标注，包内包含供类型检查器识别的 `py.typed` 标记。
 - 用不可变的 `TransportConfig` 调整 HTTP 连接池、并发上限、超时和可选的 HTTP(S) 代理。
 

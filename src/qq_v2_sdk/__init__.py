@@ -4,6 +4,7 @@ from importlib.metadata import PackageNotFoundError, version
 
 from ._hash import digest
 from .api import QQAPI, NativeUploadHandle
+from .builders import Ark, Button, Embed, KeyboardBuilder, Markdown, TuwenCard
 from .cards import official_tuwen_card
 from .catalog import (
     CONNECTION_EVENTS,
@@ -90,14 +91,17 @@ __all__ = (
     "QQAPI",
     "SHAPES",
     "APIError",
+    "Ark",
     "AuthError",
     "BadRequestError",
+    "Button",
     "C2CMessage",
     "C2CNotification",
     "CallOptions",
     "Client",
     "ConnectionEvent",
     "DirectMessage",
+    "Embed",
     "Endpoint",
     "Event",
     "EventBus",
@@ -117,6 +121,8 @@ __all__ = (
     "IdentifyBudget",
     "Intents",
     "Interaction",
+    "KeyboardBuilder",
+    "Markdown",
     "MediaInput",
     "Message",
     "NativeEvent",
@@ -139,6 +145,7 @@ __all__ = (
     "Subscription",
     "TransportConfig",
     "TransportIdentity",
+    "TuwenCard",
     "TypedNotice",
     "User",
     "V2Error",
