@@ -20,6 +20,7 @@ class _Listeners(EventBus):
         super().__init__()
         self.client = client
         self._reports: set[asyncio.Task] = set()
+        self._gap_reports: set[asyncio.Task] = set()
 
     def matching(self, name: object) -> tuple[Subscription, ...]:
         """Return subscriptions that accept the given event name."""
@@ -31,16 +32,22 @@ class _Listeners(EventBus):
             if "*" in sub.names or (isinstance(name, str) and name in sub.names)
         )
 
+    def registered(self, name: str, callback: Any) -> tuple[Subscription, ...]:
+        """Find active registrations by exact name and callback, excluding waiters."""
+        if callback is None:
+            return ()
+        return tuple(
+            sub
+            for sub in self.subscriptions
+            if name in sub.names and sub.callback == callback
+        )
+
     def remove(self, name: str, callback: Any) -> bool:
         """Stop every subscription with the name and matching callback."""
-        if callback is None:
-            return False
-        removed = False
-        for sub in tuple(self.subscriptions):
-            if name in sub.names and sub.callback == callback:
-                sub._stop()
-                removed = True
-        return removed
+        targets = self.registered(name, callback)
+        for sub in targets:
+            sub._stop()
+        return bool(targets)
 
     async def wait(self, name: str, check: Any, seconds: float | None) -> Any:
         """Wait for the next matching event, stopping when the client closes."""
@@ -83,21 +90,21 @@ class _Listeners(EventBus):
     def _report(self, sub: Subscription, exc: Exception) -> None:
         name = next(iter(sub.names))
         handler = getattr(self.client, "on_error", None)
+        gap = sub.gap is not None and isinstance(exc, V2Error) and exc.code == sub.gap
+        kind = sub.gap if gap else type(exc).__name__
         if not callable(handler):
-            logger.warning(
-                "QQ V2 event listener failed: name=%s error=%s",
-                name,
-                type(exc).__name__,
-            )
+            logger.warning("QQ V2 event listener failed: name=%s error=%s", name, kind)
             return
-        if len(self._reports) >= self.capacity:
-            logger.warning("QQ V2 event error report dropped: name=%s", name)
+        # A burst of ordinary errors must not silence subscription loss notifications.
+        reports = self._gap_reports if gap else self._reports
+        if len(reports) >= self.capacity:
+            logger.warning("QQ V2 event report dropped: name=%s error=%s", name, kind)
             return
         task = asyncio.create_task(
             self._notify(handler, name, exc), name="qq-v2-sdk-report"
         )
-        self._reports.add(task)
-        task.add_done_callback(self._reports.discard)
+        reports.add(task)
+        task.add_done_callback(reports.discard)
 
     async def _notify(self, handler: Any, name: str, exc: Exception) -> None:
         try:
@@ -118,7 +125,8 @@ class _Listeners(EventBus):
             await super().close()
         finally:
             current = asyncio.current_task()
-            reports = [task for task in self._reports if task is not current]
+            pending = self._reports | self._gap_reports
+            reports = [task for task in pending if task is not current]
             for task in reports:
                 task.cancel()
             if reports:

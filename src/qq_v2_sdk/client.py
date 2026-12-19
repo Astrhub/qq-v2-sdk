@@ -198,6 +198,10 @@ class Client:
 
         return decorator
 
+    def has_listener(self, name: str, callback: _Callback) -> bool:
+        """Check whether this exact name and callback still have an active subscription."""
+        return bool(self._listeners.registered(name, callback))
+
     def remove_listener(
         self,
         name: str,

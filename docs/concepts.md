@@ -82,7 +82,9 @@ Register an independent listener with `@client.listen("READY")` or `client.add_l
 
 Use `await client.wait_for(name, check=predicate, timeout=seconds)` in a listener, not a blocking primary handler. The predicate is synchronous. The temporary subscription ends on a match, timeout (`asyncio.TimeoutError`), cancellation or shutdown (`service_stopped`). Calling `wait_for` directly in a primary handler or `setup_hook()` raises `RuntimeError`. A separate task can wait for later events, but the handler must return without waiting for that task.
 
-Up to 32 subscriptions, including waits, share a 16 MiB queue budget. Each queue holds up to 64 events. Register `async def on_error(name, error)` with `@client.event` to handle listener exceptions, timeouts and queue overflow. Overflow closes that subscription with `subscription_gap`. The default listener timeout is 5 seconds (maximum 60). The example allows 45 seconds for a 30-second wait and the reply.
+Up to 32 subscriptions, including waits, share a 16 MiB queue budget. Each queue holds up to 64 events. The default listener timeout is 5 seconds (maximum 60). The example allows 45 seconds for a 30-second wait and the reply.
+
+Register `async def on_error(name, error)` with `@client.event` to handle failures. Overflow stops the affected subscription with `subscription_gap`. Ordinary failures and gap notifications each allow 32 concurrent reports. If a limit is reached, the SDK logs further reports instead. Use `client.has_listener(name, callback)` to check whether the exact registration is still active, using `"*"` for a wildcard. Registering again only restores future delivery.
 
 [See the complete listener example.](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/listeners.py)
 

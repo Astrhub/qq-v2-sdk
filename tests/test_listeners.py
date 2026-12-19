@@ -138,3 +138,41 @@ async def test_background_wait_does_not_inherit_the_primary_handler_guard():
         await asyncio.wait_for(waiting.wait(), 2)
         await client.accept(ready(3))
         assert (await tasks[0]).payload["s"] == 3
+
+
+async def test_busy_error_handlers_do_not_hide_a_listener_gap():
+    errors, gap = asyncio.Queue(), asyncio.Event()
+    started, blocked = asyncio.Event(), asyncio.Event()
+    async with Client("app", "fixture-secret") as client:
+
+        @client.event
+        async def on_error(name, error):
+            if isinstance(error, V2Error) and error.code == "subscription_gap":
+                gap.set()
+            else:
+                errors.put_nowait(name)
+                await blocked.wait()
+
+        async def fail(event):
+            raise RuntimeError("busy")
+
+        for _ in range(32):
+            client.add_listener("READY", fail)
+        await client.accept(ready(1))
+        for _ in range(32):
+            assert await asyncio.wait_for(errors.get(), 2) == "READY"
+        assert client.remove_listener("READY", fail)
+
+        @client.listen("READY", capacity=1)
+        async def slow(event):
+            started.set()
+            await blocked.wait()
+
+        assert client.has_listener("READY", slow)
+        await client.accept(ready(2))
+        await asyncio.wait_for(started.wait(), 2)
+        await client.accept(ready(3))
+        await client.accept(ready(4))
+        assert not client.has_listener("READY", slow)
+        await asyncio.wait_for(gap.wait(), 2)
+        blocked.set()

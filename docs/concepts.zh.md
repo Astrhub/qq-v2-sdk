@@ -84,7 +84,9 @@ async def serve():
 
 在独立监听器中用 `await client.wait_for(name, check=predicate, timeout=seconds)` 等待下一条匹配事件，条件函数必须是同步函数。匹配成功、超时（`asyncio.TimeoutError`）、取消或客户端关闭（`service_stopped`）时，SDK 会移除临时订阅。在主回调或 `setup_hook()` 中直接调用 `wait_for` 会抛出 `RuntimeError`。可以另起任务等待后续事件，但主回调不能等待这个任务结束。
 
-每个客户端最多有 32 个订阅（含等待项），共用 16 MiB 队列容量，每个订阅最多排队 64 条事件。用 `@client.event` 注册 `async def on_error(name, error)` 可接收监听器异常、超时和队列溢出通知。溢出时 SDK 会关闭对应订阅并报告 `subscription_gap`。监听器默认超时 5 秒，最长 60 秒。下面的示例给监听器留出 45 秒，用于等待 30 秒并发送回复。
+每个客户端最多有 32 个订阅（含等待项），共用 16 MiB 队列容量，每个订阅最多排队 64 条事件。监听器默认超时 5 秒，最长 60 秒。下面的示例给监听器留出 45 秒，用于等待 30 秒并发送回复。
+
+用 `@client.event` 注册 `async def on_error(name, error)` 可以接收错误通知。队列溢出时，SDK 会关闭对应订阅并报告 `subscription_gap`。普通错误和订阅缺口各自最多同时发送 32 个通知，超出各自上限的通知只记日志。用 `client.has_listener(name, callback)` 可以按注册时的事件名和回调查询订阅是否仍然有效，通配订阅请传 `"*"`。重新注册只能接收后续事件。
 
 [查看完整的监听器示例。](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/listeners.py)
 
