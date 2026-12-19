@@ -44,19 +44,23 @@ class MediaUpload:
 class _RecallPort(Protocol):
     async def recall_group_message(
         self, target: str, message_id: str, /, *, operation_id: str | None = None
-    ) -> dict | None: ...
+    ) -> dict | None:
+        raise NotImplementedError
 
     async def recall_c2c_message(
         self, target: str, message_id: str, /, *, operation_id: str | None = None
-    ) -> dict | None: ...
+    ) -> dict | None:
+        raise NotImplementedError
 
     async def recall_message(
         self, target: str, message_id: str, /, *, operation_id: str | None = None
-    ) -> dict | None: ...
+    ) -> dict | None:
+        raise NotImplementedError
 
     async def recall_dms(
         self, target: str, message_id: str, /, *, operation_id: str | None = None
-    ) -> dict | None: ...
+    ) -> dict | None:
+        raise NotImplementedError
 
 
 Scene = Literal["group", "c2c", "channel", "dm"]
