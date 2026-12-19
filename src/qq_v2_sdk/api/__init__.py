@@ -3,6 +3,7 @@
 from ..errors import V2Error
 from ..identifiers import text_id
 from ..protocol import RequestSpec
+from ..replies import ReplySequencer, ReplySequenceStore
 from ..transport import HTTPResult, HTTPTransport
 from ..types import CallOptions
 from .group_admin import NativeGroupAdminMixin
@@ -33,11 +34,18 @@ class QQAPI(
     """
 
     def __init__(
-        self, http: HTTPTransport, *, options: CallOptions | None = None
+        self,
+        http: HTTPTransport,
+        *,
+        options: CallOptions | None = None,
+        reply_sequencer: ReplySequenceStore | None = None,
     ) -> None:
         """Bind default call options without taking ownership of the transport."""
         super().__init__(http.identity, http, RequestSpec)
         self.options = options if options is not None else CallOptions()
+        self.reply_sequencer: ReplySequenceStore = (
+            ReplySequencer() if reply_sequencer is None else reply_sequencer
+        )
 
     def with_options(
         self, *, operation_id: str | None = None, owner: object | None = None
@@ -48,7 +56,11 @@ class QQAPI(
             operation_id: Correlate write failures unless a call supplies its own ID.
             owner: Associate the view with the calling subscriber.
         """
-        return QQAPI(self.http, options=CallOptions(operation_id, owner))
+        return QQAPI(
+            self.http,
+            options=CallOptions(operation_id, owner),
+            reply_sequencer=self.reply_sequencer,
+        )
 
     async def request(
         self,

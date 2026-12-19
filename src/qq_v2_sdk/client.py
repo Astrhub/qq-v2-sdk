@@ -17,6 +17,7 @@ from .events import _is_async_callback
 from .intents import Intents
 from .models import GenericEvent, parse_event
 from .protocol import RawEnvelope, RobotKey, TransportIdentity
+from .replies import ReplySequenceStore
 from .transport import (
     MAX_AUTO_SHARDS,
     GatewayGroup,
@@ -43,6 +44,7 @@ class Client:
         environment: Use `production`; the SDK rejects sandbox requests.
         transport_config: Share concurrency and timeout limits with the HTTP and Webhook transports.
         event_mode: Pass raw envelopes by default or typed models to named handlers.
+        reply_sequencer: Share sequence allocation across API views; defaults to in-memory state.
     """
 
     def __init__(
@@ -58,6 +60,7 @@ class Client:
         environment: Literal["production", "sandbox"] = "production",
         transport_config: TransportConfig | None = None,
         event_mode: Literal["raw", "typed"] = "raw",
+        reply_sequencer: ReplySequenceStore | None = None,
     ) -> None:
         if event_mode not in ("raw", "typed"):
             raise ValueError('event_mode must be "raw" or "typed"')
@@ -72,7 +75,7 @@ class Client:
             ssl_context=ssl_context,
             transport_config=transport_config,
         )
-        self._api = QQAPI(self._http)
+        self._api = QQAPI(self._http, reply_sequencer=reply_sequencer)
         self._gateway = GatewayGroup(
             self._http,
             self,

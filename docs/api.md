@@ -41,6 +41,22 @@ if isinstance(event, GroupMessage):
     print(event.group_openid, event.author.id, event.content)
 ```
 
+## Replying
+
+`await message.reply(text)` sends a reply to the original conversation. For a private reply to a group message, use `await message.reply_private(user_openid, text)` with the sender’s C2C OpenID. The sender must be a friend of the bot. Guild channels use `channel_id` and guild direct messages use `guild_id`; neither accepts `msg_seq`.
+
+Group and C2C replies share one sequence per bot, environment and original `msg_id` across the same `QQAPI` and its `with_options()` views. Numbers start at 1. Explicit numbers must increase (`sequence_conflict`). A failed send does not release its number. QQ enforces reply quotas separately.
+
+By default, `ReplySequencer` tracks up to 32,768 sources for one hour from the first reservation. At capacity, only new sources fail with `reply_capacity` and `phase="not_sent"`. Pass `reply_sequencer=ReplySequencer(capacity=...)` or a shared `ReplySequenceStore` to `Client` or `QQAPI`. Low-level calls manage their own numbers.
+
+Use `SentMessage.id` to identify the sent reply, `ref_idx` to quote it and `await sent.recall()` to recall it. QQ allows two minutes to recall group and C2C replies.
+
+```python
+event = parse_event(envelope, client.api)
+if isinstance(event, GroupMessage):
+    sent = await event.reply("Hello!")
+```
+
 ## Intents
 
 `Intents.from_raw(mask)` builds an `Intents` from an explicit integer in `0..2**32-1`; `|` and `&` combine the whole 32-bit mask, including unknown bits, while `~` returns only the complement within the SDK-known event families, so flipping twice does not restore unknown bits. To remove specified subscription bits and keep the remaining unknown bits, use subtraction. Other constructors keep rejecting unknown bits.

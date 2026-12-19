@@ -13,6 +13,7 @@
 - 新增不可变的 `TransportConfig`，用于配置 HTTP 连接池、并发上限和超时；`Client`、`HTTPTransport` 和 `Webhook` 可以通过 `transport_config` 传入。其可选字段 `proxy` 让 SDK 自建的 Token、OpenAPI、WebSocket 和预签名上传连接经由 HTTP(S) 代理。
 - 新增 `tools/protocol_diff.py`，用于比较 SDK 与 QQ 官方 API v2 Markdown 快照；`Endpoint` 新增 `source`、`since` 和 `deprecated` 字段。
 - 新增 `parse_event()` 和不可变的高层事件模型（`Event`、`GenericEvent`、`ConnectionEvent`、`Notification`、`Interaction` 及各类消息），用于在客户端之外解析 `op=0` 事件信封。
+- 消息模型新增回复方法（`reply`、`reply_private`），配合 `ReplySequencer` 和 `SentMessage.recall` 使用。
 
 ### 修复
 

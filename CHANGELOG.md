@@ -13,6 +13,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 - Support typed callbacks and `on_unknown_event` with `event_mode="typed"`.
 - Add `tools/protocol_diff.py` to compare the SDK against QQ official API v2 Markdown snapshots, and add `source`, `since` and `deprecated` fields to `Endpoint`.
 - Add `parse_event()` and immutable high-level event models (`Event`, `GenericEvent`, `ConnectionEvent`, `Notification`, `Interaction` and the message models) for decoding `op=0` envelopes outside the client.
+- Add per-message reply helpers on message models (`reply`, `reply_private`) with `ReplySequencer` and `SentMessage.recall`.
 
 ### Fixed
 

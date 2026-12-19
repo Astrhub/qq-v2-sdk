@@ -18,6 +18,7 @@ from .message import (
     User,
 )
 from .parser import parse_event
+from .sent import SentMessage
 
 __all__ = (
     "C2CMessage",
@@ -32,6 +33,7 @@ __all__ = (
     "Interaction",
     "Message",
     "Notification",
+    "SentMessage",
     "User",
     "parse_event",
 )

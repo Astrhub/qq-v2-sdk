@@ -8,7 +8,7 @@
 
 运行 `python examples/ws_bot.py` 后，在群里 @ 机器人，或给它发一条单聊消息。
 
-回复时，把收到的消息 ID（`d.id`）传给 `msg_id`，不要使用外层事件 ID。群聊回复发往 `d.group_openid` 指定的群，单聊回复发给 `d.author.user_openid` 对应的用户。
+使用 `event_mode="typed"` 时，调用 `await event.reply(text)` 就能回复原群或单聊用户。SDK 会把 `d.id` 作为 `msg_id`，并自动分配 `msg_seq`。
 
 ~~~python
 --8<-- "examples/ws_bot.py"

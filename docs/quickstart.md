@@ -8,7 +8,7 @@ Set `QQ_APP_ID` and `QQ_APP_SECRET` in your environment, then enable the events 
 
 Run `python examples/ws_bot.py`, then mention the bot in a group or send it a direct message.
 
-To reply, pass the incoming message ID (`d.id`) as `msg_id`, not the ID of the outer event. Address group replies to `d.group_openid` and direct replies to `d.author.user_openid`.
+With `event_mode="typed"`, `await event.reply(text)` sends a reply to the original group or user. It uses `d.id` as `msg_id` and assigns `msg_seq` automatically.
 
 ~~~python
 --8<-- "examples/ws_bot.py"

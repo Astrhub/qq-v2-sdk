@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from .base import Event
+from .sent import SentMessage, send_text
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -49,10 +50,65 @@ class GroupMessage(Message):
 
     group_openid: str
 
+    async def reply(
+        self,
+        content: str,
+        *,
+        msg_seq: int | None = None,
+        operation_id: str | None = None,
+    ) -> SentMessage:
+        """Reply to this group message."""
+        return await send_text(
+            self._api,
+            "group",
+            self.group_openid,
+            content,
+            msg_id=self.id,
+            msg_seq=msg_seq,
+            operation_id=operation_id,
+        )
+
+    async def reply_private(
+        self,
+        user_openid: str,
+        content: str,
+        *,
+        msg_seq: int | None = None,
+        operation_id: str | None = None,
+    ) -> SentMessage:
+        """Reply privately and allocate a sequence for the source message."""
+        return await send_text(
+            self._api,
+            "c2c",
+            user_openid,
+            content,
+            msg_id=self.id,
+            msg_seq=msg_seq,
+            operation_id=operation_id,
+        )
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class C2CMessage(Message):
     """Represent a message received in a direct conversation."""
+
+    async def reply(
+        self,
+        content: str,
+        *,
+        msg_seq: int | None = None,
+        operation_id: str | None = None,
+    ) -> SentMessage:
+        """Reply to this message in the direct conversation."""
+        return await send_text(
+            self._api,
+            "c2c",
+            self.author.id,
+            content,
+            msg_id=self.id,
+            msg_seq=msg_seq,
+            operation_id=operation_id,
+        )
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -62,6 +118,19 @@ class GuildMessage(Message):
     guild_id: str
     channel_id: str
 
+    async def reply(
+        self, content: str, *, operation_id: str | None = None
+    ) -> SentMessage:
+        """Reply to this channel message."""
+        return await send_text(
+            self._api,
+            "channel",
+            self.channel_id,
+            content,
+            msg_id=self.id,
+            operation_id=operation_id,
+        )
+
 
 @dataclass(frozen=True, slots=True, kw_only=True)
 class DirectMessage(Message):
@@ -69,3 +138,16 @@ class DirectMessage(Message):
 
     guild_id: str
     channel_id: str
+
+    async def reply(
+        self, content: str, *, operation_id: str | None = None
+    ) -> SentMessage:
+        """Reply to this direct message."""
+        return await send_text(
+            self._api,
+            "dm",
+            self.guild_id,
+            content,
+            msg_id=self.id,
+            operation_id=operation_id,
+        )

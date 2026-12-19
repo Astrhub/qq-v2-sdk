@@ -48,7 +48,7 @@ def validate_event(payload):
             )
 
 
-def freeze(value):
+def freeze(value: Any) -> Any:
     """Make nested event mappings and sequences read-only."""
     if isinstance(value, dict):
         return MappingProxyType({key: freeze(item) for key, item in value.items()})

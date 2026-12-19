@@ -47,6 +47,7 @@ from .models import (
     Interaction,
     Message,
     Notification,
+    SentMessage,
     User,
     parse_event,
 )
@@ -58,6 +59,7 @@ from .protocol import (
     avatar_url,
     decode_response,
 )
+from .replies import ReplySequencer, ReplySequenceStore
 from .transport import (
     MAX_AUTO_SHARDS,
     Gateway,
@@ -125,8 +127,11 @@ __all__ = (
     "ProfileResult",
     "RateLimitError",
     "RawEnvelope",
+    "ReplySequenceStore",
+    "ReplySequencer",
     "RequestSpec",
     "RobotKey",
+    "SentMessage",
     "ServerError",
     "ShardIngress",
     "Subscription",
