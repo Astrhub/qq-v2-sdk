@@ -23,6 +23,28 @@ class Flight(Generic[_Result]):
     phase: str = "not_sent"
 
 
+def _waiter_result(task: asyncio.Task[_Result], operation_id: str | None) -> _Result:
+    try:
+        return task.result()
+    except V2Error as exc:
+        if exc.code != "stale_generation" or operation_id is None:
+            raise
+        # A shared upload can observe shutdown before the transport cancels it.
+        raise V2Error(
+            exc.code,
+            str(exc),
+            retcode=exc.retcode,
+            status=exc.status,
+            business_code=exc.business_code,
+            trace_id=exc.trace_id,
+            retry_after=exc.retry_after,
+            phase=exc.phase,
+            http_status=exc.http_status,
+            operation_id=operation_id,
+            details=exc.details,
+        ) from None
+
+
 async def share(
     flights: dict[_Key, Flight[_Result]],
     key: _Key,
@@ -53,7 +75,7 @@ async def share(
             raise V2Error("media_busy", "Too many active media jobs.", status=429)
         task = asyncio.create_task(run(), name=name)
         if task.done():
-            return task.result()
+            return _waiter_result(task, operation_id)
         flight = flights[key] = Flight(task)
     flight.waiters += 1
     try:
@@ -67,7 +89,7 @@ async def share(
                 phase=flight.phase,
                 operation_id=operation_id,
             )
-        return flight.task.result()
+        return _waiter_result(flight.task, operation_id)
     finally:
         flight.waiters -= 1
         if not flight.waiters:

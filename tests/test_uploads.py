@@ -357,6 +357,41 @@ async def test_media_rejects_streams_before_admission(monkeypatch):
         assert not client.api.reply_sequencer
 
 
+async def test_shared_upload_observes_close_before_cleanup():
+    started, release = asyncio.Event(), asyncio.Event()
+
+    async def token_provider(*, rejected=None):
+        started.set()
+        await release.wait()
+        return "fixture"
+
+    http = HTTPTransport(
+        TransportIdentity(RobotKey("app")),
+        "fixture-secret",
+        token_provider=token_provider,
+        transport_config=TransportConfig(media_cache_capacity=1),
+    )
+    api = QQAPI(http)
+    file = MediaInput.from_url("https://example.org/a.png")
+    jobs = [
+        asyncio.create_task(api.send_group_media("g", file, operation_id=key))
+        for key in ("first", "second")
+    ]
+    try:
+        await asyncio.wait_for(started.wait(), 2)
+        # Queue the upload ahead of cleanup so it sees the closed transport first.
+        release.set()
+        await http.close()
+        first, second = await asyncio.gather(*jobs, return_exceptions=True)
+        assert first is not second
+        for exc, key in ((first, "first"), (second, "second")):
+            assert isinstance(exc, V2Error)
+            assert (exc.code, exc.status) == ("stale_generation", 409)
+            assert (exc.operation_id, exc.phase) == (key, "not_sent")
+    finally:
+        await http.close()
+
+
 async def test_transport_close_is_not_a_caller_cancellation():
     started, release = asyncio.Event(), asyncio.Event()
     uploads = []

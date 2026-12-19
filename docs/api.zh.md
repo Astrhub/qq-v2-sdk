@@ -123,10 +123,10 @@ async with await api.begin_upload("group", group_openid, file) as upload:
 
 对应字段可以直接传入构造器，也可以调用 `.to_dict()` 取得普通字典；字典仍然可用。字段不合法时抛出 `ValidationError('invalid_message', ...)`。
 
-- `Markdown(content=None, *, template_id=None, custom_template_id=None, params=None, force_verify_image_resource=None)`：群聊和单聊需要设置 `msg_type=2`。QQ 已废弃这两种场景下的模板，建议使用原生 Markdown。请使用 `content` 或指定一个模板 ID。`params` 将参数名映射到非空字符串序列。
+- `Markdown(content=None, *, template_id=None, custom_template_id=None, params=None, force_verify_image_resource=None)`：群聊和单聊需要设置 `msg_type=2`。QQ 已废弃这两种场景下的模板，建议使用原生 Markdown。`content` 不能与 `template_id`、`custom_template_id` 或 `params` 同时使用。使用模板时，`template_id` 和 `custom_template_id` 必须二选一。`params` 仅用于模板，将参数名映射到非空的字符串序列。
 - `TuwenCard(title, description, url, pic_url)`：用于类型 8 的图文卡片。
 - `Embed(title, *, prompt=None, thumbnail=None, fields=None)` 和 `Ark(template_id, kv)`：在频道和频道私信中使用 Embed 和 Ark。
-  `fields` 接受字符串序列，`kv` 的值可以是字符串，也可以是由字符串键值映射组成的序列。序列字段可传列表或元组，不能直接传字符串或字节缓冲区。
+  `fields` 接受字符串序列，`kv` 的值可以是字符串，也可以是由字符串键值映射组成的序列。需要序列时，可以传入列表、元组等，不能直接传入字符串或字节缓冲区。
 - `Button(label, data, *, type, id=None, style=0, visited_label=None, enter=None, reply=None, permission=None, unsupport_tips=None)`：类型 0、1、2 分别为跳转、回调和指令按钮。`enter=True` 仅适用于单聊。可以用非空字符串 `unsupport_tips` 设置旧版客户端不支持该操作时的提示。省略时，SDK 不发送这个字段。
 - `KeyboardBuilder(*, id=None).row(*buttons)`：链式添加行，最多 5 行、每行 5 个按钮。默认权限类型为 2，支持自定义权限字典。身份组权限仅适用于子频道。
 

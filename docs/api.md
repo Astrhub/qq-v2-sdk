@@ -123,10 +123,10 @@ async with await api.begin_upload("group", group_openid, file) as upload:
 
 Pass a builder directly in the corresponding field or call `.to_dict()` for a plain dictionary; dictionaries remain supported. Invalid fields raise `ValidationError('invalid_message', ...)`.
 
-- `Markdown(content=None, *, template_id=None, custom_template_id=None, params=None, force_verify_image_resource=None)`: Set `msg_type=2` for group and C2C messages. Prefer native Markdown because QQ has deprecated templates for these chats. Use either `content` or one template ID. `params` maps keys to nonempty sequences of strings.
+- `Markdown(content=None, *, template_id=None, custom_template_id=None, params=None, force_verify_image_resource=None)`: Set `msg_type=2` for group and C2C messages. Prefer native Markdown because QQ has deprecated templates for these chats. Do not combine `content` with `template_id`, `custom_template_id` or `params`. For a template, specify exactly one of `template_id` and `custom_template_id`. Only templates accept `params`, which maps each key to a nonempty sequence of strings.
 - `TuwenCard(title, description, url, pic_url)`: Use for a type 8 image-text card.
 - `Embed(title, *, prompt=None, thumbnail=None, fields=None)` and `Ark(template_id, kv)`: Use Embed and Ark in guild channels and guild direct messages.
-  `fields` takes a sequence of strings; `kv` maps keys to strings or sequences of string mappings. Use lists or tuples, not bare strings or byte buffers, for sequence fields.
+  `fields` takes a sequence of strings; `kv` maps keys to strings or sequences of string mappings. Where a sequence is required, use a collection such as a list or tuple, not a bare string or byte buffer.
 - `Button(label, data, *, type, id=None, style=0, visited_label=None, enter=None, reply=None, permission=None, unsupport_tips=None)`: Types 0, 1 and 2 are link, callback and command buttons. `enter=True` applies only to C2C chats. Set `unsupport_tips` to a non-empty message for clients that cannot perform the action. Omit it to leave the field out of the request.
 - `KeyboardBuilder(*, id=None).row(*buttons)`: Chain up to 5 rows of 5 buttons. The default permission type is 2; custom permission dictionaries are accepted. Identity-group permissions apply only to guild subchannels.
 
