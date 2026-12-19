@@ -88,6 +88,8 @@ Pass either text or a file when replying to a group or C2C message, notification
 
 `SentMessage.upload` retains the upload receipt and `raw` contains the message response. If the second step fails, inspect `V2Error.upload` and `phase`. Do not repeat an ambiguous write. Low-level calls still return dictionaries; see `MessageResponse` and `FileResponse` in `qq_v2_sdk.responses`.
 
+If a media reference expires while the SDK waits for a reply sequence, an HTTP slot or a token, the send fails with `media_expired`. The phase is `not_sent` before the first attempt or `rejected` after a 401. The SDK keeps the receipt, does not reupload, and does not reuse a reserved sequence.
+
 ### Reusing uploaded media
 
 Set `TransportConfig(media_cache_capacity=128)` to cache up to 128 upload receipts on one HTTP transport. The default is off. API views share uploads only for the same bot, environment, scene, destination, type, filename and content. URLs are matched exactly; use a different URL when the resource changes. The SDK shares in-progress checksums for the same path and file version, but does not cache them between calls.
@@ -96,7 +98,7 @@ The SDK counts `ttl` in seconds from the successful upload, not from when a wait
 
 ## Presigned uploads
 
-Use `MediaInput.from_path()` for local files and `MediaInput.from_bytes()` for bytes. `begin_upload()` also accepts bytes or a `Path` directly. Keep the file unchanged throughout the upload. The SDK reads and hashes up to 256 KiB at a time in worker threads. Files must contain 1 to 200,000,000 bytes.
+Use `MediaInput.from_path()` for local files and `MediaInput.from_bytes()` for bytes. `begin_upload()` uses the basename for a `Path` and `upload` for bytes unless you pass `name` explicitly. A `MediaInput` supplies its own name. Keep the file unchanged throughout the upload. The SDK reads and hashes up to 256 KiB at a time in worker threads. Files must contain 1 to 200,000,000 bytes.
 
 Each transport admits up to `max_pending` local preparations, including queued callers. Further requests fail with `media_busy` before any file access. Preparations and presigned PUTs have separate concurrency limits, both set by `upload_concurrency`.
 

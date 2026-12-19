@@ -6,12 +6,15 @@ from aiohttp import web
 from test_transport_http import MappedSession, upstream
 
 from qq_v2_sdk import (
+    QQAPI,
     APIError,
     Client,
+    HTTPTransport,
     MediaInput,
     MediaUpload,
     RobotKey,
     TransportConfig,
+    TransportIdentity,
     V2Error,
     ValidationError,
 )
@@ -62,9 +65,12 @@ async def test_prepare_uses_path_metadata_and_rejects_bad_concurrency(tmp_path):
             file = MediaInput.from_path(path, kind="file")
             with pytest.raises(APIError) as error:
                 await client.api.begin_upload("group", "g", file)
+            with pytest.raises(APIError):
+                await client.api.begin_upload("group", "g", path, name="upload")
             assert error.value.phase == "result_unknown"
 
-    (body,) = received
+    body, named = received
+    assert named["file_name"] == "upload"
     assert body["file_name"] == path.name and body["file_size"] == "3"
     assert body["md5_10m"] == body["md5"] == hashlib.md5(b"abc").hexdigest()
     assert body["sha1"] == hashlib.sha1(b"abc").hexdigest()
@@ -189,7 +195,7 @@ async def test_failed_upload_releases_slot_before_waiters_resume(other_key):
     result, first, second = await asyncio.gather(
         retry(), cache.get(key, fail), cache.get(key, fail), return_exceptions=True
     )
-    assert result is receipt
+    assert result.receipt is receipt
     assert isinstance(first, RuntimeError) and second is first
 
 
@@ -203,7 +209,7 @@ async def test_upload_ttl_starts_before_waiters_resume():
         return MediaUpload(file_info="ok", ttl=5, raw={})
 
     original = await cache.get(key, upload)
-    assert await cache.get(key, upload) is not original
+    assert (await cache.get(key, upload)).receipt is not original.receipt
 
 
 @pytest.mark.parametrize(
@@ -270,3 +276,46 @@ async def test_file_preparation_bounds_and_shares_reads(tmp_path, monkeypatch):
         assert a is b and reads == [path]
         path.write_bytes(b"second version")
         assert (await pool.prepare(path)).md5 != a.md5
+
+
+async def test_expired_cached_media_is_not_sent_after_reservation():
+    now = [0.0]
+    requests = []
+
+    class DelayedStore:
+        async def reserve(self, robot, msg_id, *, msg_seq):
+            now[0] += 5
+            return 1
+
+    async def serve(request):
+        if request.path == "/app/getAppAccessToken":
+            return web.json_response({"access_token": "fixture", "expires_in": 7200})
+        if request.path.endswith("/files"):
+            requests.append("upload")
+            return web.json_response({"file_info": "ref", "ttl": 5})
+        requests.append("message")
+        return web.json_response({"id": "sent"})
+
+    async with upstream(serve) as base:
+        http = HTTPTransport(
+            TransportIdentity(RobotKey("app")),
+            "fixture-secret",
+            clock=lambda: now[0],
+            session_factory=lambda: MappedSession(base),
+            transport_config=TransportConfig(media_cache_capacity=1),
+        )
+        api = QQAPI(http, reply_sequencer=DelayedStore())
+        file = MediaInput.from_url("https://example.org/a.png")
+        try:
+            sent = await api.send_group_media("g", file)
+            with pytest.raises(V2Error) as error:
+                await api.send_group_media("g", file, msg_id="m")
+            assert (error.value.code, error.value.phase) == (
+                "media_expired",
+                "not_sent",
+            )
+            assert error.value.upload is sent.upload
+            await api.send_group_media("g", file)
+        finally:
+            await http.close()
+    assert requests == ["upload", "message", "upload", "message"]

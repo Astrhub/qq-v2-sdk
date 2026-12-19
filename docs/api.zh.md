@@ -88,6 +88,8 @@ reply = await message.reply(file=MediaInput.from_bytes(data, name="photo.png"))
 
 `SentMessage.upload` 保留上传回执，`raw` 保留消息发送回执。第二步失败时，可以查看 `V2Error.upload` 和 `phase`，结果未知时不要重发。底层接口仍返回字典，类型标注见 `qq_v2_sdk.responses` 中的 `MessageResponse` 和 `FileResponse`。
 
+如果回执在等待回复序号、HTTP 并发名额或令牌时过期，SDK 会报 `media_expired`。首次发送前的阶段为 `not_sent`，收到 401 后为 `rejected`。SDK 会保留上传回执，不自动重新上传，也不复用已经预留的序号。
+
 ### 复用已上传的媒体
 
 设置 `TransportConfig(media_cache_capacity=128)` 后，同一个 HTTP 传输实例最多缓存 128 条上传回执，默认不启用。只有机器人、环境、场景、目标、媒体类型、文件名和内容都相同时，多个 API 视图才会复用上传结果。URL 按完整地址匹配，资源变化时请更换地址。同一路径、同一版本的文件可以共享正在计算的摘要，计算完成后不保留摘要缓存。
@@ -96,7 +98,7 @@ SDK 从上传成功时开始计算 `ttl`（秒），等待调用方恢复执行�
 
 ## 预签名上传
 
-本地文件用 `MediaInput.from_path()`，字节数据用 `MediaInput.from_bytes()`。`begin_upload()` 也可以直接接收字节数据或 `Path`。上传期间请保持文件不变。SDK 在线程中分块读取文件并计算校验值，每次最多读取 256 KiB。文件大小须为 1 至 200,000,000 字节。
+本地文件用 `MediaInput.from_path()`，字节数据用 `MediaInput.from_bytes()`。调用 `begin_upload()` 时，`Path` 默认使用原文件名，字节数据默认使用 `upload`。显式传入 `name` 时使用指定的名称。传入 `MediaInput` 时使用它自带的名称。上传期间请保持文件不变。SDK 在线程中分块读取文件并计算校验值，每次最多读取 256 KiB。文件大小须为 1 至 200,000,000 字节。
 
 每个传输实例最多接纳 `max_pending` 个正在准备或排队等待的调用。超过上限时，SDK 会在访问文件前返回 `media_busy`。文件准备和预签名 PUT 分别限制并发数，两者都使用 `upload_concurrency` 设置的上限。
 

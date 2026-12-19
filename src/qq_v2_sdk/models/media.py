@@ -4,10 +4,11 @@ import asyncio
 from typing import Literal
 from uuid import uuid4
 
+from .._media_cache import TimedUpload
 from .._upload import UploadSource
 from ..api import QQAPI
 from ..api.media import FILE_TYPES, _prepare_source
-from ..api.messages import source_fields
+from ..api.messages import fields, source_fields
 from ..errors import V2Error, ValidationError
 from ..events import freeze
 from ..identifiers import child_operation_id, text_id
@@ -89,7 +90,8 @@ async def send_media(
     parent = api._operation_id(operation_id) or uuid4().hex
     cache = api.http._media_cache
     if cache is None:
-        upload = await _upload(api, scene, target, file, parent, None)
+        result = await _upload(api, scene, target, file, parent, None)
+        timed = TimedUpload(result, api.http.clock())
     else:
         source = None
         if isinstance(file.value, str):
@@ -99,26 +101,43 @@ async def send_media(
             identity = source.sha256
         api.http.check()
         key = (api.http.identity.robot, scene, target, file.kind, file.name, identity)
-        upload = await cache.get(
+        timed = await cache.get(
             key, lambda: _upload(api, scene, target, file, parent, source)
         )
+    upload = timed.receipt
     media = {"file_info": upload.file_info}
+    attempted = False
+
+    def check_receipt() -> None:
+        if timed.expired(api.http.clock()):
+            raise V2Error(
+                "media_expired",
+                "The uploaded media reference has expired.",
+                status=409,
+                phase="rejected" if attempted else "not_sent",
+                operation_id=parent,
+            )
+
+    def before_send() -> None:
+        nonlocal attempted
+        check_receipt()
+        # Only an explicit 401 can bring a message write back here.
+        attempted = True
+
     try:
+        check_receipt()
         if msg_id is not None:
             msg_seq = await reserve_reply(
                 api, msg_id, msg_seq, parent, {"msg_type": 7, "media": media}
             )
-        post = api.post_group_message if scene == "group" else api.post_c2c_message
-        result = await post(
-            target,
-            msg_type=7,
-            media=media,
-            msg_id=msg_id,
-            event_id=event_id,
-            msg_seq=msg_seq,
-            operation_id=parent,
+            check_receipt()
+        body = fields(
+            msg_type=7, media=media, msg_id=msg_id, event_id=event_id, msg_seq=msg_seq
         )
-        return _receipt(api, scene, target, result, msg_seq, parent, upload=upload)
+        sent = await api._send_chat(
+            scene, target, body, operation_id=parent, before_send=before_send
+        )
+        return _receipt(api, scene, target, sent, msg_seq, parent, upload=upload)
     except asyncio.CancelledError as exc:
         vars(exc)["upload"] = upload
         raise

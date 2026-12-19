@@ -58,7 +58,6 @@
   "src/qq_v2_sdk/api/menus.py\nreportAttributeAccessIssue\nCannot access attribute \"_native_write\" for class \"NativeMenuMixin*\"\nreturn await self._native_write(",
   "src/qq_v2_sdk/api/messages.py\nreportArgumentType\nArgument of type \"bytes | FilePart\" cannot be assigned to parameter \"value\" of type \"str\" in function \"__setitem__\"\nform[\"file_image\"] = file_image",
   "src/qq_v2_sdk/api/messages.py\nreportAttributeAccessIssue\nCannot access attribute \"_operation_id\" for class \"NativeMessageMixin*\"\noperation_id = self._operation_id(operation_id)",
-  "src/qq_v2_sdk/api/messages.py\nreportAttributeAccessIssue\nCannot access attribute \"http\" for class \"NativeMessageMixin*\"\nresult = (await self.http.request(spec)).data",
   "src/qq_v2_sdk/api/messages.py\nreportAttributeAccessIssue\nCannot access attribute \"identity\" for class \"NativeMessageMixin*\"\nself.identity.robot.environment,",
   "src/qq_v2_sdk/api/reads.py\nreportArgumentType\nArgument of type \"int\" cannot be assigned to parameter \"value\" of type \"str\" in function \"__setitem__\"\nparams[\"limit\"] = page_limit(limit, 50)",
   "src/qq_v2_sdk/api/reads.py\nreportArgumentType\nArgument of type \"str\" cannot be assigned to parameter \"value\" of type \"int\" in function \"__setitem__\"\nparams[\"before\" if desc else \"after\"] = text_id(guild_id)",

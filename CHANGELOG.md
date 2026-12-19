@@ -26,6 +26,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ### Fixed
 
+- Preserve explicit upload names and stop media sends when the reference expires before dispatch.
 - Bound local file preparation and share concurrent checksum work for the same file version.
 - Release shared upload slots on completion and count receipt lifetimes from upload success.
 - Reserve separate capacity for subscription gap reports and expose `Client.has_listener()`.

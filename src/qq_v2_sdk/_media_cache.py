@@ -64,6 +64,17 @@ async def share(
                 flight.task.exception()
 
 
+@dataclass(frozen=True, slots=True)
+class TimedUpload:
+    """Keep the monotonic receipt time local to the transport."""
+
+    receipt: MediaUpload
+    received_at: float
+
+    def expired(self, now: float) -> bool:
+        return self.receipt.ttl > 0 and now - self.received_at >= self.receipt.ttl
+
+
 class MediaCache:
     """Store completed receipts separately from active upload jobs."""
 
@@ -73,23 +84,22 @@ class MediaCache:
         self._capacity = capacity
         self._max_pending = max_pending
         self._clock = clock
-        self._entries: OrderedDict[MediaKey, tuple[float, MediaUpload]] = OrderedDict()
-        self._flights: dict[MediaKey, Flight[MediaUpload]] = {}
+        self._entries: OrderedDict[MediaKey, TimedUpload] = OrderedDict()
+        self._flights: dict[MediaKey, Flight[TimedUpload]] = {}
 
     async def get(
         self, key: MediaKey, upload: Callable[[], Coroutine[Any, Any, MediaUpload]]
-    ) -> MediaUpload:
+    ) -> TimedUpload:
         entry = self._entries.get(key)
         if entry is not None:
-            created, receipt = entry
-            if not receipt.ttl or self._clock() - created < receipt.ttl:
+            if not entry.expired(self._clock()):
                 self._entries.move_to_end(key)
-                return receipt
+                return entry
             del self._entries[key]
 
-        async def store() -> MediaUpload:
-            result = await upload()
-            self._entries[key] = self._clock(), result
+        async def store() -> TimedUpload:
+            result = TimedUpload(await upload(), self._clock())
+            self._entries[key] = result
             if len(self._entries) > self._capacity:
                 self._entries.popitem(last=False)
             return result
@@ -102,7 +112,7 @@ class MediaCache:
             name="qq-v2-media-upload",
         )
 
-    def close(self) -> set[asyncio.Task[MediaUpload]]:
+    def close(self) -> set[asyncio.Task[TimedUpload]]:
         """Detach outstanding jobs for the transport to cancel and drain."""
         tasks = {flight.task for flight in self._flights.values()}
         self._flights.clear()

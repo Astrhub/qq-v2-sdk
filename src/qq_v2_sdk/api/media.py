@@ -661,7 +661,7 @@ class NativeMediaMixin:
         file: bytes | Path | MediaInput,
         *,
         kind: str = "image",
-        name: str = "upload",
+        name: str | None = None,
         operation_id: str | None = None,
     ) -> NativeUploadHandle:
         """Prepare a local upload for a group or C2C chat.
@@ -670,6 +670,7 @@ class NativeMediaMixin:
             scene: Use `group` for a group OpenID or `c2c` for a user OpenID.
             file: Supply bytes, a local `Path`, or a non-URL `MediaInput`.
             kind: Choose `image`, `video`, `record` or `file`.
+            name: Default to the path basename or `upload` for bytes.
             operation_id: Derive related IDs for preparation, confirmation and merge.
 
         Returns:
@@ -687,11 +688,11 @@ class NativeMediaMixin:
                     "Supply bytes or a Path for upload preparation.",
                 )
         elif isinstance(file, bytes):
-            media = MediaInput.from_bytes(file, kind=kind, name=name)
-        elif isinstance(file, Path):
-            media = MediaInput.from_path(
-                file, kind=kind, name=None if name == "upload" else name
+            media = MediaInput.from_bytes(
+                file, kind=kind, name="upload" if name is None else name
             )
+        elif isinstance(file, Path):
+            media = MediaInput.from_path(file, kind=kind, name=name)
         else:
             raise ValidationError(
                 "invalid_media_input", "Supply bytes, a Path, or a local MediaInput."

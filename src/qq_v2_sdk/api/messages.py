@@ -12,6 +12,7 @@ from ..identifiers import text_id
 from ..media_types import FilePart, media_url
 from ..protocol import RequestSpec
 from ..responses import MessageResponse
+from ..transport.http import HTTPTransport
 from ._extensions import merge_extra
 
 
@@ -210,11 +211,31 @@ class NativeMessageMixin:
     A write with an unknown outcome is never retried automatically.
     """
 
-    async def _native_send(self, path, body, *, operation_id=None, file_image=None):
+    http: HTTPTransport
+
+    async def _send_chat(
+        self, scene, target, body, *, operation_id=None, before_send=None
+    ) -> MessageResponse:
+        resource = "groups" if scene == "group" else "users"
+        return await self._native_send(
+            f"/v2/{resource}/{segment(target)}/messages",
+            body,
+            operation_id=operation_id,
+            before_send=before_send,
+        )
+
+    async def _native_send(
+        self, path, body, *, operation_id=None, file_image=None, before_send=None
+    ):
         source_fields(body)
         if file_image is None:
             return await self._native_write(
-                "POST", path, body, kind="message", operation_id=operation_id
+                "POST",
+                path,
+                body,
+                kind="message",
+                operation_id=operation_id,
+                before_send=before_send,
             )
         if not isinstance(file_image, (bytes, FilePart)):
             raise ValidationError(
@@ -245,7 +266,9 @@ class NativeMessageMixin:
         params=None,
         multipart=None,
         response_check=None,
-    ):
+        before_send=None,
+    ) -> Any:
+        """Validate the response for the caller's write kind, including empty replies."""
         operation_id = self._operation_id(operation_id)
         spec = RequestSpec(
             self.identity.robot.environment,
@@ -256,7 +279,8 @@ class NativeMessageMixin:
             multipart=multipart,
         )
         try:
-            result = (await self.http.request(spec)).data
+            options = {"before_send": before_send} if before_send is not None else {}
+            result = (await self.http.request(spec, **options)).data
             if response_check is not None:
                 response_check(result)
             validate_response(kind, result)
@@ -327,10 +351,8 @@ class NativeMessageMixin:
             card=card,
         )
         body = merge_extra(body, extra_body, _MESSAGE_FIELDS)
-        return await self._native_send(
-            f"/v2/groups/{segment(group_openid)}/messages",
-            body,
-            operation_id=operation_id,
+        return await self._send_chat(
+            "group", group_openid, body, operation_id=operation_id
         )
 
     async def post_c2c_message(
@@ -403,9 +425,7 @@ class NativeMessageMixin:
             card=card,
         )
         body = merge_extra(body, extra_body, _MESSAGE_FIELDS)
-        return await self._native_send(
-            f"/v2/users/{segment(openid)}/messages", body, operation_id=operation_id
-        )
+        return await self._send_chat("c2c", openid, body, operation_id=operation_id)
 
     async def post_c2c_stream_message(
         self,
