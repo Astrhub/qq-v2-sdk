@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import threading
 from io import BytesIO
 
 import pytest
@@ -396,3 +397,61 @@ async def test_transport_close_is_not_a_caller_cancellation():
             finally:
                 release.set()
     assert uploads == ["/v2/groups/g/files"]
+
+
+@pytest.mark.parametrize("cancel_first", [False, True])
+async def test_prepare_cancellation_preserves_shared_reader_and_slot(
+    tmp_path, monkeypatch, cancel_first
+):
+    first = tmp_path / "first.bin"
+    second = tmp_path / "second.bin"
+    first_data, second_data = b"first payload", b"second payload"
+    first.write_bytes(first_data)
+    second.write_bytes(second_data)
+    loop = asyncio.get_running_loop()
+    started, second_open = asyncio.Event(), asyncio.Event()
+    release = threading.Event()
+    opened = []
+    original = type(first).open
+
+    def open_file(file, *args, **kwargs):
+        if file not in (first, second):
+            return original(file, *args, **kwargs)
+        opened.append(file)
+        if len(opened) == 1:
+            loop.call_soon_threadsafe(started.set)
+            assert release.wait(5)
+        else:
+            loop.call_soon_threadsafe(second_open.set)
+        return original(file, *args, **kwargs)
+
+    monkeypatch.setattr(type(first), "open", open_file)
+    config = TransportConfig(upload_concurrency=1)
+    async with Client("app", "fixture-secret", transport_config=config) as client:
+        pool = client.http._preparations
+        first_task = asyncio.create_task(pool.prepare(first))
+        try:
+            await asyncio.wait_for(started.wait(), 2)
+            if cancel_first:
+                second_task = asyncio.create_task(pool.prepare(second))
+                first_task.cancel()
+                with pytest.raises(asyncio.CancelledError):
+                    await asyncio.wait_for(first_task, 2)
+                with pytest.raises(asyncio.TimeoutError):
+                    await asyncio.wait_for(second_open.wait(), 0.1)
+                release.set()
+                prepared = await asyncio.wait_for(second_task, 2)
+                assert prepared.md5 == hashlib.md5(second_data).hexdigest()
+            else:
+                second_task = asyncio.create_task(pool.prepare(first))
+                with pytest.raises(asyncio.TimeoutError):
+                    await asyncio.wait_for(second_open.wait(), 0.1)
+                release.set()
+                first_source, second_source = await asyncio.wait_for(
+                    asyncio.gather(first_task, second_task), 2
+                )
+                assert first_source is second_source
+                assert first_source.md5 == hashlib.md5(first_data).hexdigest()
+        finally:
+            release.set()
+    assert opened == ([first, second] if cancel_first else [first])

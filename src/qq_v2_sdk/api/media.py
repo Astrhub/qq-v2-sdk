@@ -214,7 +214,9 @@ class NativeUploadHandle:
             )
         file, source = await self._ensure_source()
         offset, size = self._offset_size(index)
-        part = UploadPart(source, offset, size)
+        part = UploadPart(
+            source, offset, size, pool=self.view.http._preparations.part_reads
+        )
         payload = FilePart(part, file.name, "application/octet-stream").payload()
         try:
             await self.view.http._put_upload_part(
