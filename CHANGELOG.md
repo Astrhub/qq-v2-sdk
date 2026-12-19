@@ -19,7 +19,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ### Fixed
 
-- Avoid materializing known events for a generic-only callback, and omit oversized payloads in `GenericEvent` with `payload_omitted=True`.
+- Avoid materializing known events for a generic-only callback, and omit payloads that exceed structural limits or contain non-finite numbers in `GenericEvent` with `payload_omitted=True`.
 - Clarify why an interaction without an outer event ID cannot receive a passive reply.
 - Allow validated `file_data` uploads up to 5 MiB to pass the JSON request size check and encode the body once per request, reusing it across the Access Token retry.
 - Preserve request bodies while waiting for a slot or token and across 401 retries.

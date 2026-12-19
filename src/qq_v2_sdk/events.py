@@ -22,8 +22,8 @@ _is_async_callback = (
 )
 
 
-class _EventLimitExceeded(ValidationError):
-    """Report a dispatch that exceeds the SDK nesting or node limit."""
+class _UnsafeEventPayload(ValidationError):
+    """Flag an event body that must be omitted from typed dispatch."""
 
 
 def validate_event(payload):
@@ -40,7 +40,7 @@ def validate_event(payload):
             children = value
         else:
             if type(value) is float and not math.isfinite(value):
-                raise ValidationError(
+                raise _UnsafeEventPayload(
                     "invalid_sdk_event", "SDK dispatch contains a non-finite number."
                 )
             if type(value) not in (str, int, float, bool, type(None)):
@@ -52,7 +52,7 @@ def validate_event(payload):
         # Count children before extending the work list so wide arrays stay bounded.
         nodes += len(children)
         if nodes > 4096 or (depth >= 32 and children):
-            raise _EventLimitExceeded(
+            raise _UnsafeEventPayload(
                 "invalid_sdk_event", "SDK dispatch structure exceeds its bound."
             )
         pending.extend((item, depth + 1) for item in children)

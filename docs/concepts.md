@@ -25,7 +25,7 @@ By default, named handlers such as `on_ready` receive a `RawEnvelope`. Set `even
 
 In typed mode, `on_unknown_event` receives a `GenericEvent` for unknown event types and malformed fields. Without a dedicated handler, the SDK validates known events but skips model construction for valid ones. If only a dedicated handler is registered, a field error raises `invalid_typed_event` and the event remains unacknowledged.
 
-If the payload exceeds 32 levels of nesting or 4,096 nodes, `on_unknown_event` receives only the available `op`, `t`, `id` and `s` fields and transport metadata. Check `event.payload_omitted` before reading `event.data`. The SDK acknowledges delivery only after the callback succeeds. Without this fallback, parsing still raises `ValidationError`.
+If the payload contains a non-finite number or exceeds 32 levels of nesting or 4,096 nodes, `on_unknown_event` receives only the available `op`, `t`, `id` and `s` fields and transport metadata. Check `event.payload_omitted` before reading `event.data`. The SDK acknowledges delivery only after the callback succeeds. Without this fallback, parsing still raises `ValidationError`.
 
 ~~~python
 from qq_v2_sdk import Client, GenericEvent, GroupMessage

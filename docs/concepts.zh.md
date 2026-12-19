@@ -25,7 +25,7 @@ print(int(selected))
 
 在类型化模式下，SDK 会把未知事件和字段异常的事件封装为 `GenericEvent`，交给 `on_unknown_event`。只注册通用回调时，SDK 会校验已知事件，但不为校验通过的事件构造模型。如果只注册了专用回调，字段校验失败时 SDK 会报 `invalid_typed_event`，不确认该事件。
 
-如果载荷的嵌套深度超过 32 层或节点数超过 4,096 个，`on_unknown_event` 只能收到信封中已有的 `op`、`t`、`id`、`s` 和传输元数据。读取 `event.data` 前可先检查 `event.payload_omitted`。只有回调成功返回，SDK 才确认投递。没有通用回调时，解析超限载荷仍会抛出 `ValidationError`。
+如果载荷含有非有限数值、嵌套深度超过 32 层或节点数超过 4,096 个，`on_unknown_event` 只能收到信封中已有的 `op`、`t`、`id`、`s` 和传输元数据。读取 `event.data` 前可先检查 `event.payload_omitted`。只有回调成功返回，SDK 才确认投递。没有通用回调时，解析超限载荷仍会抛出 `ValidationError`。
 
 ~~~python
 from qq_v2_sdk import Client, GenericEvent, GroupMessage

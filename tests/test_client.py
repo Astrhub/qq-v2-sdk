@@ -356,14 +356,16 @@ async def test_generic_only_handler_keeps_field_errors_and_bounds_large_events()
             parse_event(RawEnvelope(large, 100), client.api)
 
 
-async def test_deep_dispatch_requires_successful_fallback_for_ack():
+@pytest.mark.parametrize("nonfinite", [False, True])
+async def test_unsafe_dispatch_requires_successful_fallback_for_ack(nonfinite):
     calls = []
     async with Client("app", "fixture-secret", event_mode="typed") as client:
         hook = client.create_webhook()
         nested = {}
         for _ in range(32):
             nested = {"next": nested}
-        payload = {"op": 0, "s": 1, "t": "READY", "d": nested}
+        data = {"extra": float("nan")} if nonfinite else nested
+        payload = {"op": 0, "s": 1, "t": "READY", "d": data}
 
         @client.event
         async def on_ready(event):
@@ -405,3 +407,21 @@ async def test_raw_hook_can_inspect_deep_json_before_limited_fallback():
 
         await client.accept(event)
         assert calls == ["raw", "generic"] and event.payload["d"][0]
+
+
+async def test_nonfinite_dispatch_uses_header_only_fallback():
+    envelope = RawEnvelope.parse(b'{"op":0,"t":"FUTURE","s":7,"d":{"n":1e400}}')
+    seen = []
+    async with Client("app", "fixture-secret", event_mode="typed") as client:
+
+        @client.event
+        async def on_unknown_event(event: GenericEvent):
+            seen.append(event)
+
+        with pytest.raises(ValidationError, match="non-finite"):
+            parse_event(envelope, client.api)
+        ingress = ShardIngress(client)
+        await ingress.accept(envelope)
+        assert ingress.last_sequence == 7 and len(seen) == 1
+        assert seen[0].payload_omitted and seen[0].schema_invalid == ("payload",)
+        assert seen[0].to_dict() == {"op": 0, "t": "FUTURE", "s": 7}

@@ -13,7 +13,7 @@ from typing import Any, Literal, TypeVar
 from .api import QQAPI
 from .catalog import EVENT_NAMES
 from .errors import V2Error
-from .events import _EventLimitExceeded, _is_async_callback
+from .events import _is_async_callback, _UnsafeEventPayload
 from .intents import Intents
 from .models import GenericEvent, parse_event
 from .models.parser import _parse_unhandled
@@ -191,7 +191,7 @@ class Client:
                         return
                 else:
                     event = parse_event(envelope, self._api)
-            except _EventLimitExceeded:
+            except _UnsafeEventPayload:
                 if generic_handler is None:
                     raise
                 event = GenericEvent._limited(envelope, self._api)
