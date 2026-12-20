@@ -1,8 +1,10 @@
 """Describe media sources and validate upload URLs."""
 
 import inspect
+from collections.abc import AsyncIterator, Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
+from typing import Protocol
 from urllib.parse import urlsplit
 
 from .errors import ValidationError
@@ -98,9 +100,8 @@ class MediaInput:
             _buffer_size(self.value)
             valid = True
         else:
-            valid = callable(
-                getattr(self.value, "read", None)
-            ) and not inspect.iscoroutinefunction(self.value.read)
+            read = getattr(self.value, "read", None)
+            valid = callable(read) and not inspect.iscoroutinefunction(read)
         if not valid:
             raise ValidationError(
                 "invalid_media_input", "Media input is missing or too large."
@@ -134,14 +135,27 @@ class MediaInput:
         )
 
 
+class _FileSource(Protocol):
+    @property
+    def size(self) -> int:
+        raise NotImplementedError
+
+    @property
+    def closed(self) -> bool:
+        raise NotImplementedError
+
+    def chunks(self) -> AsyncIterator[bytes]:
+        raise NotImplementedError
+
+
 @dataclass(frozen=True)
 class FilePart:
     """Represent a multipart field backed by a streaming media source."""
 
-    blob: object
+    blob: _FileSource
     name: str
     mime: str
-    check: object = lambda: None
+    check: Callable[[], None] = lambda: None
 
     def payload(self):
         """Check access before yielding each chunk of the multipart body."""

@@ -3,9 +3,10 @@ import time
 
 import aiohttp
 import pytest
+from aiohttp import web
 from test_transport_receive import READY, signed
 
-from qq_v2_sdk import Client, RawEnvelope, V2Error
+from qq_v2_sdk import Client, RawEnvelope, V2Error, Webhook
 
 
 async def test_embedded_dispatch_shares_setup_before_any_callback():
@@ -54,6 +55,53 @@ async def test_builtin_webhook_verifies_signatures_and_releases_port():
                         assert await r.json() == {"op": 12}
     async with Client("app", "fixture-secret") as other:
         assert await other.start_webhook(port=port) == (host, port)
+
+
+async def test_webhook_accepts_aiohttp_base_request(receiver):
+    hook = Webhook("app", "fixture-secret", receiver, clock=lambda: 1000)
+
+    async def handle(request: web.BaseRequest):
+        assert isinstance(request, web.BaseRequest)
+        assert not isinstance(request, web.Request)
+        body, status = await hook.handle(request)
+        return web.json_response(body, status=status)
+
+    async def oversized():
+        for _ in range(16):
+            yield b"x" * (64 * 1024)
+        yield b"x"
+
+    runner = web.ServerRunner(web.Server(handle))
+    try:
+        await runner.setup()
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        url = f"http://127.0.0.1:{runner.addresses[0][1]}/qq"
+        async with aiohttp.ClientSession() as session:
+            req = signed(READY)
+            for _ in range(2):
+                async with session.post(url, data=req.raw, headers=req.headers) as r:
+                    assert r.status == 200
+                    assert await r.json() == {"op": 12}
+            assert len(receiver.events) == 1
+
+            bad = signed(READY, secret="wrong")
+            async with session.post(url, data=bad.raw, headers=bad.headers) as r:
+                assert r.status == 401
+
+            headers = {"X-Bot-Appid": "app"}
+            challenge = {
+                "op": 13,
+                "d": {"plain_token": "challenge", "event_ts": "1000"},
+            }
+            async with session.post(url, json=challenge, headers=headers) as r:
+                assert r.status == 200
+                assert (await r.json())["plain_token"] == "challenge"
+
+            async with session.post(url, data=oversized(), headers=headers) as r:
+                assert r.status == 413
+    finally:
+        await runner.cleanup()
+        await hook.aclose()
 
 
 async def test_setup_failure_closes_http_before_binding():

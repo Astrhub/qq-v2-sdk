@@ -2,12 +2,14 @@
 
 import json
 from collections.abc import AsyncIterator
+from typing import Any
 from urllib.parse import quote
 
 from ..errors import APIError, V2Error, ValidationError
 from ..identifiers import text_id
 from ..pagination import page_deadline
-from ..protocol import RequestSpec
+from ..protocol import RequestSpec, TransportIdentity
+from ..transport.http import HTTPTransport
 from ._extensions import merge_extra
 
 
@@ -87,7 +89,10 @@ class NativeReadMixin:
     Iterators can yield records before reporting an incomplete traversal.
     """
 
-    async def _native_read(self, path, *, params=None, json_body=None):
+    http: HTTPTransport
+    identity: TransportIdentity
+
+    async def _native_read(self, path, *, params=None, json_body=None) -> Any:
         spec = RequestSpec(
             self.identity.robot.environment,
             "GET",
@@ -136,7 +141,7 @@ class NativeReadMixin:
         page_limit(limit, 100)
         if type(desc) is not bool:
             raise ValidationError("invalid_params", "desc must be a boolean.")
-        params = {"limit": limit}
+        params: dict[str, int | str] = {"limit": limit}
         if guild_id is not None:
             params["before" if desc else "after"] = text_id(guild_id)
         return await self._native_read("/users/@me/guilds", params=params)
@@ -239,7 +244,7 @@ class NativeReadMixin:
             raise ValidationError(
                 "invalid_scope", "Panel scope must be c2c, group, channel or dm."
             )
-        params = {"scope": scope}
+        params: dict[str, int | str] = {"scope": scope}
         if cursor is not None:
             params["cursor"] = page_cursor(cursor)
         if limit is not None:
@@ -341,7 +346,7 @@ class NativeReadMixin:
             or emoji_type not in (1, 2)
         ):
             raise ValidationError("invalid_emoji", "QQ emoji type must be 1 or 2.")
-        params = {"limit": page_limit(limit, 50)}
+        params: dict[str, int | str] = {"limit": page_limit(limit, 50)}
         if cookie is not None:
             params["cookie"] = page_cursor(cookie)
         path = f"/channels/{segment(channel_id)}/messages/{segment(message_id)}/reactions/{int(emoji_type)}/{segment(emoji_id)}"
@@ -550,13 +555,12 @@ class NativeReadMixin:
                         raise pagination_error(
                             "Guild member has no cursor-bearing user."
                         )
-                    user_id = _response_id(row["user"].get("id"))
+                    cursor = _response_id(row["user"].get("id"))
                     total += 1
                     yield row
-                if user_id in seen:
+                if cursor in seen:
                     raise pagination_error("QQ repeated a guild member cursor.")
-                seen.add(user_id)
-                cursor = user_id
+                seen.add(cursor)
         raise pagination_error("Guild membership exceeded its page limit.")
 
     async def iter_me_guilds(
@@ -579,13 +583,12 @@ class NativeReadMixin:
                 for row in rows:
                     if not isinstance(row, dict):
                         raise pagination_error("Guild page contains an invalid record.")
-                    guild_id = _response_id(row.get("id"))
+                    cursor = _response_id(row.get("id"))
                     total += 1
                     yield row
-                if guild_id in seen:
+                if cursor in seen:
                     raise pagination_error("QQ repeated a guild cursor.")
-                seen.add(guild_id)
-                cursor = guild_id
+                seen.add(cursor)
         raise pagination_error("Bot guild listing exceeded its page limit.")
 
     async def complete_threads(self, channel_id: str) -> list:

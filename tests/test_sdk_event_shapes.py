@@ -490,3 +490,8 @@ def test_group_message_still_validates_inherited_field_types():
         {"id": 1, "author": {"member_openid": "u"}, "group_openid": "g"},
     )
     assert malformed.known and not malformed.schema_valid and malformed.typed is None
+
+    notice = make_event(
+        "GROUP_MESSAGE_CREATE", {"mentions": "bad", "message_type": False, "seq": "1"}
+    )
+    assert notice.schema_invalid == ("mentions", "message_type", "seq")

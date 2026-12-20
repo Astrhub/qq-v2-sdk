@@ -2,7 +2,7 @@
 
 from ..errors import APIError, ValidationError
 from .group_admin import ids
-from .messages import segment
+from .messages import _NativeWrites, segment
 
 
 def returned_field(data: dict, field: str, kind: type = str) -> None:
@@ -32,7 +32,7 @@ def panel_body(panel: dict) -> dict:
     return panel
 
 
-class NativeMenuMixin:
+class NativeMenuMixin(_NativeWrites):
     """Manage menu items, panels and their audiences."""
 
     async def put_menu(self, menu: dict, *, operation_id: str | None = None) -> dict:

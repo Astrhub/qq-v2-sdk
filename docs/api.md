@@ -166,7 +166,7 @@ Call QQ endpoints through `client.api`, or pass your own `HTTPTransport` to `QQA
 
 For QQ OpenAPI endpoints without a typed method, call `QQAPI.request(method, path, *, params=None, json_body=None, multipart=None, operation_id=None)` with an uppercase HTTP method and a relative path starting with `/`. It shares the same authentication, concurrency limits, timeouts, and write-safety semantics as typed methods and returns an `HTTPResult` with `data`, `status`, and `trace_id`.
 
-The transport snapshots query parameters, ordinary JSON bodies, and form fields before waiting for a request slot or Access Token, and reuses that snapshot on an HTTP 401 retry. Keep every `FilePart` source readable until the request completes.
+The transport snapshots query parameters, ordinary JSON bodies, and form fields before waiting for a request slot or Access Token, and reuses that snapshot on an HTTP 401 retry. Keep every `FilePart` source readable until the request completes. Its `blob` must expose the byte count `size`, a `closed` flag, and a `chunks()` method returning an async iterator of bytes.
 
 ```python
 from urllib.parse import quote
@@ -191,7 +191,7 @@ In `HTTP_TARGETS`, each `Endpoint.source` stores the official QQ documentation o
 
 - `HTTPTransport` manages Access Token refreshes and outbound HTTP connection pooling. `request()` returns an `HTTPResult` containing the decoded payload, HTTP status, and trace ID. When you create `HTTPTransport` directly, call `await http.close()` on shutdown.
 - `GatewayGroup` manages a set of WebSocket shards. `IdentifyBudget` enforces QQ's `IDENTIFY` rate limit across shards, and `ShardIngress` tracks the last accepted dispatch sequence per shard.
-- `Webhook.handle(request)` verifies Ed25519 signatures against the raw request body, dispatches the event, and returns `(body, status)`. Pass the incoming request unmodified without pre-reading its body.
+- `Webhook.handle(request)` verifies Ed25519 signatures against the raw request body, dispatches the event, and returns `(body, status)`. Pass the original `aiohttp.web.BaseRequest` (including `web.Request`) or a `StreamingRequest` without reading or modifying the body first.
 
 ### Transport configuration
 

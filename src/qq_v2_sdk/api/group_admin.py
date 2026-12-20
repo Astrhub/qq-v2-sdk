@@ -4,10 +4,12 @@ from datetime import datetime
 
 from ..errors import APIError, ValidationError
 from ..identifiers import text_id
-from .messages import segment
+from .messages import _NativeWrites, segment
 
 
-def ids(values: list[str], limit: int = 20, *, numbers: bool = False) -> list[str]:
+def ids(
+    values: list[str] | None, limit: int = 20, *, numbers: bool = False
+) -> list[str]:
     """Require distinct IDs within the batch limit."""
     if not isinstance(values, list) or not 1 <= len(values) <= limit:
         raise ValidationError(
@@ -26,7 +28,7 @@ def ids(values: list[str], limit: int = 20, *, numbers: bool = False) -> list[st
     return normalized
 
 
-def timestamp(value: str) -> str:
+def timestamp(value: object) -> str:
     """Require a timestamp with an explicit time zone."""
     if not isinstance(value, str) or not value:
         raise ValidationError("invalid_timestamp", "An RFC3339 timestamp is required.")
@@ -102,7 +104,7 @@ def strategy_groups(openids: list[str] | None, group_ids: list[int] | None) -> d
     return {"group_ids": group_ids}
 
 
-class NativeGroupAdminMixin:
+class NativeGroupAdminMixin(_NativeWrites):
     """Apply group moderation and membership policies."""
 
     async def generate_url_link(

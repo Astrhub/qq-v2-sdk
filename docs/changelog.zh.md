@@ -27,6 +27,7 @@
 
 ### 修复
 
+- 修复 `Webhook.handle()` 接收 `aiohttp.web.Server` 传入的 `BaseRequest` 时返回 HTTP 500 的问题。
 - 保留 `SentMessage` 的原有导入路径，媒体发送与回复使用同一种回执。
 - 为可变上传缓冲区创建快照，在文件准备前拒绝无效来源。
 - 传输关闭导致共享上传中止时，向等待者报告 `stale_generation`，不取消等待者。

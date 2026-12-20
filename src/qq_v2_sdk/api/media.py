@@ -19,7 +19,7 @@ from ..media_types import (
 )
 from ..responses import FileResponse
 from ..transport.http import HTTPTransport
-from .messages import fields, segment
+from .messages import _NativeWrites, fields, segment
 
 FILE_TYPES = {"image": 1, "video": 2, "record": 3, "file": 4}
 _UploadT = TypeVar("_UploadT", bound="NativeUploadHandle")
@@ -359,14 +359,12 @@ class NativeUploadHandle:
         self.close()
 
 
-class NativeMediaMixin:
+class NativeMediaMixin(_NativeWrites):
     """Upload media for a group or C2C conversation.
 
     For direct uploads, supply `file_data` and `file_name`; use a URL or multipart
     upload for files larger than 5 MiB.
     """
-
-    http: HTTPTransport
 
     async def _native_file(
         self,

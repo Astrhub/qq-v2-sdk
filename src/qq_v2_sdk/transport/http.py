@@ -10,6 +10,7 @@ import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from email.utils import parsedate_to_datetime
+from importlib import import_module
 
 import aiohttp
 
@@ -69,7 +70,7 @@ def resolve_ssl_context(ssl_context: ssl.SSLContext | None) -> ssl.SSLContext:
     if ssl_context is not None:
         return ssl_context
     try:
-        import certifi
+        certifi = import_module("certifi")
     except ModuleNotFoundError as exc:
         if exc.name != "certifi":
             raise
@@ -91,13 +92,16 @@ def retry_delay(
     value: str | float | None, attempt: int, *, wall: Callable[[], float] = time.time
 ) -> float | None:
     """Return the retry delay in seconds, or None if it exceeds five seconds."""
-    try:
-        delay = float(value)
-    except (ValueError, TypeError):
+    if isinstance(value, str):
         try:
-            delay = parsedate_to_datetime(value).timestamp() - wall()
-        except (ValueError, TypeError, AttributeError, OverflowError):
-            delay = 0.25 * 2**attempt
+            delay = float(value)
+        except ValueError:
+            try:
+                delay = parsedate_to_datetime(value).timestamp() - wall()
+            except (ValueError, TypeError, AttributeError, OverflowError):
+                delay = 0.25 * 2**attempt
+    else:
+        delay = 0.25 * 2**attempt if value is None else float(value)
     return max(0, delay) if math.isfinite(delay) and delay <= 5 else None
 
 
@@ -248,6 +252,9 @@ class HTTPTransport:
     ):
         validate_openapi_url(url, self.identity.robot.environment)
         self.start()
+        session = self.session
+        if session is None:
+            raise RuntimeError("The HTTP session factory returned no session.")
         # Redirects could forward QQ credentials to a different origin.
         kwargs = {
             "headers": {"Accept-Encoding": "identity", **(headers or {})},
@@ -306,7 +313,7 @@ class HTTPTransport:
         try:
             async with (
                 timeout(self.timeout),
-                self.session.request(method, url, **kwargs) as response,
+                session.request(method, url, **kwargs) as response,
             ):
                 body = bytearray()
                 async for chunk in response.content.iter_chunked(65536):
@@ -615,7 +622,7 @@ class HTTPTransport:
                             raise
                         await self.sleep(delay)
         except asyncio.CancelledError as exc:
-            exc.phase = request_phase
+            vars(exc)["phase"] = request_phase
             raise
         except asyncio.TimeoutError:
             raise NetworkError(

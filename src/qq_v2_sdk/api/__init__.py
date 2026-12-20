@@ -1,7 +1,6 @@
 """Call QQ Bot API v2 endpoints over a shared HTTP transport."""
 
 from ..errors import V2Error
-from ..identifiers import text_id
 from ..media_types import MediaInput
 from ..protocol import RequestSpec
 from ..replies import ReplySequencer, ReplySequenceStore, _InteractionAcks
@@ -137,7 +136,3 @@ class QQAPI(
         except V2Error as exc:
             exc.operation_id = operation_id
             raise
-
-    def _operation_id(self, value):
-        value = self.options.operation_id if value is None else value
-        return text_id(value) if value is not None else None

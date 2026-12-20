@@ -294,6 +294,11 @@ class Gateway:
                     if self.ws_session is not None
                     else self.http.session
                 )
+                if session is None:
+                    self.http.start()
+                    session = self.http.session
+                if session is None:
+                    raise RuntimeError("The gateway requires an HTTP session.")
                 self.ws = await session.ws_connect(
                     data["url"],
                     autoping=True,
@@ -363,17 +368,20 @@ class Gateway:
 
     async def _receive(self):
         self.guard()
-        msg = await self.ws.receive()
+        ws = self.ws
+        if ws is None:
+            raise GatewayClosed(None)
+        msg = await ws.receive()
         self.guard()
         if msg.type in (
             aiohttp.WSMsgType.CLOSE,
             aiohttp.WSMsgType.CLOSED,
             aiohttp.WSMsgType.CLOSING,
         ):
-            code = msg.data if type(msg.data) is int else self.ws.close_code
+            code = msg.data if type(msg.data) is int else ws.close_code
             raise GatewayClosed(code)
         if msg.type not in (aiohttp.WSMsgType.TEXT, aiohttp.WSMsgType.BINARY):
-            raise GatewayClosed(self.ws.close_code)
+            raise GatewayClosed(ws.close_code)
         return RawEnvelope.parse(
             msg.data.encode() if isinstance(msg.data, str) else msg.data
         )
@@ -480,9 +488,12 @@ class Gateway:
     async def _send_heartbeat(self):
         self.guard()
         if not self.ack_pending:
+            ws = self.ws
+            if ws is None:
+                raise GatewayClosed(None)
             self.ack_pending = True
             self.ack_sent_at = self.clock()
-            await self.ws.send_json({"op": 1, "d": self.ingress.last_sequence})
+            await ws.send_json({"op": 1, "d": self.ingress.last_sequence})
 
     async def _heartbeat(self):
         next_tick = self.clock() + self.interval
