@@ -191,7 +191,7 @@ In `HTTP_TARGETS`, each `Endpoint.source` stores the official QQ documentation o
 
 - `HTTPTransport` manages Access Token refreshes and outbound HTTP connection pooling. `request()` returns an `HTTPResult` containing the decoded payload, HTTP status, and trace ID. When you create `HTTPTransport` directly, call `await http.close()` on shutdown.
 - `GatewayGroup` manages a set of WebSocket shards. `IdentifyBudget` enforces QQ's `IDENTIFY` rate limit across shards, and `ShardIngress` tracks the last accepted dispatch sequence per shard.
-- `Webhook.handle(request)` verifies Ed25519 signatures against the raw request body, dispatches the event, and returns `(body, status)`. Pass the incoming request unmodified without pre-reading its body.
+- `Webhook.handle(request)` verifies Ed25519 signatures against the raw request body, dispatches the event, and returns `(body, status)`. Pass the original `aiohttp.web.BaseRequest` (including `web.Request`) or a `StreamingRequest` without reading or modifying the body first.
 
 ### Transport configuration
 

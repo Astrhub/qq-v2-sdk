@@ -55,7 +55,7 @@ from aiohttp import web
 hook = client.create_webhook()
 
 
-async def callback(request):
+async def callback(request: web.BaseRequest) -> web.Response:
     body, status = await hook.handle(request)
     return web.json_response(body, status=status)
 ```

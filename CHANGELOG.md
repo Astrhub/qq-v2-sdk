@@ -27,6 +27,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ### Fixed
 
+- Fix HTTP 500 responses when `Webhook.handle()` receives a `BaseRequest` from `aiohttp.web.Server`.
 - Preserve existing `SentMessage` imports and use the same receipt type for media sends and replies.
 - Snapshot mutable upload buffers and reject invalid sources before file preparation.
 - Report shared upload shutdown as `stale_generation` without cancelling waiting callers.

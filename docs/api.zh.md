@@ -251,7 +251,7 @@ print(result.data, result.status, result.trace_id)
 
 - `HTTPTransport` 管理 Access Token 刷新和出站 HTTP 连接池。调用 `request()` 返回包含响应数据、HTTP 状态码与跟踪号的 `HTTPResult`。自行创建 `HTTPTransport` 时，请在退出时调用 `await http.close()`。
 - `GatewayGroup` 管理一组 WebSocket 分片。`IdentifyBudget` 协调跨分片的 `IDENTIFY` 建连频控，`ShardIngress` 记录各分片最近一次确认处理的事件序号。
-- `Webhook.handle(request)` 对原始请求体做 Ed25519 验签，分发事件后返回 `(body, status)`。请将原始请求直接传入，不要预先读取或修改请求体。
+- `Webhook.handle(request)` 对原始请求体做 Ed25519 验签，分发事件后返回 `(body, status)`。可以直接传入 `aiohttp.web.BaseRequest`（包括 `web.Request`）或 `StreamingRequest`，不要预先读取或修改请求体。
 
 ### 传输配置
 

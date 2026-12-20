@@ -7,7 +7,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
-from aiohttp.web import Request
+from aiohttp.web import BaseRequest
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
@@ -38,7 +38,7 @@ def signing_key(secret: str) -> Ed25519PrivateKey:
 
 
 async def bounded_body(
-    request: Request | StreamingRequest,
+    request: BaseRequest | StreamingRequest,
     limit: int = 1024 * 1024,
     timeout_seconds: float = 5.0,
 ) -> bytes:
@@ -51,7 +51,7 @@ async def bounded_body(
             )
     except ValueError:
         raise V2Error("invalid_request", "Invalid Content-Length.") from None
-    if isinstance(request, Request):
+    if isinstance(request, BaseRequest):
         chunks = request.content.iter_chunked(65536)
     else:
         chunks = request.stream()
@@ -119,7 +119,7 @@ class Webhook:
                 status=401,
             ) from None
 
-    async def handle(self, request: Request | StreamingRequest) -> tuple[dict, int]:
+    async def handle(self, request: BaseRequest | StreamingRequest) -> tuple[dict, int]:
         """Answer a Webhook challenge or deliver a verified event.
 
         Args:
