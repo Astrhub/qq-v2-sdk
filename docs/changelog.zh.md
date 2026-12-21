@@ -2,7 +2,7 @@
 
 本项目采用 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式和[语义化版本](https://semver.org/lang/zh-CN/)。
 
-## 未发布
+## 1.0.0 - 2026-12-21
 
 ### 新增
 
@@ -24,6 +24,7 @@
 - 消息模型新增回复方法（`reply`、`reply_private`），配合 `ReplySequencer` 和 `SentMessage.recall` 使用。
 - 新增单聊流式回复：`C2CMessage.reply_stream()` 返回 `StreamReply`，用 `await stream.send(content)` 逐片续发。
 - 支持事件被动回复，并防止重复应答同一互动。
+- 新增事件分发、HTTP 请求、Webhook 验签、网关心跳和媒体发送的本地性能基准，支持反复启停和长时间运行检查。
 
 ### 修复
 

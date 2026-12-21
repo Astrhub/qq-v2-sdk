@@ -2,7 +2,7 @@
 
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 1.0.0 - 2026-12-21
 
 ### Added
 
@@ -24,6 +24,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 - Add per-message reply helpers on message models (`reply`, `reply_private`) with `ReplySequencer` and `SentMessage.recall`.
 - Add streamed C2C replies: `C2CMessage.reply_stream()` returns a `StreamReply` for continued fragments with `await stream.send(content)`.
 - Add passive event replies and guard against duplicate interaction acknowledgements.
+- Add local benchmarks for event dispatch, HTTP requests, Webhook verification, gateway heartbeats and media sends, plus lifecycle checks for repeated startup and sustained operation.
 
 ### Fixed
 
