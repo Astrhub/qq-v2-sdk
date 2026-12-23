@@ -2,6 +2,12 @@
 
 本项目采用 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式和[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 1.0.1 - 2026-12-23
+
+### 修复
+
+- `EventBus.publish()` 先检查订阅队列容量和字节预算，再绑定订阅者专属客户端视图：因容量不足触发 `subscription_gap` 而被拒绝的事件不再额外创建 `with_options(owner=...)` 视图，已关闭的订阅也不再绑定客户端。
+
 ## 1.0.0 - 2026-12-21
 
 ### 新增

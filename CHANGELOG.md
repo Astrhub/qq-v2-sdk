@@ -2,6 +2,12 @@
 
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## 1.0.1 - 2026-12-23
+
+### Fixed
+
+- Check queue capacity and byte budget before binding per-owner client views in `EventBus.publish()`, so events rejected with `subscription_gap` no longer create extra `with_options(owner=...)` views and closed subscriptions are not bound.
+
 ## 1.0.0 - 2026-12-21
 
 ### Added
