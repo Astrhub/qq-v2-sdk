@@ -133,6 +133,60 @@ async def test_full_queue_gap_recovered_filter_and_owner_close():
     await bus.close()
 
 
+async def test_rejected_events_do_not_bind_owner_clients():
+    class CountingClient:
+        def __init__(self):
+            self.binds = []
+
+        def with_options(self, *, owner):
+            self.binds.append(owner)
+            return self
+
+    owner = object()
+    ctx = context()
+    client = CountingClient()
+    notice = NativeEvent(
+        {
+            "op": 0,
+            "id": "e1",
+            "t": "GROUP_MEMBER_ADD",
+            "d": {"group_openid": "g"},
+        },
+        ctx,
+        client=client,
+    )
+    bus = EventBus(max_bytes=1024)
+    bus.publish(notice)
+    assert client.binds == []
+
+    filtered = bus.subscribe({"GROUP_MEMBER_ADD"}, owner=owner, capacity=1)
+    bus.publish(NativeEvent({"op": 0, "t": "RESUMED", "d": ""}, ctx, client=client))
+    assert filtered.queue.empty() and client.binds == []
+
+    bus.publish(notice)
+    assert client.binds == [owner] and filtered.queue.qsize() == 1
+    bus.publish(notice)
+    assert filtered.closed and filtered.gap == "subscription_gap"
+    assert client.binds == [owner] and bus.queued_bytes == 0
+
+    bus.publish(notice)
+    assert client.binds == [owner]
+
+    budget_client = CountingClient()
+    budget_bus = EventBus(max_bytes=1)
+    budget_sub = budget_bus.subscribe({"GROUP_MEMBER_ADD"}, owner=owner)
+    budget_bus.publish(
+        NativeEvent(
+            {"op": 0, "t": "GROUP_MEMBER_ADD", "d": {}}, ctx, client=budget_client
+        )
+    )
+    assert budget_sub.closed and budget_sub.gap == "subscription_gap"
+    assert budget_client.binds == [] and budget_bus.queued_bytes == 0
+
+    await bus.close()
+    await budget_bus.close()
+
+
 async def test_callback_timeout_isolated_and_close_is_idempotent():
     bus = EventBus()
     received = []

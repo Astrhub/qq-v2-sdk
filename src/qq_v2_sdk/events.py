@@ -181,10 +181,19 @@ class Subscription:
         self.bytes = 0
         self.task: asyncio.Task | None = None
 
+    def _has_capacity(self, size: int) -> bool:
+        """Return whether an event of `size` bytes fits in the queue and byte budget."""
+        return (
+            not self.closed
+            and not self.bus.closed
+            and not self.queue.full()
+            and self.bus.queued_bytes + size <= self.bus.max_bytes
+        )
+
     def _enqueue(self, event, size: int) -> None:
         if self.closed or self.bus.closed:
             return
-        if self.queue.full() or self.bus.queued_bytes + size > self.bus.max_bytes:
+        if not self._has_capacity(size):
             self._stop("subscription_gap")
             return
         self.queue.put_nowait((event, size))
@@ -376,13 +385,18 @@ class EventBus:
         size = len(json.dumps(event.raw(), ensure_ascii=False).encode())
         for sub in tuple(self.subscriptions):
             if (
-                raw_only
+                sub.closed
+                or raw_only
                 and "*" not in sub.names
                 or event.t not in sub.names
                 and "*" not in sub.names
                 or event.context.recovered
                 and not sub.include_recovered
             ):
+                continue
+            # Check capacity before binding so rejected events never create owner views.
+            if not sub._has_capacity(size):
+                sub._stop("subscription_gap")
                 continue
             delivered = event
             if event.client is not None:
