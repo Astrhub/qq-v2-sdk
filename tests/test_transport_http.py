@@ -795,3 +795,147 @@ async def test_close_cancels_presigned_part_upload(config):
             await http.close()
             server.close()
             await server.wait_closed()
+
+
+@pytest.mark.parametrize(
+    "body,phase",
+    [
+        (b"<html>ambiguous</html>", "result_unknown"),
+        (b'{"code":40093002}', "rejected"),
+        (b'{"code":"never-echo-this-credential"}', "result_unknown"),
+        (b"x" * (1024 * 1024 + 1), "result_unknown"),
+    ],
+)
+async def test_write_200_invalid_body_is_not_success_or_replayed(config, body, phase):
+    count = 0
+
+    async def handler(request):
+        nonlocal count
+        if request.path == "/app/getAppAccessToken":
+            return web.json_response(
+                {"access_token": "fixture-token", "expires_in": 7200}
+            )
+        count += 1
+        return web.Response(body=body)
+
+    async with upstream(handler) as base:
+        http = HTTPTransport(
+            config["identity"],
+            config["secret"],
+            session_factory=lambda: MappedSession(base),
+        )
+        try:
+            with pytest.raises(V2Error) as exc:
+                await http.request(spec(config, "POST"))
+            assert exc.value.phase == phase and count == 1
+            assert exc.value.http_status == 200
+            assert "never-echo" not in str(exc.value.as_dict())
+        finally:
+            await http.close()
+
+
+async def test_long_retry_after_is_not_ignored(config):
+    count = 0
+
+    async def handler(request):
+        nonlocal count
+        if request.path == "/app/getAppAccessToken":
+            return web.json_response(
+                {"access_token": "fixture-token", "expires_in": 7200}
+            )
+        count += 1
+        return web.Response(status=429, headers={"Retry-After": "120"})
+
+    async with upstream(handler) as base:
+        http = HTTPTransport(
+            config["identity"],
+            config["secret"],
+            session_factory=lambda: MappedSession(base),
+        )
+        try:
+            with pytest.raises(V2Error) as exc:
+                await http.request(spec(config))
+            assert exc.value.retry_after == "120" and count == 1
+        finally:
+            await http.close()
+
+
+async def test_rotation_during_refresh_never_publishes_old_token(config):
+    entered, release = asyncio.Event(), asyncio.Event()
+    valid = [True]
+
+    def guard():
+        if not valid[0]:
+            raise V2Error("stale_generation", "fixture rotation")
+
+    async def handler(request):
+        entered.set()
+        await release.wait()
+        return web.json_response(
+            {"access_token": "old-generation-token", "expires_in": 7200}
+        )
+
+    async with upstream(handler) as base:
+        http = HTTPTransport(
+            config["identity"],
+            config["secret"],
+            guard=guard,
+            session_factory=lambda: MappedSession(base),
+        )
+        pending = asyncio.create_task(http.token())
+        try:
+            await asyncio.wait_for(entered.wait(), 1)
+            valid[0] = False
+            release.set()
+            with pytest.raises(V2Error) as exc:
+                await pending
+            assert exc.value.code == "stale_generation" and not http._token
+        finally:
+            release.set()
+            await http.close()
+
+
+async def test_http_close_survives_repeated_caller_cancellation(config):
+    entered, release, finished = (
+        asyncio.Event(),
+        asyncio.Event(),
+        asyncio.Event(),
+    )
+
+    class Session:
+        closed = False
+        calls = 0
+
+        async def close(self):
+            self.calls += 1
+            entered.set()
+            await release.wait()
+            self.closed = True
+            finished.set()
+
+    session = Session()
+    http = HTTPTransport(
+        config["identity"],
+        config["secret"],
+        session_factory=lambda: session,
+    )
+    http.start()
+    first = asyncio.create_task(http.close())
+    await entered.wait()
+    try:
+        first.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await first
+        second = asyncio.create_task(http.close())
+        await asyncio.sleep(0)
+        second.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await second
+        release.set()
+        await asyncio.wait_for(finished.wait(), 1)
+        await http.close()
+        assert session.closed and session.calls == 1 and http._closing.done()
+        assert not http._secret and not http._token and http._refresh is None
+    finally:
+        release.set()
+        await http.close()

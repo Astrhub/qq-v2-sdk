@@ -581,3 +581,89 @@ async def test_slow_dispatch_keeps_heartbeats_and_other_shards_live(group_env):
         release.set()
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.parametrize("redirect", [False, True], ids=["direct", "redirect"])
+async def test_actual_aiohttp_websocket_handshake_and_redirect(config, redirect):
+    heartbeat_received, release = asyncio.Event(), asyncio.Event()
+    server_frames, handshakes = [], []
+    seen_payloads = []
+
+    class Receiver:
+        async def accept(self, envelope):
+            seen_payloads.append(envelope.payload)
+
+    async def handler(request):
+        if request.path == "/app/getAppAccessToken":
+            return web.json_response(
+                {"access_token": "fixture-token", "expires_in": 7200}
+            )
+        if request.path == "/gateway/bot":
+            assert request.headers["Authorization"] == "QQBot fixture-token"
+            return web.json_response(gateway_document(gateway_url))
+        assert "Authorization" not in request.headers
+        handshakes.append(str(request.url))
+        if request.path == "/redirect":
+            raise web.HTTPFound(target_url)
+        assert request.path == "/websocket" and request.query["route"] == "fixture"
+        ws = web.WebSocketResponse()
+        await ws.prepare(request)
+        await ws.send_json(HELLO)
+        server_frames.append(await ws.receive_json())
+        await ws.send_json(READY)
+        await ws.send_json(
+            {
+                "op": 0,
+                "s": 8,
+                "t": "FUTURE_EVENT",
+                "id": "evt-8",
+                "d": {"id": "m8"},
+            }
+        )
+        for _ in range(200):
+            if cursor.last_sequence == 8:
+                break
+            await asyncio.sleep(0.01)
+        await ws.send_json({"op": 1})
+        server_frames.append(await ws.receive_json())
+        await ws.send_json({"op": 11})
+        heartbeat_received.set()
+        await release.wait()
+        await ws.close()
+        return ws
+
+    class LocalSession(MappedSession):
+        async def ws_connect(self, url, **kwargs):
+            assert url == gateway_url
+            return await self.inner.ws_connect(url, **kwargs)
+
+    cursor = ShardIngress(Receiver())
+    async with upstream(handler) as base, upstream(handler) as ws_base:
+        target_url = ws_base + "/websocket?route=fixture"
+        gateway_url = (base + "/redirect" if redirect else target_url).replace(
+            "http://", "ws://", 1
+        )
+        http = HTTPTransport(
+            config["identity"],
+            config["secret"],
+            session_factory=lambda: LocalSession(base),
+        )
+        gateway = Gateway(http, cursor)
+        task = asyncio.create_task(gateway.run())
+        try:
+            await asyncio.wait_for(heartbeat_received.wait(), 2)
+            assert handshakes == (
+                [base + "/redirect", target_url] if redirect else [target_url]
+            )
+            assert gateway.online and server_frames[0]["op"] == 2
+            assert server_frames[0]["d"]["token"] == "QQBot fixture-token"
+            assert server_frames[1] == {"op": 1, "d": 8}
+            assert cursor.last_sequence == 8
+            assert seen_payloads[-1]["id"] == "evt-8"
+        finally:
+            task.cancel()
+            release.set()
+            await asyncio.gather(task, return_exceptions=True)
+            await gateway.close()
+            await http.close()
+        assert http.session.closed and not gateway.tasks
