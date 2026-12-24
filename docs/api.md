@@ -104,7 +104,7 @@ Pass any builder directly to the corresponding message parameter or call `.to_di
 - `Markdown(content=None, *, template_id=None, custom_template_id=None, params=None, force_verify_image_resource=None)`: Requires `msg_type=2` in group and C2C messages. Prefer native Markdown there because QQ has deprecated templates for those scenes. Do not combine `content` with `template_id`, `custom_template_id`, or `params`. In template mode, specify exactly one of `template_id` and `custom_template_id`; only templates accept `params`, which maps each key to a non-empty sequence of strings.
 - `TuwenCard(title, description, url, pic_url)`: Builds a `msg_type=8` image-text card validated by `official_tuwen_card()`.
 - `Embed(title, *, prompt=None, thumbnail=None, fields=None)` and `Ark(template_id, kv)`: Valid in guild channels and guild direct messages. `fields` accepts a sequence of strings; `kv` maps keys to strings or sequences of string mappings. Wherever a sequence is required, pass a collection such as a list or tuple rather than a bare string or byte buffer.
-- `Button(label, data, *, type, id=None, style=0, visited_label=None, enter=None, reply=None, permission=None, unsupport_tips=None)`: Types `0`, `1`, and `2` represent link, callback, and command buttons. `enter=True` is allowed only in C2C chats. Set `unsupport_tips` to a non-empty string for clients that do not support the action, or omit it to exclude the field.
+- `Button(label, data, *, type, id=None, style=0, visited_label=None, enter=None, reply=None, permission=None, unsupport_tips=None, group_id=None, anchor=None, modal=None)`: Types `0`, `1`, and `2` represent link, callback, and command buttons. `enter=True` is allowed only in C2C chats. Set `unsupport_tips` to a non-empty string for clients that do not support the action, or omit it to exclude the field.
 - `KeyboardBuilder(*, id=None).row(*buttons)`: Chains up to 5 rows of up to 5 buttons each. Default permission type is `2`, and custom permission dictionaries are accepted. Role-based permissions (`type=3`) apply only to guild channels.
 
 ```python
@@ -115,6 +115,36 @@ await api.post_group_message(
     msg_type=2,
     markdown=Markdown("..."),
     keyboard=KeyboardBuilder().row(Button("Next", "/next", type=2)),
+)
+```
+
+### Confirmation, callback groups and image selection
+
+- `modal` asks for confirmation after a click. Supply 1 to 40 characters of `content` without URLs. Both `confirm_text` and `cancel_text` allow up to four characters. Omit them or pass empty strings for the default labels.
+- Assign the same nonempty `group_id` to callback buttons (`type=1`). Selecting one disables the others in that group.
+- Use `anchor=1` on a C2C command button (`type=2`) to open the image picker in supported mobile QQ clients. Do not combine it with `enter=True`.
+
+```python
+from qq_v2_sdk import Button, KeyboardBuilder, Markdown
+
+keys = (
+    KeyboardBuilder()
+    .row(
+        Button(
+            "Accept",
+            "accept",
+            type=1,
+            id="accept",
+            group_id="invite",
+            modal={"content": "Accept this invitation?", "confirm_text": "Yes"},
+        ),
+        Button("Decline", "decline", type=1, id="decline", group_id="invite"),
+    )
+    .row(Button("Photo", "/photo", type=2, id="photo", anchor=1))
+)
+
+await api.post_c2c_message(
+    openid, msg_type=2, markdown=Markdown("Choose an action"), keyboard=keys
 )
 ```
 

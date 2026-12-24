@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from copy import deepcopy
 from dataclasses import KW_ONLY, dataclass, field
 from typing import Literal
@@ -50,6 +51,26 @@ def _validate_permission(permission: object) -> dict | None:
     return deepcopy(permission)
 
 
+def _validate_modal(modal: object) -> dict[str, str]:
+    """Validate a confirmation dialog and detach it from the caller's dictionary."""
+    if not isinstance(modal, dict) or modal.keys() - {
+        "content",
+        "confirm_text",
+        "cancel_text",
+    }:
+        raise _invalid("Invalid confirmation dialog fields.")
+    prompt = modal.get("content")
+    if not isinstance(prompt, str) or not 1 <= len(prompt) <= 40:
+        raise _invalid("Confirmation content must be 1..40 characters.")
+    if re.search(r"[a-z][a-z0-9+.-]*://|www\.", prompt, re.IGNORECASE):
+        raise _invalid("Confirmation content cannot contain URLs.")
+    for name in ("confirm_text", "cancel_text"):
+        label = modal.get(name, "")
+        if not isinstance(label, str) or len(label) > 4:
+            raise _invalid(f"Button {name} must contain at most 4 characters.")
+    return dict(modal)
+
+
 @dataclass(frozen=True, slots=True)
 class Button:
     """Represent a keyboard button and its action."""
@@ -65,6 +86,9 @@ class Button:
     reply: bool | None = None
     permission: dict | None = None
     unsupport_tips: str | None = None
+    group_id: str | None = None
+    anchor: Literal[1] | None = None
+    modal: dict[str, str] | None = None
 
     def to_dict(self) -> dict:
         """Validate the button and return a detached API mapping."""
@@ -93,6 +117,17 @@ class Button:
         if self.visited_label is not None:
             render_data["visited_label"] = self.visited_label
         action = {"type": self.type, "data": self.data, "permission": permission}
+        if self.anchor is not None:
+            if (
+                self.type != 2
+                or not _is_int(self.anchor)
+                or self.anchor != 1
+                or self.enter
+            ):
+                raise _invalid("Use anchor=1 on command buttons without auto-enter.")
+            action["anchor"] = self.anchor
+        if self.modal is not None:
+            action["modal"] = _validate_modal(self.modal)
         if self.unsupport_tips is not None:
             if not isinstance(self.unsupport_tips, str) or not self.unsupport_tips:
                 raise _invalid("Button unsupport_tips must be a non-empty string.")
@@ -101,6 +136,14 @@ class Button:
             if (value := getattr(self, name)) is not None:
                 action[name] = value
         result: dict[str, object] = {"render_data": render_data, "action": action}
+        if self.group_id is not None:
+            if (
+                self.type != 1
+                or not isinstance(self.group_id, str)
+                or not self.group_id
+            ):
+                raise _invalid("Use a non-empty group_id on callback buttons only.")
+            result["group_id"] = self.group_id
         if self.id is not None:
             result["id"] = self.id
         return result

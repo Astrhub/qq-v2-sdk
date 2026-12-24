@@ -55,7 +55,17 @@ async def test_message_builders_use_scene_fields():
                     "g", 2, markdown=Markdown("hi"), keyboard=keys
                 )
 
-    group, c2c, channel, dm, extended = received
+            picker = KeyboardBuilder().row(Button("Photo", "/photo", type=2, anchor=1))
+            with pytest.raises(ValidationError, match="anchor"):
+                await api.post_group_message(
+                    "g", 2, markdown=Markdown("hi"), keyboard=picker
+                )
+            await api.post_c2c_message("u", 2, markdown=Markdown("hi"), keyboard=picker)
+
+    group, c2c, channel, dm, extended, photo = received
+    assert (
+        photo["keyboard"]["content"]["rows"][0]["buttons"][0]["action"]["anchor"] == 1
+    )
     assert group["markdown"] == {"content": "hi"}
     button, more = group["keyboard"]["content"]["rows"][0]["buttons"]
     assert more["action"]["unsupport_tips"] == "Please update QQ"
@@ -64,6 +74,31 @@ async def test_message_builders_use_scene_fields():
     assert channel["embed"]["fields"] == [{"name": "one"}]
     assert dm["ark"]["kv"] == [{"key": "#TITLE#", "value": "Hi"}]
     assert extended["markdown"] == raw
+
+
+def test_callback_group_and_confirmation_payload():
+    modal = {"content": "Continue?", "confirm_text": "Yes", "cancel_text": ""}
+    button = Button("Allow", "yes", type=1, group_id="choice", modal=modal)
+    payload = button.to_dict()
+    assert payload["group_id"] == "choice"
+    assert payload["action"]["modal"] == modal
+    modal["content"] = "Changed"
+    assert payload["action"]["modal"]["content"] == "Continue?"
+
+
+def test_invalid_button_options():
+    for options in (
+        {"group_id": "choice"},
+        {"anchor": True},
+        {"anchor": 1, "enter": True},
+        {"modal": {"content": "https://example.org"}},
+        {"modal": {"content": "x" * 41}},
+        {"modal": {"content": "?", "confirm_text": "Agree"}},
+    ):
+        with pytest.raises(ValidationError):
+            Button("Go", "/go", type=2, **options).to_dict()
+    with pytest.raises(ValidationError):
+        Button("Go", "yes", type=1, anchor=1).to_dict()
 
 
 def test_template_parameters_and_keyboard_limits():

@@ -70,6 +70,10 @@ def _check_keyboard(scene: str, keyboard: dict) -> None:
     for row in keyboard.get("content", {}).get("rows", ()):
         for button in row["buttons"]:
             action = button["action"]
+            if scene != "c2c" and "anchor" in action:
+                raise ValidationError(
+                    "invalid_message", "Use anchor only in C2C chats."
+                )
             if scene != "c2c" and action.get("enter"):
                 raise ValidationError("invalid_message", "Use enter only in C2C chats.")
             if scene != "channel" and action["permission"]["type"] == 3:

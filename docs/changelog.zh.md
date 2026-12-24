@@ -2,6 +2,12 @@
 
 本项目采用 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式和[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 未发布
+
+### 新增
+
+- `Button` 支持二次确认弹窗、回调按钮互斥分组和单聊指令选图。未传入新参数时，生成的按钮内容保持不变。
+
 ## 1.0.1 - 2026-12-23
 
 ### 修复

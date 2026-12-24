@@ -9,6 +9,7 @@
 - **清晰的分层接口**：既可以用高层 `Client` 注册事件回调，也可以在宿主框架中直接组合 `QQAPI` 和 `HTTPTransport`。
 - **类型化事件与独立监听**：支持通过 `event_mode="typed"` 或 `parse_event()` 获取不可变事件模型，提供 `on_raw_event` 与 `on_unknown_event` 钩子，并支持非阻塞的 `client.listen()` 和 `client.wait_for()` 监听（[listeners.py](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/listeners.py)）。
 - **回复、构造器与富媒体**：支持自动分配 `msg_seq` 的被动回复、单聊流式回复（`reply_stream()`）、类型化消息构造器（`Markdown`、`TuwenCard`、`Embed`、`Ark`、`Button`、`KeyboardBuilder`），以及支持 URL、字节缓冲区和本地路径的两段式媒体发送、有界分片上传与可选回执缓存。
+- **交互按钮**：用 `Button` 为操作添加二次确认（`modal`），将互斥回调放入同一组（`group_id`），或让单聊指令唤起手机 QQ 选图器（`anchor=1`）。
 - **类型标注、异常分类与传输调优**：附带完整类型标注与 `py.typed` 标记，提供保留写入阶段的 `V2Error` 异常子类，并可通过不可变的 `TransportConfig` 配置连接池、并发上限、超时和 HTTP(S) 代理。
 
 ## 安装

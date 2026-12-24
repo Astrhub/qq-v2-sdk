@@ -126,7 +126,7 @@ async with await api.begin_upload("group", group_openid, file) as upload:
 - `Markdown(content=None, *, template_id=None, custom_template_id=None, params=None, force_verify_image_resource=None)`：群聊和单聊发送时必须设置 `msg_type=2`。QQ 已废弃这两种场景下的模板，建议优先使用原生 Markdown。`content` 不能与 `template_id`、`custom_template_id` 或 `params` 同时使用；模板模式下必须在 `template_id` 和 `custom_template_id` 中二选一，且只有模板模式接受 `params`（将参数名映射到非空字符串序列）。
 - `TuwenCard(title, description, url, pic_url)`：构造 `msg_type=8` 图文卡片，并复用 `official_tuwen_card()` 完成校验。
 - `Embed(title, *, prompt=None, thumbnail=None, fields=None)` 和 `Ark(template_id, kv)`：用于频道和频道私信。`fields` 接受字符串序列，`kv` 的值可以是字符串，也可以是由字符串键值映射组成的序列。需要序列参数时，可以传入列表、元组等集合，不能直接传入字符串或字节缓冲区。
-- `Button(label, data, *, type, id=None, style=0, visited_label=None, enter=None, reply=None, permission=None, unsupport_tips=None)`：类型 `0`、`1`、`2` 分别对应跳转、回调和指令按钮。`enter=True` 仅适用于单聊。可通过非空字符串 `unsupport_tips` 为旧版客户端提供提示文案，省略时不发送该字段。
+- `Button(label, data, *, type, id=None, style=0, visited_label=None, enter=None, reply=None, permission=None, unsupport_tips=None, group_id=None, anchor=None, modal=None)`：类型 `0`、`1`、`2` 分别对应跳转、回调和指令按钮。`enter=True` 仅适用于单聊。可通过非空字符串 `unsupport_tips` 为旧版客户端提供提示文案，省略时不发送该字段。
 - `KeyboardBuilder(*, id=None).row(*buttons)`：支持链式添加按钮行，最多 5 行、每行最多 5 个按钮。默认权限类型为 `2`，也接受自定义权限字典。身份组权限（`type=3`）仅适用于子频道。
 
 ```python
@@ -137,6 +137,36 @@ await api.post_group_message(
     msg_type=2,
     markdown=Markdown("..."),
     keyboard=KeyboardBuilder().row(Button("Next", "/next", type=2)),
+)
+```
+
+### 二次确认、互斥分组与选图
+
+- `modal` 在点击后显示确认弹窗。`content` 需要 1 至 40 个字符，不能包含网址。`confirm_text` 和 `cancel_text` 各最多 4 个字符，省略或留空可使用默认文案。
+- 回调按钮（`type=1`）可设置非空的 `group_id`。点击一个按钮后，同组的其他按钮会变灰。
+- 仅单聊指令按钮（`type=2`）支持 `anchor=1`。它会在支持此功能的手机 QQ 上打开选图器，不能与 `enter=True` 同用。
+
+```python
+from qq_v2_sdk import Button, KeyboardBuilder, Markdown
+
+keys = (
+    KeyboardBuilder()
+    .row(
+        Button(
+            "接受",
+            "accept",
+            type=1,
+            id="accept",
+            group_id="invite",
+            modal={"content": "确认接受邀请？", "confirm_text": "接受"},
+        ),
+        Button("拒绝", "decline", type=1, id="decline", group_id="invite"),
+    )
+    .row(Button("选择图片", "/photo", type=2, id="photo", anchor=1))
+)
+
+await api.post_c2c_message(
+    openid, msg_type=2, markdown=Markdown("请选择操作"), keyboard=keys
 )
 ```
 
