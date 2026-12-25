@@ -2,7 +2,7 @@ import pytest
 from aiohttp import web
 from test_transport_http import MappedSession, upstream
 
-from qq_v2_sdk import QQAPI, V2Error
+from qq_v2_sdk import QQAPI, SuggestPrompt, V2Error, ValidationError
 from qq_v2_sdk.transport.http import HTTPTransport
 
 
@@ -71,6 +71,73 @@ async def test_raw_request_unknown_post_and_business_error(config):
             assert inherited.value.operation_id == "op-view"
         finally:
             await http.close()
+
+
+async def test_c2c_suggest_prompts_and_stream_completion_are_validated_and_sent(config):
+    assert SuggestPrompt.__module__ == "qq_v2_sdk.types"
+    received = []
+
+    async def handler(request):
+        if request.path == "/app/getAppAccessToken":
+            return web.json_response(
+                {"access_token": "fixture-token", "expires_in": 7200}
+            )
+        received.append((request.path, await request.json()))
+        return web.json_response({"id": "stream-id"})
+
+    async with upstream(handler) as base:
+        http, api = build_api(config, base)
+        try:
+            prompts = [{"text": "继续说"}, {"text": "总结一下"}]
+            await api.post_c2c_message("u", content="正文", suggest_prompt=prompts)
+            await api.post_c2c_stream_message(
+                "u",
+                "建议生成中",
+                1,
+                input_state=11,
+                stream_msg_id="stream-id",
+            )
+            await api.post_c2c_stream_message(
+                "u",
+                "",
+                1,
+                input_state=20,
+                stream_msg_id="stream-id",
+                suggest_prompt=prompts,
+            )
+            with pytest.raises(ValidationError):
+                await api.post_c2c_message(
+                    "u", content="正文", suggest_prompt=[{"text": "x"}] * 4
+                )
+            for invalid in ([{"text": ""}], [{"text": "x" * 21}], [{"text": 1}]):
+                with pytest.raises(ValidationError):
+                    await api.post_c2c_message(
+                        "u", content="正文", suggest_prompt=invalid
+                    )
+            with pytest.raises(ValidationError):
+                await api.post_c2c_stream_message(
+                    "u",
+                    "",
+                    1,
+                    input_state=11,
+                    stream_msg_id="stream-id",
+                    suggest_prompt=prompts,
+                )
+            with pytest.raises(ValidationError):
+                await api.post_group_message(
+                    "g", content="正文", extra_body={"suggest_prompt": prompts}
+                )
+        finally:
+            await http.close()
+
+    assert received[0][0] == "/v2/users/u/messages"
+    assert received[0][1]["suggest_prompt"] == prompts
+    assert received[1][0] == "/v2/users/u/stream_messages"
+    assert received[1][1]["input_state"] == 11
+    assert received[1][1]["content_raw"] == "建议生成中"
+    assert received[2][1]["input_state"] == 20
+    assert received[2][1]["content_raw"] == ""
+    assert received[2][1]["suggest_prompt"] == prompts
 
 
 async def test_extra_body_and_query_sent_on_wire(config):

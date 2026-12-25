@@ -75,7 +75,7 @@ from .transport import (
     TransportConfig,
     Webhook,
 )
-from .types import CallOptions, ProfileResult
+from .types import CallOptions, ProfileResult, SuggestPrompt
 
 try:
     __version__ = version("qq-v2-sdk")
@@ -145,6 +145,7 @@ __all__ = (
     "ShardIngress",
     "StreamReply",
     "Subscription",
+    "SuggestPrompt",
     "TransportConfig",
     "TransportIdentity",
     "TuwenCard",
