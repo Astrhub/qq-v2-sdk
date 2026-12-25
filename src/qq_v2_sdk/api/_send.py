@@ -20,6 +20,7 @@ from .media import FILE_TYPES, _prepare_source
 from .messages import (
     build_c2c_message_request,
     build_group_message_request,
+    segment,
     source_fields,
 )
 
@@ -141,7 +142,7 @@ async def send_media(
 ) -> SentMessage:
     """Upload a file and send one message to the same conversation."""
     api.http.check()
-    text_id(target)
+    segment(target)
     if not isinstance(file, MediaInput):
         raise ValidationError("invalid_media_input", "Expected a MediaInput.")
     file = file._for_upload(allow_url=True)

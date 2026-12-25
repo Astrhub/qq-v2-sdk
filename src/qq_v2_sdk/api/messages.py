@@ -20,7 +20,12 @@ from ._extensions import merge_extra
 
 def segment(value: str) -> str:
     """Validate and escape one opaque identifier as a URL segment."""
-    return quote(text_id(value), safe="")
+    value = text_id(value)
+    if value in (".", ".."):
+        raise ValidationError(
+            "invalid_id", "An identifier cannot be a URL dot segment."
+        )
+    return quote(value, safe="")
 
 
 def fields(**values: object) -> dict:

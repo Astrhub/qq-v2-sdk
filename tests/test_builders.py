@@ -72,6 +72,16 @@ def test_message_request_rejects_unserializable_extensions():
     assert exc.value.phase == "not_sent"
 
 
+def test_message_targets_reject_dot_segments():
+    for target in (".", ".."):
+        with pytest.raises(ValidationError) as exc:
+            build_group_message_request(target, content="hi")
+        assert exc.value.code == "invalid_id"
+    assert (
+        build_c2c_message_request("a.b", content="hi").path == "/v2/users/a.b/messages"
+    )
+
+
 def test_stream_requests_distinguish_initial_and_final_fragments():
     first = build_c2c_stream_message_request("u", "start", 0, msg_id="m", msg_seq=1)
     assert first == RequestSpec(
