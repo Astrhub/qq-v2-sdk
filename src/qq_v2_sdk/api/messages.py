@@ -43,6 +43,18 @@ _BUILDERS = {
 }
 
 
+def _json_snapshot(value: Any) -> Any:
+    """Detach JSON data without depending on the input's copy hooks."""
+    if value is None or type(value) in (str, int, bool):
+        return value
+    try:
+        return json.loads(json.dumps(value, allow_nan=False))
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        raise ValidationError(
+            "invalid_request", "Message fields must contain finite JSON values."
+        ) from None
+
+
 def _message_fields(scene: str, *, multipart: bool = False, **values: Any) -> dict:
     body = {}
     for key, value in values.items():
@@ -51,7 +63,7 @@ def _message_fields(scene: str, *, multipart: bool = False, **values: Any) -> di
         builder = _BUILDERS.get(key)
         if builder is None or isinstance(value, dict):
             # Multipart fields are serialized immediately, before any await.
-            body[key] = value if multipart else copy.deepcopy(value)
+            body[key] = value if multipart else _json_snapshot(value)
             continue
         if not isinstance(value, builder):
             raise ValidationError("invalid_message", f"Unexpected builder for {key}.")
@@ -184,13 +196,7 @@ def _message_request(
         merge_extra(body, extra_body, _MESSAGE_FIELDS)
     elif extra_body is not None:
         extensions = merge_extra({}, extra_body, _MESSAGE_FIELDS)
-        # Snapshot the JSON representation without relying on Python copy hooks.
-        try:
-            body.update(json.loads(json.dumps(extensions, allow_nan=False)))
-        except (TypeError, ValueError, OverflowError, RecursionError):
-            raise ValidationError(
-                "invalid_request", "Message extensions must contain finite JSON values."
-            ) from None
+        body.update(_json_snapshot(extensions))
     source_fields(body)
     if file_image is None:
         return RequestSpec(environment, "POST", path, json_body=body)
