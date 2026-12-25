@@ -170,10 +170,24 @@ def _message_request(
     path: str,
     body: dict,
     extra_body: dict[str, object] | None,
+    *,
+    file_image: bytes | FilePart | None = None,
 ) -> RequestSpec:
     if extra_body is not None:
         body.update(copy.deepcopy(merge_extra({}, extra_body, _MESSAGE_FIELDS)))
-    return RequestSpec(environment, "POST", path, json_body=source_fields(body))
+    source_fields(body)
+    if file_image is None:
+        return RequestSpec(environment, "POST", path, json_body=body)
+    if not isinstance(file_image, (bytes, FilePart)):
+        raise ValidationError(
+            "invalid_media_input", "file_image requires bytes or a FilePart."
+        )
+    form: dict[str, str | bytes | FilePart] = {
+        k: v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
+        for k, v in body.items()
+    }
+    form["file_image"] = file_image
+    return RequestSpec(environment, "POST", path, multipart=form)
 
 
 def build_group_message_request(
@@ -316,6 +330,91 @@ def build_c2c_stream_message_request(
     )
     return _message_request(
         environment, f"/v2/users/{segment(openid)}/stream_messages", body, extra_body
+    )
+
+
+def build_channel_message_request(
+    channel_id: str,
+    content: str | None = None,
+    embed: dict | Embed | None = None,
+    ark: dict | Ark | None = None,
+    message_reference: dict | None = None,
+    image: str | None = None,
+    file_image: bytes | FilePart | None = None,
+    msg_id: str | None = None,
+    event_id: str | None = None,
+    markdown: dict | Markdown | None = None,
+    keyboard: dict | KeyboardBuilder | None = None,
+    *,
+    extra_body: dict[str, object] | None = None,
+    environment: str = "production",
+) -> RequestSpec:
+    """Build a channel message using either JSON or a multipart image."""
+    if image is not None:
+        media_url(image)
+    if isinstance(markdown, Markdown) and file_image is not None:
+        raise ValidationError("invalid_message", "Use Markdown on its own.")
+    body = _message_fields(
+        "channel",
+        content=content,
+        embed=embed,
+        ark=ark,
+        message_reference=message_reference,
+        image=image,
+        msg_id=msg_id,
+        event_id=event_id,
+        markdown=markdown,
+        keyboard=keyboard,
+    )
+    if image is not None and file_image is not None:
+        raise ValidationError("invalid_message", "Choose one image source.")
+    return _message_request(
+        environment,
+        f"/channels/{segment(channel_id)}/messages",
+        body,
+        extra_body,
+        file_image=file_image,
+    )
+
+
+def build_dm_message_request(
+    guild_id: str,
+    content: str | None = None,
+    embed: dict | Embed | None = None,
+    ark: dict | Ark | None = None,
+    message_reference: dict | None = None,
+    image: str | None = None,
+    file_image: bytes | FilePart | None = None,
+    msg_id: str | None = None,
+    event_id: str | None = None,
+    markdown: dict | Markdown | None = None,
+    keyboard: dict | KeyboardBuilder | None = None,
+    *,
+    extra_body: dict[str, object] | None = None,
+    environment: str = "production",
+) -> RequestSpec:
+    """Build a guild direct message using a DM guild ID and optional image URL."""
+    if file_image is not None:
+        raise V2Error(
+            "unsupported_media",
+            "DM supports documented image URLs, not local multipart images.",
+        )
+    if image is not None:
+        media_url(image)
+    body = _message_fields(
+        "dm",
+        content=content,
+        embed=embed,
+        ark=ark,
+        message_reference=message_reference,
+        image=image,
+        msg_id=msg_id,
+        event_id=event_id,
+        markdown=markdown,
+        keyboard=keyboard,
+    )
+    return _message_request(
+        environment, f"/dms/{segment(guild_id)}/messages", body, extra_body
     )
 
 
@@ -463,37 +562,6 @@ class NativeMessageMixin(_NativeWrites):
 
     A write with an unknown outcome is never retried automatically.
     """
-
-    async def _native_send(
-        self, path, body, *, operation_id=None, file_image=None, before_send=None
-    ):
-        source_fields(body)
-        if file_image is None:
-            return await self._native_write(
-                "POST",
-                path,
-                body,
-                kind="message",
-                operation_id=operation_id,
-                before_send=before_send,
-            )
-        if not isinstance(file_image, (bytes, FilePart)):
-            raise ValidationError(
-                "invalid_media_input", "file_image requires bytes or a FilePart."
-            )
-        form: dict[str, str | bytes | FilePart] = {
-            k: v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
-            for k, v in body.items()
-        }
-        form["file_image"] = file_image
-        return await self._native_write(
-            "POST",
-            path,
-            None,
-            kind="message",
-            multipart=form,
-            operation_id=operation_id,
-        )
 
     async def post_group_message(
         self,
@@ -657,30 +725,23 @@ class NativeMessageMixin(_NativeWrites):
 
         QQ requires an active WebSocket connection and permission to send in the channel.
         """
-        if image is not None:
-            media_url(image)
-        if isinstance(markdown, Markdown) and file_image is not None:
-            raise ValidationError("invalid_message", "Use Markdown on its own.")
-        body = _message_fields(
-            "channel",
+        spec = build_channel_message_request(
+            channel_id=channel_id,
             content=content,
             embed=embed,
             ark=ark,
             message_reference=message_reference,
             image=image,
+            file_image=file_image,
             msg_id=msg_id,
             event_id=event_id,
             markdown=markdown,
             keyboard=keyboard,
+            extra_body=extra_body,
+            environment=self.identity.robot.environment,
         )
-        body = merge_extra(body, extra_body, _MESSAGE_FIELDS)
-        if image is not None and file_image is not None:
-            raise ValidationError("invalid_message", "Choose one image source.")
-        return await self._native_send(
-            f"/channels/{segment(channel_id)}/messages",
-            body,
-            operation_id=operation_id,
-            file_image=file_image,
+        return await self._execute_write(
+            spec, kind="message", operation_id=operation_id
         )
 
     async def post_keyboard_message(
@@ -693,10 +754,15 @@ class NativeMessageMixin(_NativeWrites):
         extra_body: dict[str, object] | None = None,
     ) -> dict:
         """Send a keyboard to a channel while the bot is connected over WebSocket."""
-        body = _message_fields("channel", keyboard=keyboard, markdown=markdown)
-        body = merge_extra(body, extra_body, _MESSAGE_FIELDS)
-        return await self._native_send(
-            f"/channels/{segment(channel_id)}/messages", body, operation_id=operation_id
+        spec = build_channel_message_request(
+            channel_id=channel_id,
+            keyboard=keyboard,
+            markdown=markdown,
+            extra_body=extra_body,
+            environment=self.identity.robot.environment,
+        )
+        return await self._execute_write(
+            spec, kind="message", operation_id=operation_id
         )
 
     async def on_interaction_result(
@@ -748,28 +814,23 @@ class NativeMessageMixin(_NativeWrites):
 
         Supply an image URL instead of a multipart upload.
         """
-        if file_image is not None:
-            raise V2Error(
-                "unsupported_media",
-                "DM supports documented image URLs, not local multipart images.",
-            )
-        if image is not None:
-            media_url(image)
-        body = _message_fields(
-            "dm",
+        spec = build_dm_message_request(
+            guild_id=guild_id,
             content=content,
             embed=embed,
             ark=ark,
             message_reference=message_reference,
             image=image,
+            file_image=file_image,
             msg_id=msg_id,
             event_id=event_id,
             markdown=markdown,
             keyboard=keyboard,
+            extra_body=extra_body,
+            environment=self.identity.robot.environment,
         )
-        body = merge_extra(body, extra_body, _MESSAGE_FIELDS)
-        return await self._native_send(
-            f"/dms/{segment(guild_id)}/messages", body, operation_id=operation_id
+        return await self._execute_write(
+            spec, kind="message", operation_id=operation_id
         )
 
     async def recall_group_message(

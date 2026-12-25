@@ -7,6 +7,8 @@ from .api import QQAPI, NativeUploadHandle
 from .api.messages import (
     build_c2c_message_request,
     build_c2c_stream_message_request,
+    build_channel_message_request,
+    build_dm_message_request,
     build_group_message_request,
 )
 from .builders import Ark, Button, Embed, KeyboardBuilder, Markdown, TuwenCard
@@ -162,6 +164,8 @@ __all__ = (
     "avatar_url",
     "build_c2c_message_request",
     "build_c2c_stream_message_request",
+    "build_channel_message_request",
+    "build_dm_message_request",
     "build_group_message_request",
     "decode_response",
     "digest",

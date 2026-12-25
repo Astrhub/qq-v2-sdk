@@ -14,9 +14,12 @@ from qq_v2_sdk import (
     Markdown,
     RequestSpec,
     TuwenCard,
+    V2Error,
     ValidationError,
     build_c2c_message_request,
     build_c2c_stream_message_request,
+    build_channel_message_request,
+    build_dm_message_request,
     build_group_message_request,
 )
 
@@ -84,6 +87,36 @@ def test_stream_requests_distinguish_initial_and_final_fragments():
     assert isinstance(final.json_body, dict)
     assert final.json_body["stream_msg_id"] == "s"
     assert final.json_body["input_state"] == 10
+
+
+def test_channel_and_dm_requests_keep_distinct_image_formats():
+    channel = build_channel_message_request(
+        "c",
+        content="hi",
+        message_reference={"message_id": "m"},
+        file_image=b"image",
+        extra_body={"flag": False},
+    )
+    assert channel == RequestSpec(
+        "production",
+        "POST",
+        "/channels/c/messages",
+        multipart={
+            "content": "hi",
+            "message_reference": '{"message_id": "m"}',
+            "file_image": b"image",
+            "flag": "false",
+        },
+    )
+    url = "https://qq.com/img.png"
+    with pytest.raises(ValidationError, match="one image source"):
+        build_channel_message_request("c", image=url, file_image=b"image")
+    with pytest.raises(V2Error) as exc:
+        build_dm_message_request("d", file_image=b"image")
+    assert exc.value.code == "unsupported_media"
+    assert build_dm_message_request("d", image=url) == RequestSpec(
+        "production", "POST", "/dms/d/messages", json_body={"image": url}
+    )
 
 
 async def test_message_builders_use_scene_fields():
