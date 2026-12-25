@@ -206,17 +206,16 @@ async def send_media(
             if scene == "group"
             else build_c2c_message_request
         )
-        spec = build(
+        sent = await api._send_message_request(
+            build,
             target,
             msg_type=7,
             media=media,
             msg_id=msg_id,
             event_id=event_id,
             msg_seq=msg_seq,
-            environment=api.identity.robot.environment,
-        )
-        sent = await api._execute_write(
-            spec, kind="message", operation_id=parent, before_send=before_send
+            operation_id=parent,
+            before_send=before_send,
         )
         return _receipt(api, scene, target, sent, msg_seq, parent, upload=upload)
     except asyncio.CancelledError as exc:

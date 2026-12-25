@@ -2,6 +2,7 @@
 
 import copy
 import json
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import quote
 
@@ -518,6 +519,7 @@ class _NativeWrites:
         before_send=None,
     ) -> Any:
         """Validate the response for the caller's write kind, including empty replies."""
+        operation_id = self._operation_id(operation_id)
         spec = RequestSpec(
             self.identity.robot.environment,
             method,
@@ -526,25 +528,6 @@ class _NativeWrites:
             json_body=body,
             multipart=multipart,
         )
-        return await self._execute_write(
-            spec,
-            kind=kind,
-            operation_id=operation_id,
-            response_check=response_check,
-            before_send=before_send,
-        )
-
-    async def _execute_write(
-        self,
-        spec: RequestSpec,
-        *,
-        kind: str,
-        operation_id: str | None = None,
-        response_check=None,
-        before_send=None,
-    ) -> Any:
-        """Apply transport guards and receipt checks to a prepared write."""
-        operation_id = self._operation_id(operation_id)
         try:
             options = {"before_send": before_send} if before_send is not None else {}
             result = (await self.http.request(spec, **options)).data
@@ -562,6 +545,31 @@ class NativeMessageMixin(_NativeWrites):
 
     A write with an unknown outcome is never retried automatically.
     """
+
+    async def _send_message_request(
+        self,
+        build: Callable[..., RequestSpec],
+        target: str,
+        *,
+        operation_id: str | None,
+        before_send: Callable[[], None] | None = None,
+        **fields: Any,
+    ) -> Any:
+        """Route prepared messages through the host's native write policy."""
+        spec = build(target, environment=self.identity.robot.environment, **fields)
+        options = (
+            {"multipart": spec.multipart}
+            if spec.multipart is not None
+            else {"before_send": before_send}
+        )
+        return await self._native_write(
+            spec.method,
+            spec.path,
+            spec.json_body,
+            kind="message",
+            operation_id=operation_id,
+            **options,
+        )
 
     async def post_group_message(
         self,
@@ -590,8 +598,9 @@ class NativeMessageMixin(_NativeWrites):
         Args:
             msg_type: Use 0 for text, 2 for Markdown, 7 for media or 8 for a tuwen card.
         """
-        spec = build_group_message_request(
-            group_openid=group_openid,
+        return await self._send_message_request(
+            build_group_message_request,
+            group_openid,
             msg_type=msg_type,
             content=content,
             embed=embed,
@@ -605,10 +614,7 @@ class NativeMessageMixin(_NativeWrites):
             keyboard=keyboard,
             card=card,
             extra_body=extra_body,
-            environment=self.identity.robot.environment,
-        )
-        return await self._execute_write(
-            spec, kind="message", operation_id=operation_id
+            operation_id=operation_id,
         )
 
     async def post_c2c_message(
@@ -641,8 +647,9 @@ class NativeMessageMixin(_NativeWrites):
             msg_type: Use 6 for typing notifications, 7 for media or 8 for a tuwen card.
             is_wakeup: Omit both `msg_id` and `event_id` for wakeup messages.
         """
-        spec = build_c2c_message_request(
-            openid=openid,
+        return await self._send_message_request(
+            build_c2c_message_request,
+            openid,
             msg_type=msg_type,
             content=content,
             embed=embed,
@@ -658,10 +665,7 @@ class NativeMessageMixin(_NativeWrites):
             input_notify=input_notify,
             card=card,
             extra_body=extra_body,
-            environment=self.identity.robot.environment,
-        )
-        return await self._execute_write(
-            spec, kind="message", operation_id=operation_id
+            operation_id=operation_id,
         )
 
     async def post_c2c_stream_message(
@@ -685,8 +689,9 @@ class NativeMessageMixin(_NativeWrites):
 
         Start at index 0 without `stream_msg_id` and supply it on every continuation.
         """
-        spec = build_c2c_stream_message_request(
-            openid=openid,
+        return await self._send_message_request(
+            build_c2c_stream_message_request,
+            openid,
             content_raw=content_raw,
             index=index,
             input_mode=input_mode,
@@ -698,10 +703,7 @@ class NativeMessageMixin(_NativeWrites):
             stream_msg_id=stream_msg_id,
             is_wakeup=is_wakeup,
             extra_body=extra_body,
-            environment=self.identity.robot.environment,
-        )
-        return await self._execute_write(
-            spec, kind="message", operation_id=operation_id
+            operation_id=operation_id,
         )
 
     async def post_message(
@@ -725,8 +727,9 @@ class NativeMessageMixin(_NativeWrites):
 
         QQ requires an active WebSocket connection and permission to send in the channel.
         """
-        spec = build_channel_message_request(
-            channel_id=channel_id,
+        return await self._send_message_request(
+            build_channel_message_request,
+            channel_id,
             content=content,
             embed=embed,
             ark=ark,
@@ -738,10 +741,7 @@ class NativeMessageMixin(_NativeWrites):
             markdown=markdown,
             keyboard=keyboard,
             extra_body=extra_body,
-            environment=self.identity.robot.environment,
-        )
-        return await self._execute_write(
-            spec, kind="message", operation_id=operation_id
+            operation_id=operation_id,
         )
 
     async def post_keyboard_message(
@@ -754,15 +754,13 @@ class NativeMessageMixin(_NativeWrites):
         extra_body: dict[str, object] | None = None,
     ) -> dict:
         """Send a keyboard to a channel while the bot is connected over WebSocket."""
-        spec = build_channel_message_request(
-            channel_id=channel_id,
+        return await self._send_message_request(
+            build_channel_message_request,
+            channel_id,
             keyboard=keyboard,
             markdown=markdown,
             extra_body=extra_body,
-            environment=self.identity.robot.environment,
-        )
-        return await self._execute_write(
-            spec, kind="message", operation_id=operation_id
+            operation_id=operation_id,
         )
 
     async def on_interaction_result(
@@ -814,8 +812,9 @@ class NativeMessageMixin(_NativeWrites):
 
         Supply an image URL instead of a multipart upload.
         """
-        spec = build_dm_message_request(
-            guild_id=guild_id,
+        return await self._send_message_request(
+            build_dm_message_request,
+            guild_id,
             content=content,
             embed=embed,
             ark=ark,
@@ -827,10 +826,7 @@ class NativeMessageMixin(_NativeWrites):
             markdown=markdown,
             keyboard=keyboard,
             extra_body=extra_body,
-            environment=self.identity.robot.environment,
-        )
-        return await self._execute_write(
-            spec, kind="message", operation_id=operation_id
+            operation_id=operation_id,
         )
 
     async def recall_group_message(

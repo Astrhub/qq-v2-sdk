@@ -29,6 +29,30 @@ def assert_not_sent(exc):
     assert exc.value.code == "invalid_request" and exc.value.phase == "not_sent"
 
 
+async def test_message_writes_respect_host_policy(config):
+    class RestrictedAPI(QQAPI):
+        async def _native_write(self, method, path, body, **kwargs):
+            raise PermissionError("Host blocked the message")
+
+    http, _ = forbidden_api(config)
+    api = RestrictedAPI(http)
+    try:
+        for send, args in (
+            (api.post_group_message, ("g",)),
+            (api.post_c2c_message, ("u",)),
+            (api.post_c2c_stream_message, ("u", "hi", 0)),
+            (api.post_message, ("c",)),
+            (api.post_keyboard_message, ("c",)),
+            (api.post_dms, ("d",)),
+        ):
+            with pytest.raises(PermissionError, match="Host blocked"):
+                await send(*args)
+        with pytest.raises(PermissionError, match="Host blocked"):
+            await api.post_message("c", file_image=b"img")
+    finally:
+        await http.close()
+
+
 async def test_raw_request_unknown_post_and_business_error(config):
     body = {"echo": {"nested": [1, {"drop": None}], "extra": "kept"}, "big": 2**64 + 7}
     api_calls = 0
