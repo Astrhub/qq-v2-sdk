@@ -34,7 +34,7 @@
 
 ## 解析事件
 
-`parse_event(envelope, client.api)` 将 `op=0` 分发事件解析为类型化模型。模型的 `author.id` 在群聊中取自 `author.member_openid`，在单聊中取自 `author.user_openid`，在频道和频道私信中沿用原始 `author.id`。`event.raw` 及其内部所有嵌套容器都是只读的；需要修改数据时，请调用 `event.to_dict()` 或读取 `event.envelope.payload` 获取独立的可变副本。
+`parse_event(envelope, client.api)` 将 `op=0` 分发事件解析为类型化模型。模型的 `author.id` 在群聊中取自 `author.member_openid`，在单聊中取自 `author.user_openid`，在频道和频道私信中沿用原始 `author.id`。`event.raw` 及其内部所有嵌套容器都是只读的；需要修改数据时，请调用 `event.to_dict()` 或读取 `event.envelope.payload` 获取独立的可变副本。`GROUP_BOT_RECV_SCOPE_CHANGE` 会解析为可回复的 `GroupNotification`，并提供 `group_openid` 和外层 `event_id`。`message_type=104` 的消息通过只读的 `message.nudge` 提供戳一戳数据，同时保留 `event.raw` 中的未知字段。
 
 未知事件或缺少必需字段、字段类型异常的已知事件会返回 `GenericEvent`，并把字段诊断结果记录在 `schema_missing` 和 `schema_invalid` 中。独立调用 `parse_event()` 时，遇到非有限数值或超过结构上限的载荷仍会抛出 `ValidationError`。在类型化客户端分发中，注册 `on_unknown_event` 后会收到 `payload_omitted=True` 的 `GenericEvent`，此时 `raw`、`to_dict()` 和 `envelope.payload` 仅包含合法的信封头字段；普通字段异常的事件仍保留完整原始载荷。
 
@@ -49,6 +49,7 @@ if isinstance(event, GroupMessage):
 ## 回复消息
 
 调用 `await message.reply(text)` 即可回复原会话；如果要私聊回复一条群消息，请把发送者的单聊 OpenID 传给 `await message.reply_private(user_openid, text)`（对方须与机器人互为好友）。频道回复使用 `channel_id`，频道私信回复使用 `guild_id`，两者均不使用 `msg_seq`。
+单聊文本或 Markdown 回复可以在 `C2CMessage.reply()` 中传入 `suggest_prompt=[{"text": "..."}]`；群聊回复不接受该参数。
 
 同一个 `QQAPI` 实例及其 `with_options()` 视图按机器人、环境和原始 `msg_id` 共享回复序号，群内回复和转私聊回复共用同一序列。自动分配的序号从 1 开始，显式传入的序号必须严格递增（否则会报 `sequence_conflict`），发送失败后不会回收已预留的序号。QQ 平台侧的被动回复次数额度另行计算。
 
@@ -64,9 +65,9 @@ if isinstance(event, GroupMessage):
 
 ## 单聊流式回复
 
-调用 `await message.reply_stream(content)` 发送索引为 0 的单聊流式首片。返回的 `StreamReply` 会在后续分片中沿用同一个流式消息 ID 和 `msg_seq`。默认的 `input_mode="append"` 模式会向后追加文本；使用 `input_mode="replace"` 模式时，请传入完整正文并保留 QQ 已经下发的前缀。需要输出 Markdown 时，请将 `content_type` 设为 `"markdown"`。
+调用 `await message.reply_stream(content)` 发送索引为 0 的单聊流式首片。返回的 `StreamReply` 会在后续分片中沿用同一个流式消息 ID 和 `msg_seq`。默认的 `input_mode="append"` 模式会向后追加文本；使用 `input_mode="replace"` 模式时，请传入完整正文并保留 QQ 已经下发的前缀。需要输出 Markdown 时，请将 `content_type` 设为 `"markdown"`。底层单聊流式请求还支持在生成建议期间使用 `input_state=11`。
 
-每次调用 `stream.send(content)` 后都应等待其返回再发下一片，并发调用会报 `stream_busy`。只有收到成功回执后，`stream.index` 才会递增。如果请求在发出前取消或被平台明确拒绝，可以手动重试同一分片。发送完结束片（`final=True`）或写入结果未知时，流会关闭，后续调用将报 `stream_closed`。
+每次调用 `stream.send(content)` 后都应等待其返回再发下一片，并发调用会报 `stream_busy`。只有收到成功回执后，`stream.index` 才会递增。如果请求在发出前取消或被平台明确拒绝，可以手动重试同一分片。发送完结束片（`final=True`）或写入结果未知时，流会关闭，后续调用将报 `stream_closed`。正文完成后，可以传入 `suggest_prompt=[{"text": "..."}]`；SDK 会发送 `input_state=20` 并关闭流，不会再次发送已经完成的正文。QQ 接受 1 到 3 条建议，每条必须非空且不超过 20 个字符。
 
 ```python
 stream = await message.reply_stream("你好")

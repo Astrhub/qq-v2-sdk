@@ -12,7 +12,7 @@
 
 ## Event parsing
 
-`parse_event(envelope, client.api)` decodes an `op=0` dispatch into a typed event model. The sender's `author.id` is normalized from `author.member_openid` in groups, `author.user_openid` in C2C chats, and `author.id` in guild channels and direct messages. Every nested mapping and sequence under `event.raw` is read-only; call `event.to_dict()` or read `event.envelope.payload` when you need a detached mutable copy.
+`parse_event(envelope, client.api)` decodes an `op=0` dispatch into a typed event model. The sender's `author.id` is normalized from `author.member_openid` in groups, `author.user_openid` in C2C chats, and `author.id` in guild channels and direct messages. Every nested mapping and sequence under `event.raw` is read-only; call `event.to_dict()` or read `event.envelope.payload` when you need a detached mutable copy. `GROUP_BOT_RECV_SCOPE_CHANGE` becomes a reply-capable `GroupNotification` with `group_openid` and the outer `event_id`. Messages with `message_type=104` expose the read-only `message.nudge` mapping while retaining unknown fields in `event.raw`.
 
 Unknown event types and known events with missing or invalid fields return `GenericEvent` with `schema_missing` and `schema_invalid` diagnostics. Calling `parse_event()` directly still raises `ValidationError` when a payload contains non-finite numbers or exceeds structural limits. Inside typed client dispatch, an `on_unknown_event` handler receives a `GenericEvent` with `payload_omitted=True` exposing only the valid envelope header fields through `raw`, `to_dict()`, and `envelope.payload`, while ordinary field errors keep their original payload.
 
@@ -27,6 +27,7 @@ if isinstance(event, GroupMessage):
 ## Replying
 
 Call `await message.reply(text)` to reply in the originating conversation, or `await message.reply_private(user_openid, text)` on a `GroupMessage` to message the sender privately (the sender must be a friend of the bot). Guild channels reply via `channel_id` and guild direct messages via `guild_id`; neither uses `msg_seq`.
+For C2C text or Markdown replies, pass `suggest_prompt=[{"text": "..."}]` to `C2CMessage.reply()`; group replies do not accept this parameter.
 
 Group and C2C replies share one sequence counter per bot, environment, and source `msg_id` across the same `QQAPI` instance and its `with_options()` views. Sequences start at 1, explicit numbers must strictly increase (otherwise `sequence_conflict` is raised), and failed sends do not release their reserved numbers. QQ enforces passive reply quotas separately.
 
@@ -42,9 +43,9 @@ if isinstance(event, GroupMessage):
 
 ## C2C streams
 
-Call `await message.reply_stream(content)` to send the opening C2C stream fragment at index 0. The returned `StreamReply` reuses the assigned stream ID and `msg_seq` for subsequent fragments. The default `input_mode="append"` appends text, whereas `input_mode="replace"` expects the full text including the prefix QQ has already delivered. Set `content_type="markdown"` for Markdown fragments.
+Call `await message.reply_stream(content)` to send the opening C2C stream fragment at index 0. The returned `StreamReply` reuses the assigned stream ID and `msg_seq` for subsequent fragments. The default `input_mode="append"` appends text, whereas `input_mode="replace"` expects the full text including the prefix QQ has already delivered. Set `content_type="markdown"` for Markdown fragments. The low-level C2C stream request also accepts `input_state=11` while suggestions are being generated.
 
-Await each `stream.send(content)` before sending the next fragment; overlapping calls fail with `stream_busy`. Only a successful receipt increments `stream.index`. If a send is cancelled before dispatch or explicitly rejected, you can retry the same fragment manually. Sending the final fragment (`final=True`) or encountering an uncertain outcome closes the stream (`stream_closed`).
+Await each `stream.send(content)` before sending the next fragment; overlapping calls fail with `stream_busy`. Only a successful receipt increments `stream.index`. If a send is cancelled before dispatch or explicitly rejected, you can retry the same fragment manually. Sending the final fragment (`final=True`) or encountering an uncertain outcome closes the stream (`stream_closed`). To finish with automatic suggestions, pass `suggest_prompt=[{"text": "..."}]`; the SDK sends `input_state=20` and closes the stream without repeating the completed body. QQ accepts one to three nonempty suggestions of up to 20 characters each.
 
 ```python
 stream = await message.reply_stream("Hello")

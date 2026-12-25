@@ -78,6 +78,13 @@ async def test_replies_share_numbers_and_recall_only_sent_messages():
             private = await same.reply_private("u", "b")
             assert sent.ref_idx == "ref" and private.msg_seq == 2
             await private.recall()
+            scope = parse("GROUP_BOT_RECV_SCOPE_CHANGE", api)
+            await scope.reply("scope")
+            assert calls[3] == (
+                "POST",
+                "/v2/groups/g/messages",
+                {"event_id": "outer", "msg_type": 0, "content": "scope"},
+            )
             assert calls[:3] == [
                 (
                     "POST",
@@ -159,6 +166,38 @@ async def test_stream_waits_for_receipts_and_stops_on_mismatched_ids():
             assert unknown.value.phase == "result_unknown"
             assert other.closed and other.index == 0 and other.msg_seq == 2
             assert len(seen) == 5
+        finally:
+            await client.close()
+
+
+async def test_stream_suggestions_finish_without_repeating_body():
+    seen = []
+
+    async def serve(request):
+        if request.path == "/app/getAppAccessToken":
+            return web.json_response({"access_token": "fixture", "expires_in": 7200})
+        seen.append(await request.json())
+        return web.json_response({"id": "stream-id"})
+
+    client = Client("app", "fixture-secret")
+    async with upstream(serve) as base:
+        client.http._factory = lambda: MappedSession(base)
+        try:
+            body = dict(DOCUMENTED)["C2C_MESSAGE_CREATE"]
+            payload = {"op": 0, "t": "C2C_MESSAGE_CREATE", "d": body}
+            event = parse_event(RawEnvelope(payload, 100), client.api)
+            stream = await event.reply_stream("正文")
+            prompts = [{"text": "继续展开"}, {"text": "换个说法"}]
+            with pytest.raises(ValidationError):
+                await stream.send("", suggest_prompt=[])
+            assert not stream.closed and stream.index == 0
+            assert [item["input_state"] for item in seen] == [1]
+            await stream.send("", suggest_prompt=prompts)
+
+            assert stream.closed and stream.index == 1
+            assert [item["input_state"] for item in seen] == [1, 20]
+            assert [item["content_raw"] for item in seen] == ["正文", ""]
+            assert seen[-1]["suggest_prompt"] == prompts
         finally:
             await client.close()
 
