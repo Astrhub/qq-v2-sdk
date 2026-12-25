@@ -240,6 +240,8 @@ assert spec.json_body == {"msg_type": 0, "content": "OK", "msg_id": "m1", "msg_s
 
 消息参数沿用对应发送方法的定义。仅限关键字传入的 `environment` 默认为 `"production"`，传输层读取 `spec.url` 时才会校验地址。构造请求不会预留回复序号，对同一条消息被动回复多次时，请为每次回复指定不同的 `msg_seq`。仅在调用 `QQAPI` 发送时传入 `operation_id`。
 
+构造函数会保存 `extra_body` 的 JSON 快照。扩展字段和频道图片表单中的结构化字段必须能编码为 JSON，且数字必须是有限值。编码失败时，SDK 会在发送前抛出 `ValidationError`，错误码为 `invalid_request`，阶段为 `not_sent`。通过 `QQAPI` 发送时，异常会保留本次调用的 `operation_id`，省略时沿用视图的默认值。
+
 频道消息传入 `file_image` 后，请求体放在 `spec.multipart` 中，`spec.json_body` 为空。使用 `FilePart` 时，请保持数据源可读直到发送结束。频道私信只支持图片链接。若直接通过传输层发送，应用需要自行检查消息回执，结果不确定时请勿直接重试。
 
 ### 原始请求与字段扩展

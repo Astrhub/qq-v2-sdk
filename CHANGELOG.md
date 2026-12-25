@@ -8,6 +8,10 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 - Build group, C2C, C2C stream, channel and guild direct message requests as `RequestSpec` objects without a client or network access.
 
+### Fixed
+
+- Report invalid message extensions and malformed channel image form fields as `ValidationError` before sending. Preserve the operation ID on encoding failures.
+
 ## 1.0.1 - 2026-12-23
 
 ### Fixed
