@@ -185,7 +185,9 @@ assert spec.json_body == {"msg_type": 0, "content": "OK", "msg_id": "m1", "msg_s
 
 Pass the message arguments you would use for the corresponding method. The keyword-only `environment` defaults to `"production"`. URL validation still happens when the transport resolves `spec.url`. Supply a distinct `msg_seq` for each passive reply. Building a request reserves no sequence number. Pass `operation_id` only when sending through `QQAPI`.
 
-Builders snapshot `extra_body` as JSON. Extension values and structured fields in channel image forms must be JSON-serializable and contain only finite numbers. Encoding failures raise `ValidationError` with code `invalid_request` and phase `not_sent`. When sending through `QQAPI`, the error carries the call’s `operation_id` or the default ID from the API view.
+Use a target ID other than `.` or `..` because HTTP clients can remove those path segments. For group and C2C messages with `msg_type=2`, pass `markdown` even when the message includes a keyboard.
+
+Builders snapshot structured message fields and `extra_body` as JSON. These values and structured fields in channel image forms must be JSON-serializable and contain only finite numbers. Encoding failures raise `ValidationError` with code `invalid_request` and phase `not_sent`. When sending through `QQAPI`, the error carries the call’s `operation_id` or the default ID from the API view.
 
 For channel images, `file_image` produces `spec.multipart` instead of `spec.json_body`. Keep any `FilePart` source open until the send finishes. Guild direct messages accept an image URL only. If you dispatch a spec directly through a transport, your application must check the message receipt and handle uncertain outcomes without blindly retrying.
 

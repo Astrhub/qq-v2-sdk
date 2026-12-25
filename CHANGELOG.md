@@ -10,7 +10,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ### Fixed
 
-- Report invalid message extensions and malformed channel image form fields as `ValidationError` before sending. Preserve the operation ID on encoding failures.
+- Reject dot-segment targets and require `markdown` for group and C2C messages with `msg_type=2`.
+- Report invalid message fields, extensions and malformed channel image form fields as `ValidationError` before sending. Preserve the operation ID on encoding failures.
 
 ## 1.0.1 - 2026-12-23
 
