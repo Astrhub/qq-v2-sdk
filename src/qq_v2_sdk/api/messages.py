@@ -2,6 +2,7 @@
 
 import copy
 import json
+from collections.abc import Callable
 from typing import Any
 from urllib.parse import quote
 
@@ -41,7 +42,12 @@ def _validate_suggest_prompt(
 
 def segment(value: str) -> str:
     """Validate and escape one opaque identifier as a URL segment."""
-    return quote(text_id(value), safe="")
+    value = text_id(value)
+    if value in (".", ".."):
+        raise ValidationError(
+            "invalid_id", "An identifier cannot be a URL dot segment."
+        )
+    return quote(value, safe="")
 
 
 def fields(**values: object) -> dict:
@@ -59,14 +65,27 @@ _BUILDERS = {
 }
 
 
-def _message_fields(scene: str, **values: Any) -> dict:
+def _json_snapshot(value: Any) -> Any:
+    """Detach JSON data without depending on the input's copy hooks."""
+    if value is None or type(value) in (str, int, bool):
+        return value
+    try:
+        return json.loads(json.dumps(value, allow_nan=False))
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        raise ValidationError(
+            "invalid_request", "Message fields must contain finite JSON values."
+        ) from None
+
+
+def _message_fields(scene: str, *, multipart: bool = False, **values: Any) -> dict:
     body = {}
     for key, value in values.items():
         if value is None:
             continue
         builder = _BUILDERS.get(key)
         if builder is None or isinstance(value, dict):
-            body[key] = copy.deepcopy(value)
+            # Multipart fields are serialized immediately, before any await.
+            body[key] = value if multipart else _json_snapshot(value)
             continue
         if not isinstance(value, builder):
             raise ValidationError("invalid_message", f"Unexpected builder for {key}.")
@@ -84,7 +103,7 @@ def _message_fields(scene: str, **values: Any) -> dict:
         payload = value.to_dict()
         if isinstance(value, KeyboardBuilder):
             _check_keyboard(scene, payload)
-        body[key] = payload
+        body[key] = payload if multipart else _json_snapshot(payload)
     return body
 
 
@@ -159,6 +178,323 @@ _MESSAGE_FIELDS = frozenset(
         "extra_body",
     )
 )
+
+
+def _chat_request(
+    scene: str,
+    target: str,
+    environment: str,
+    extra_body: dict[str, object] | None,
+    *,
+    msg_type: int,
+    card: dict | TuwenCard | None,
+    **values: Any,
+) -> RequestSpec:
+    if msg_type == 2 and values.get("markdown") is None:
+        raise ValidationError("invalid_message", "msg_type=2 requires markdown.")
+    if msg_type == 8:
+        if any(
+            values.get(name) is not None
+            for name in ("content", "embed", "ark", "media", "markdown", "input_notify")
+        ):
+            raise ValidationError(
+                "invalid_message",
+                "Image-text cards cannot mix content, Markdown or media.",
+            )
+        card = (
+            card.to_dict() if isinstance(card, TuwenCard) else official_tuwen_card(card)
+        )
+    elif card is not None:
+        raise ValidationError("invalid_message", "card is only valid for msg_type=8.")
+    body = _message_fields(scene, msg_type=msg_type, card=card, **values)
+    resource = "groups" if scene == "group" else "users"
+    return _message_request(
+        environment, f"/v2/{resource}/{segment(target)}/messages", body, extra_body
+    )
+
+
+def _message_request(
+    environment: str,
+    path: str,
+    body: dict,
+    extra_body: dict[str, object] | None,
+    *,
+    file_image: bytes | FilePart | None = None,
+) -> RequestSpec:
+    if file_image is not None:
+        merge_extra(body, extra_body, _MESSAGE_FIELDS)
+    elif extra_body is not None:
+        extensions = merge_extra({}, extra_body, _MESSAGE_FIELDS)
+        body.update(_json_snapshot(extensions))
+    source_fields(body)
+    if file_image is None:
+        return RequestSpec(environment, "POST", path, json_body=body)
+    if not isinstance(file_image, (bytes, FilePart)):
+        raise ValidationError(
+            "invalid_media_input", "file_image requires bytes or a FilePart."
+        )
+    try:
+        form: dict[str, str | bytes | FilePart] = {
+            k: v
+            if isinstance(v, str)
+            else json.dumps(v, ensure_ascii=False, allow_nan=False)
+            for k, v in body.items()
+        }
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        raise ValidationError(
+            "invalid_request",
+            "Multipart message fields must contain finite JSON values.",
+        ) from None
+    form["file_image"] = file_image
+    return RequestSpec(environment, "POST", path, multipart=form)
+
+
+def build_group_message_request(
+    group_openid: str,
+    msg_type: int = 0,
+    content: str | None = None,
+    embed: dict | Embed | None = None,
+    ark: dict | Ark | None = None,
+    message_reference: dict | None = None,
+    media: dict | None = None,
+    msg_id: str | None = None,
+    msg_seq: int | None = None,
+    event_id: str | None = None,
+    markdown: dict | Markdown | None = None,
+    keyboard: dict | KeyboardBuilder | None = None,
+    *,
+    card: dict | TuwenCard | None = None,
+    extra_body: dict[str, object] | None = None,
+    environment: str = "production",
+) -> RequestSpec:
+    """Build a group message without sending it or reserving a reply sequence."""
+    if type(msg_type) is not int or msg_type not in (0, 2, 7, 8):
+        raise ValidationError("invalid_message", "Group msg_type must be 0, 2, 7 or 8.")
+    return _chat_request(
+        "group",
+        group_openid,
+        environment,
+        extra_body,
+        msg_type=msg_type,
+        content=content,
+        embed=embed,
+        ark=ark,
+        message_reference=message_reference,
+        media=media,
+        msg_id=msg_id,
+        msg_seq=msg_seq,
+        event_id=event_id,
+        markdown=markdown,
+        keyboard=keyboard,
+        card=card,
+    )
+
+
+def build_c2c_message_request(
+    openid: str,
+    msg_type: int = 0,
+    content: str | None = None,
+    embed: dict | Embed | None = None,
+    ark: dict | Ark | None = None,
+    message_reference: dict | None = None,
+    media: dict | None = None,
+    msg_id: str | None = None,
+    msg_seq: int | None = None,
+    event_id: str | None = None,
+    markdown: dict | Markdown | None = None,
+    keyboard: dict | KeyboardBuilder | None = None,
+    *,
+    is_wakeup: bool | None = None,
+    input_notify: dict | None = None,
+    suggest_prompt: list[SuggestPrompt] | None = None,
+    card: dict | TuwenCard | None = None,
+    extra_body: dict[str, object] | None = None,
+    environment: str = "production",
+) -> RequestSpec:
+    """Build a C2C message without sending it or reserving a reply sequence."""
+    if type(msg_type) is not int or msg_type not in (0, 2, 6, 7, 8):
+        raise ValidationError(
+            "invalid_message", "C2C msg_type must be 0, 2, 6, 7 or 8."
+        )
+    if suggest_prompt is not None:
+        _validate_suggest_prompt(suggest_prompt)
+        if msg_type not in (0, 2):
+            raise ValidationError(
+                "invalid_message",
+                "suggest_prompt is only valid for text or Markdown messages.",
+            )
+    return _chat_request(
+        "c2c",
+        openid,
+        environment,
+        extra_body,
+        msg_type=msg_type,
+        content=content,
+        embed=embed,
+        ark=ark,
+        message_reference=message_reference,
+        media=media,
+        msg_id=msg_id,
+        msg_seq=msg_seq,
+        event_id=event_id,
+        markdown=markdown,
+        keyboard=keyboard,
+        is_wakeup=is_wakeup,
+        input_notify=input_notify,
+        suggest_prompt=suggest_prompt,
+        card=card,
+    )
+
+
+def build_c2c_stream_message_request(
+    openid: str,
+    content_raw: str,
+    index: int,
+    *,
+    input_mode: str = "append",
+    input_state: int = 1,
+    content_type: str = "text",
+    msg_id: str | None = None,
+    event_id: str | None = None,
+    msg_seq: int | None = None,
+    stream_msg_id: str | None = None,
+    is_wakeup: bool | None = None,
+    suggest_prompt: list[SuggestPrompt] | None = None,
+    extra_body: dict[str, object] | None = None,
+    environment: str = "production",
+) -> RequestSpec:
+    """Build a C2C stream fragment with an explicit index and continuation ID."""
+    if (
+        type(index) is not int
+        or index < 0
+        or type(input_state) is not int
+        or input_state not in (1, 10, 11, 20)
+    ):
+        raise ValidationError("invalid_stream", "Stream index or state is invalid.")
+    if suggest_prompt is not None:
+        _validate_suggest_prompt(suggest_prompt, error_code="invalid_stream")
+        if input_state != 20:
+            raise ValidationError(
+                "invalid_stream",
+                "suggest_prompt is only valid when input_state is 20.",
+            )
+    if (
+        input_mode not in ("append", "replace")
+        or content_type not in ("text", "markdown")
+        or not isinstance(content_raw, str)
+    ):
+        raise ValidationError(
+            "invalid_stream", "Native stream mode, format or content is invalid."
+        )
+    if index > 0 and stream_msg_id is None or index == 0 and stream_msg_id is not None:
+        raise ValidationError(
+            "invalid_stream", "Only continuation fragments carry a stream_msg_id."
+        )
+    if stream_msg_id is not None:
+        text_id(stream_msg_id)
+    body = fields(
+        input_mode=input_mode,
+        input_state=input_state,
+        index=index,
+        content_type=content_type,
+        content_raw=content_raw,
+        msg_id=msg_id,
+        event_id=event_id,
+        msg_seq=msg_seq,
+        stream_msg_id=stream_msg_id,
+        is_wakeup=is_wakeup,
+        suggest_prompt=suggest_prompt,
+    )
+    body = _json_snapshot(body)
+    return _message_request(
+        environment, f"/v2/users/{segment(openid)}/stream_messages", body, extra_body
+    )
+
+
+def build_channel_message_request(
+    channel_id: str,
+    content: str | None = None,
+    embed: dict | Embed | None = None,
+    ark: dict | Ark | None = None,
+    message_reference: dict | None = None,
+    image: str | None = None,
+    file_image: bytes | FilePart | None = None,
+    msg_id: str | None = None,
+    event_id: str | None = None,
+    markdown: dict | Markdown | None = None,
+    keyboard: dict | KeyboardBuilder | None = None,
+    *,
+    extra_body: dict[str, object] | None = None,
+    environment: str = "production",
+) -> RequestSpec:
+    """Build a channel message using either JSON or a multipart image."""
+    if image is not None:
+        media_url(image)
+    if markdown is not None and file_image is not None:
+        raise ValidationError("invalid_message", "Use Markdown on its own.")
+    body = _message_fields(
+        "channel",
+        multipart=file_image is not None,
+        content=content,
+        embed=embed,
+        ark=ark,
+        message_reference=message_reference,
+        image=image,
+        msg_id=msg_id,
+        event_id=event_id,
+        markdown=markdown,
+        keyboard=keyboard,
+    )
+    if image is not None and file_image is not None:
+        raise ValidationError("invalid_message", "Choose one image source.")
+    return _message_request(
+        environment,
+        f"/channels/{segment(channel_id)}/messages",
+        body,
+        extra_body,
+        file_image=file_image,
+    )
+
+
+def build_dm_message_request(
+    guild_id: str,
+    content: str | None = None,
+    embed: dict | Embed | None = None,
+    ark: dict | Ark | None = None,
+    message_reference: dict | None = None,
+    image: str | None = None,
+    file_image: bytes | FilePart | None = None,
+    msg_id: str | None = None,
+    event_id: str | None = None,
+    markdown: dict | Markdown | None = None,
+    keyboard: dict | KeyboardBuilder | None = None,
+    *,
+    extra_body: dict[str, object] | None = None,
+    environment: str = "production",
+) -> RequestSpec:
+    """Build a guild direct message using a DM guild ID and optional image URL."""
+    if file_image is not None:
+        raise V2Error(
+            "unsupported_media",
+            "DM supports documented image URLs, not local multipart images.",
+        )
+    if image is not None:
+        media_url(image)
+    body = _message_fields(
+        "dm",
+        content=content,
+        embed=embed,
+        ark=ark,
+        message_reference=message_reference,
+        image=image,
+        msg_id=msg_id,
+        event_id=event_id,
+        markdown=markdown,
+        keyboard=keyboard,
+    )
+    return _message_request(
+        environment, f"/dms/{segment(guild_id)}/messages", body, extra_body
+    )
 
 
 def validate_response(kind: str, result: object) -> None:
@@ -288,46 +624,34 @@ class NativeMessageMixin(_NativeWrites):
     A write with an unknown outcome is never retried automatically.
     """
 
-    async def _send_chat(
-        self, scene, target, body, *, operation_id=None, before_send=None
-    ) -> MessageResponse:
-        resource = "groups" if scene == "group" else "users"
-        return await self._native_send(
-            f"/v2/{resource}/{segment(target)}/messages",
-            body,
-            operation_id=operation_id,
-            before_send=before_send,
+    async def _send_message_request(
+        self,
+        build: Callable[..., RequestSpec],
+        target: str,
+        *,
+        operation_id: str | None,
+        before_send: Callable[[], None] | None = None,
+        **fields: Any,
+    ) -> Any:
+        """Route prepared messages through the host's native write policy."""
+        try:
+            spec = build(target, environment=self.identity.robot.environment, **fields)
+        except ValidationError as exc:
+            if exc.code == "invalid_request":
+                exc.operation_id = self._operation_id(operation_id)
+            raise
+        options = (
+            {"multipart": spec.multipart}
+            if spec.multipart is not None
+            else {"before_send": before_send}
         )
-
-    async def _native_send(
-        self, path, body, *, operation_id=None, file_image=None, before_send=None
-    ):
-        source_fields(body)
-        if file_image is None:
-            return await self._native_write(
-                "POST",
-                path,
-                body,
-                kind="message",
-                operation_id=operation_id,
-                before_send=before_send,
-            )
-        if not isinstance(file_image, (bytes, FilePart)):
-            raise ValidationError(
-                "invalid_media_input", "file_image requires bytes or a FilePart."
-            )
-        form: dict[str, str | bytes | FilePart] = {
-            k: v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
-            for k, v in body.items()
-        }
-        form["file_image"] = file_image
         return await self._native_write(
-            "POST",
-            path,
-            None,
+            spec.method,
+            spec.path,
+            spec.json_body,
             kind="message",
-            multipart=form,
             operation_id=operation_id,
+            **options,
         )
 
     async def post_group_message(
@@ -357,27 +681,9 @@ class NativeMessageMixin(_NativeWrites):
         Args:
             msg_type: Use 0 for text, 2 for Markdown, 7 for media or 8 for a tuwen card.
         """
-        if type(msg_type) is not int or msg_type not in (0, 2, 7, 8):
-            raise ValidationError(
-                "invalid_message", "Group msg_type must be 0, 2, 7 or 8."
-            )
-        if msg_type == 8:
-            if any(item is not None for item in (content, embed, ark, media, markdown)):
-                raise ValidationError(
-                    "invalid_message",
-                    "Image-text cards cannot mix content, Markdown or media.",
-                )
-            card = (
-                card.to_dict()
-                if isinstance(card, TuwenCard)
-                else official_tuwen_card(card)
-            )
-        elif card is not None:
-            raise ValidationError(
-                "invalid_message", "card is only valid for msg_type=8."
-            )
-        body = _message_fields(
-            "group",
+        return await self._send_message_request(
+            build_group_message_request,
+            group_openid,
             msg_type=msg_type,
             content=content,
             embed=embed,
@@ -390,10 +696,8 @@ class NativeMessageMixin(_NativeWrites):
             markdown=markdown,
             keyboard=keyboard,
             card=card,
-        )
-        body = merge_extra(body, extra_body, _MESSAGE_FIELDS)
-        return await self._send_chat(
-            "group", group_openid, body, operation_id=operation_id
+            extra_body=extra_body,
+            operation_id=operation_id,
         )
 
     async def post_c2c_message(
@@ -427,37 +731,9 @@ class NativeMessageMixin(_NativeWrites):
             msg_type: Use 6 for typing notifications, 7 for media or 8 for a tuwen card.
             is_wakeup: Omit both `msg_id` and `event_id` for wakeup messages.
         """
-        if type(msg_type) is not int or msg_type not in (0, 2, 6, 7, 8):
-            raise ValidationError(
-                "invalid_message", "C2C msg_type must be 0, 2, 6, 7 or 8."
-            )
-        if suggest_prompt is not None:
-            _validate_suggest_prompt(suggest_prompt)
-            if msg_type not in (0, 2):
-                raise ValidationError(
-                    "invalid_message",
-                    "suggest_prompt is only valid for text or Markdown messages.",
-                )
-        if msg_type == 8:
-            if any(
-                item is not None
-                for item in (content, embed, ark, media, markdown, input_notify)
-            ):
-                raise ValidationError(
-                    "invalid_message",
-                    "Image-text cards cannot mix content, Markdown or media.",
-                )
-            card = (
-                card.to_dict()
-                if isinstance(card, TuwenCard)
-                else official_tuwen_card(card)
-            )
-        elif card is not None:
-            raise ValidationError(
-                "invalid_message", "card is only valid for msg_type=8."
-            )
-        body = _message_fields(
-            "c2c",
+        return await self._send_message_request(
+            build_c2c_message_request,
+            openid,
             msg_type=msg_type,
             content=content,
             embed=embed,
@@ -473,9 +749,9 @@ class NativeMessageMixin(_NativeWrites):
             input_notify=input_notify,
             suggest_prompt=suggest_prompt,
             card=card,
+            extra_body=extra_body,
+            operation_id=operation_id,
         )
-        body = merge_extra(body, extra_body, _MESSAGE_FIELDS)
-        return await self._send_chat("c2c", openid, body, operation_id=operation_id)
 
     async def post_c2c_stream_message(
         self,
@@ -499,56 +775,21 @@ class NativeMessageMixin(_NativeWrites):
 
         Start at index 0 without `stream_msg_id` and supply it on every continuation.
         """
-        if (
-            type(index) is not int
-            or index < 0
-            or type(input_state) is not int
-            or input_state not in (1, 10, 11, 20)
-        ):
-            raise ValidationError("invalid_stream", "Stream index or state is invalid.")
-        if suggest_prompt is not None:
-            _validate_suggest_prompt(suggest_prompt, error_code="invalid_stream")
-            if input_state != 20:
-                raise ValidationError(
-                    "invalid_stream",
-                    "suggest_prompt is only valid when input_state is 20.",
-                )
-        if (
-            input_mode not in ("append", "replace")
-            or content_type not in ("text", "markdown")
-            or not isinstance(content_raw, str)
-        ):
-            raise ValidationError(
-                "invalid_stream", "Native stream mode, format or content is invalid."
-            )
-        if (
-            index > 0
-            and stream_msg_id is None
-            or index == 0
-            and stream_msg_id is not None
-        ):
-            raise ValidationError(
-                "invalid_stream", "Only continuation fragments carry a stream_msg_id."
-            )
-        if stream_msg_id is not None:
-            text_id(stream_msg_id)
-        body = fields(
+        return await self._send_message_request(
+            build_c2c_stream_message_request,
+            openid,
+            content_raw=content_raw,
+            index=index,
             input_mode=input_mode,
             input_state=input_state,
-            index=index,
             content_type=content_type,
-            content_raw=content_raw,
             msg_id=msg_id,
             event_id=event_id,
             msg_seq=msg_seq,
             stream_msg_id=stream_msg_id,
             is_wakeup=is_wakeup,
             suggest_prompt=suggest_prompt,
-        )
-        body = merge_extra(body, extra_body, _MESSAGE_FIELDS)
-        return await self._native_send(
-            f"/v2/users/{segment(openid)}/stream_messages",
-            body,
+            extra_body=extra_body,
             operation_id=operation_id,
         )
 
@@ -573,30 +814,21 @@ class NativeMessageMixin(_NativeWrites):
 
         QQ requires an active WebSocket connection and permission to send in the channel.
         """
-        if image is not None:
-            media_url(image)
-        if isinstance(markdown, Markdown) and file_image is not None:
-            raise ValidationError("invalid_message", "Use Markdown on its own.")
-        body = _message_fields(
-            "channel",
+        return await self._send_message_request(
+            build_channel_message_request,
+            channel_id,
             content=content,
             embed=embed,
             ark=ark,
             message_reference=message_reference,
             image=image,
+            file_image=file_image,
             msg_id=msg_id,
             event_id=event_id,
             markdown=markdown,
             keyboard=keyboard,
-        )
-        body = merge_extra(body, extra_body, _MESSAGE_FIELDS)
-        if image is not None and file_image is not None:
-            raise ValidationError("invalid_message", "Choose one image source.")
-        return await self._native_send(
-            f"/channels/{segment(channel_id)}/messages",
-            body,
+            extra_body=extra_body,
             operation_id=operation_id,
-            file_image=file_image,
         )
 
     async def post_keyboard_message(
@@ -609,10 +841,13 @@ class NativeMessageMixin(_NativeWrites):
         extra_body: dict[str, object] | None = None,
     ) -> dict:
         """Send a keyboard to a channel while the bot is connected over WebSocket."""
-        body = _message_fields("channel", keyboard=keyboard, markdown=markdown)
-        body = merge_extra(body, extra_body, _MESSAGE_FIELDS)
-        return await self._native_send(
-            f"/channels/{segment(channel_id)}/messages", body, operation_id=operation_id
+        return await self._send_message_request(
+            build_channel_message_request,
+            channel_id,
+            keyboard=keyboard,
+            markdown=markdown,
+            extra_body=extra_body,
+            operation_id=operation_id,
         )
 
     async def on_interaction_result(
@@ -664,28 +899,21 @@ class NativeMessageMixin(_NativeWrites):
 
         Supply an image URL instead of a multipart upload.
         """
-        if file_image is not None:
-            raise V2Error(
-                "unsupported_media",
-                "DM supports documented image URLs, not local multipart images.",
-            )
-        if image is not None:
-            media_url(image)
-        body = _message_fields(
-            "dm",
+        return await self._send_message_request(
+            build_dm_message_request,
+            guild_id,
             content=content,
             embed=embed,
             ark=ark,
             message_reference=message_reference,
             image=image,
+            file_image=file_image,
             msg_id=msg_id,
             event_id=event_id,
             markdown=markdown,
             keyboard=keyboard,
-        )
-        body = merge_extra(body, extra_body, _MESSAGE_FIELDS)
-        return await self._native_send(
-            f"/dms/{segment(guild_id)}/messages", body, operation_id=operation_id
+            extra_body=extra_body,
+            operation_id=operation_id,
         )
 
     async def recall_group_message(
@@ -767,15 +995,20 @@ class NativeMessageMixin(_NativeWrites):
         operation_id: str | None = None,
     ) -> dict | None:
         """Update the Markdown or keyboard of a channel message."""
-        body = source_fields(
-            _message_fields(
-                "channel",
-                msg_id=msg_id,
-                event_id=event_id,
-                markdown=markdown,
-                keyboard=keyboard,
+        try:
+            body = source_fields(
+                _message_fields(
+                    "channel",
+                    msg_id=msg_id,
+                    event_id=event_id,
+                    markdown=markdown,
+                    keyboard=keyboard,
+                )
             )
-        )
+        except ValidationError as exc:
+            if exc.code == "invalid_request":
+                exc.operation_id = self._operation_id(operation_id)
+            raise
         return await self._native_write(
             "PATCH",
             f"/channels/{segment(channel_id)}/messages/{segment(patch_msg_id)}",

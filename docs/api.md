@@ -218,6 +218,35 @@ The read-only `retry_after_seconds` property converts `Retry-After` delays or HT
 
 Call QQ endpoints through `client.api`, or pass your own `HTTPTransport` to `QQAPI`. Await single-request methods and iterate paginated helpers with `async for`.
 
+### Building message requests
+
+Use these synchronous functions when your application schedules writes itself. They apply the same message checks as the corresponding `QQAPI` methods and return a `RequestSpec` without creating a client, fetching a token or sending a request.
+
+```python
+from qq_v2_sdk import build_group_message_request
+
+spec = build_group_message_request("group/42", content="OK", msg_id="m1", msg_seq=2)
+assert spec.method == "POST"
+assert spec.path == "/v2/groups/group%2F42/messages"
+assert spec.json_body == {"msg_type": 0, "content": "OK", "msg_id": "m1", "msg_seq": 2}
+```
+
+| Function exported by `qq_v2_sdk` | Corresponding `QQAPI` method |
+| --- | --- |
+| `build_group_message_request` | `post_group_message` |
+| `build_c2c_message_request` | `post_c2c_message` |
+| `build_c2c_stream_message_request` | `post_c2c_stream_message` |
+| `build_channel_message_request` | `post_message`, `post_keyboard_message` |
+| `build_dm_message_request` | `post_dms` |
+
+Pass the message arguments you would use for the corresponding method. The keyword-only `environment` defaults to `"production"`. URL validation still happens when the transport resolves `spec.url`. Supply a distinct `msg_seq` for each passive reply. Building a request reserves no sequence number. Pass `operation_id` only when sending through `QQAPI`.
+
+Use a target ID other than `.` or `..` because HTTP clients can remove those path segments. For group and C2C messages with `msg_type=2`, pass `markdown` even when the message includes a keyboard.
+
+Builders snapshot structured message fields and `extra_body` as JSON. These values and structured fields in channel image forms must be JSON-serializable and contain only finite numbers. Encoding failures raise `ValidationError` with code `invalid_request` and phase `not_sent`. When sending through `QQAPI`, the error carries the call’s `operation_id` or the default ID from the API view.
+
+For channel images, `file_image` produces `spec.multipart` instead of `spec.json_body`. Keep any `FilePart` source open until the send finishes. Guild direct messages accept an image URL only. If you dispatch a spec directly through a transport, your application must check the message receipt and handle uncertain outcomes without blindly retrying.
+
 ### Raw API access and extensions
 
 For QQ OpenAPI endpoints without a typed method, call `QQAPI.request(method, path, *, params=None, json_body=None, multipart=None, operation_id=None)` with an uppercase HTTP method and a relative path starting with `/`. It shares the same authentication, concurrency limits, timeouts, and write-safety semantics as typed methods and returns an `HTTPResult` with `data`, `status`, and `trace_id`.

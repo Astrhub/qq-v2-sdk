@@ -271,6 +271,35 @@ async def reply(client, event):
 
 上例在低层接口中手动传入 `msg_id` 与 `msg_seq`。对同一条消息发送多条回复时请使用不同的 `msg_seq`；`operation_id` 仅用于关联写入错误，业务去重仍由应用负责。媒体上传与图文卡片示例见[快速开始](quickstart.md)。
 
+### 独立构造消息请求
+
+框架如果自行排队和调度发送，可以用下列同步函数生成 `RequestSpec`。它们与对应的 `QQAPI` 方法共用消息校验逻辑，构造时无需创建客户端，也不会获取令牌或发送请求。
+
+```python
+from qq_v2_sdk import build_group_message_request
+
+spec = build_group_message_request("group/42", content="OK", msg_id="m1", msg_seq=2)
+assert spec.method == "POST"
+assert spec.path == "/v2/groups/group%2F42/messages"
+assert spec.json_body == {"msg_type": 0, "content": "OK", "msg_id": "m1", "msg_seq": 2}
+```
+
+| 从 `qq_v2_sdk` 导入的函数 | 对应的 `QQAPI` 方法 |
+| --- | --- |
+| `build_group_message_request` | `post_group_message` |
+| `build_c2c_message_request` | `post_c2c_message` |
+| `build_c2c_stream_message_request` | `post_c2c_stream_message` |
+| `build_channel_message_request` | `post_message`, `post_keyboard_message` |
+| `build_dm_message_request` | `post_dms` |
+
+消息参数沿用对应发送方法的定义。仅限关键字传入的 `environment` 默认为 `"production"`，传输层读取 `spec.url` 时才会校验地址。构造请求不会预留回复序号，对同一条消息被动回复多次时，请为每次回复指定不同的 `msg_seq`。仅在调用 `QQAPI` 发送时传入 `operation_id`。
+
+目标 ID 不能是单独的 `.` 或 `..`，以免 HTTP 客户端折叠路径。发送群聊或单聊消息时，`msg_type=2` 必须提供 `markdown`，即使已经传入键盘。
+
+构造函数会保存结构化消息字段和 `extra_body` 的 JSON 快照。这些字段和频道图片表单中的结构化字段必须能编码为 JSON，且数字必须是有限值。编码失败时，SDK 会在发送前抛出 `ValidationError`，错误码为 `invalid_request`，阶段为 `not_sent`。通过 `QQAPI` 发送时，异常会保留本次调用的 `operation_id`，省略时沿用视图的默认值。
+
+频道消息传入 `file_image` 后，请求体放在 `spec.multipart` 中，`spec.json_body` 为空。使用 `FilePart` 时，请保持数据源可读直到发送结束。频道私信只支持图片链接。若直接通过传输层发送，应用需要自行检查消息回执，结果不确定时请勿直接重试。
+
 ### 原始请求与字段扩展
 
 对于尚未封装成类型化方法的 QQ OpenAPI 接口，可调用 `QQAPI.request(method, path, *, params=None, json_body=None, multipart=None, operation_id=None)`，传入大写 HTTP 方法和以 `/` 开头的相对路径。该入口复用与类型化方法相同的鉴权、并发限制、超时与写入语义，并返回包含 `data`、`status` 和 `trace_id` 的 `HTTPResult`。

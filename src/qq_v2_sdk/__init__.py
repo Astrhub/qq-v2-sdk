@@ -4,6 +4,13 @@ from importlib.metadata import PackageNotFoundError, version
 
 from ._hash import digest
 from .api import QQAPI, NativeUploadHandle
+from .api.messages import (
+    build_c2c_message_request,
+    build_c2c_stream_message_request,
+    build_channel_message_request,
+    build_dm_message_request,
+    build_group_message_request,
+)
 from .builders import Ark, Button, Embed, KeyboardBuilder, Markdown, TuwenCard
 from .cards import official_tuwen_card
 from .catalog import (
@@ -156,6 +163,11 @@ __all__ = (
     "Webhook",
     "__version__",
     "avatar_url",
+    "build_c2c_message_request",
+    "build_c2c_stream_message_request",
+    "build_channel_message_request",
+    "build_dm_message_request",
+    "build_group_message_request",
     "decode_response",
     "digest",
     "media_url",

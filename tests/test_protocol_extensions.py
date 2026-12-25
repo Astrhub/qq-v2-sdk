@@ -29,6 +29,82 @@ def assert_not_sent(exc):
     assert exc.value.code == "invalid_request" and exc.value.phase == "not_sent"
 
 
+async def test_message_writes_respect_host_policy(config):
+    class RestrictedAPI(QQAPI):
+        async def _native_write(self, method, path, body, **kwargs):
+            raise PermissionError("Host blocked the message")
+
+    http, _ = forbidden_api(config)
+    api = RestrictedAPI(http)
+    try:
+        for send, args in (
+            (api.post_group_message, ("g",)),
+            (api.post_c2c_message, ("u",)),
+            (api.post_c2c_stream_message, ("u", "hi", 0)),
+            (api.post_message, ("c",)),
+            (api.post_keyboard_message, ("c",)),
+            (api.post_dms, ("d",)),
+        ):
+            with pytest.raises(PermissionError, match="Host blocked"):
+                await send(*args)
+        with pytest.raises(PermissionError, match="Host blocked"):
+            await api.post_message("c", file_image=b"img")
+    finally:
+        await http.close()
+
+
+async def test_invalid_message_extensions_preserve_operation_id(config):
+    http, api = forbidden_api(config)
+    try:
+        view = api.with_options(operation_id="default")
+        for explicit in (None, "override"):
+            with pytest.raises(V2Error) as exc:
+                await view.post_group_message(
+                    "g",
+                    content="hi",
+                    extra_body={"future": memoryview(b"data")},
+                    operation_id=explicit,
+                )
+            assert_not_sent(exc)
+            assert exc.value.operation_id == (explicit or "default")
+    finally:
+        await http.close()
+
+
+async def test_invalid_guild_patch_preserves_operation_id(config):
+    http, api = forbidden_api(config)
+    try:
+        view = api.with_options(operation_id="default")
+        for explicit in (None, "override"):
+            with pytest.raises(ValidationError) as exc:
+                await view.patch_guild_message(
+                    "c",
+                    "m",
+                    markdown={"future": memoryview(b"data")},
+                    operation_id=explicit,
+                )
+            assert_not_sent(exc)
+            assert exc.value.operation_id == (explicit or "default")
+    finally:
+        await http.close()
+
+
+async def test_invalid_message_reference_fails_before_send(config):
+    http, api = forbidden_api(config)
+    try:
+        with pytest.raises(V2Error) as exc:
+            await api.post_group_message(
+                "g",
+                content="hi",
+                message_reference={"field": memoryview(b"data")},
+                operation_id="reply",
+            )
+        assert_not_sent(exc)
+        assert exc.value.operation_id == "reply"
+    finally:
+        await http.close()
+
+
 async def test_raw_request_unknown_post_and_business_error(config):
     body = {"echo": {"nested": [1, {"drop": None}], "extra": "kept"}, "big": 2**64 + 7}
     api_calls = 0
