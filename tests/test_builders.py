@@ -12,9 +12,51 @@ from qq_v2_sdk import (
     Embed,
     KeyboardBuilder,
     Markdown,
+    RequestSpec,
     TuwenCard,
     ValidationError,
+    build_c2c_message_request,
+    build_group_message_request,
 )
+
+
+def test_chat_requests_preserve_reply_context_and_snapshot_fields():
+    extra = {"future": {"flags": [0]}}
+    spec = build_group_message_request(
+        "g/1", content="hi", msg_id="m", msg_seq=2, extra_body=extra
+    )
+    extra["future"]["flags"].append(1)
+    assert spec == RequestSpec(
+        "production",
+        "POST",
+        "/v2/groups/g%2F1/messages",
+        json_body={
+            "msg_type": 0,
+            "content": "hi",
+            "msg_id": "m",
+            "msg_seq": 2,
+            "future": {"flags": [0]},
+        },
+    )
+    keys = KeyboardBuilder().row(Button("Go", "/go", type=2, enter=True))
+    spec = build_c2c_message_request(
+        "u", 2, markdown=Markdown("hi"), keyboard=keys, event_id="e", is_wakeup=False
+    )
+    assert spec.path == "/v2/users/u/messages"
+    assert spec.json_body == {
+        "msg_type": 2,
+        "markdown": {"content": "hi"},
+        "keyboard": keys.to_dict(),
+        "event_id": "e",
+        "is_wakeup": False,
+    }
+
+
+def test_chat_requests_reject_conflicting_sources_and_extensions():
+    with pytest.raises(ValidationError, match="mutually exclusive"):
+        build_group_message_request("g", msg_id="m", event_id="e")
+    with pytest.raises(ValidationError, match="conflicts"):
+        build_c2c_message_request("u", extra_body={"MSG_SEQ": 0})
 
 
 async def test_message_builders_use_scene_fields():

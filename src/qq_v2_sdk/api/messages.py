@@ -134,6 +134,136 @@ _MESSAGE_FIELDS = frozenset(
 )
 
 
+def _chat_request(
+    scene: str,
+    target: str,
+    environment: str,
+    extra_body: dict[str, object] | None,
+    *,
+    msg_type: int,
+    card: dict | TuwenCard | None,
+    **values: Any,
+) -> RequestSpec:
+    if msg_type == 8:
+        if any(
+            values.get(name) is not None
+            for name in ("content", "embed", "ark", "media", "markdown", "input_notify")
+        ):
+            raise ValidationError(
+                "invalid_message",
+                "Image-text cards cannot mix content, Markdown or media.",
+            )
+        card = (
+            card.to_dict() if isinstance(card, TuwenCard) else official_tuwen_card(card)
+        )
+    elif card is not None:
+        raise ValidationError("invalid_message", "card is only valid for msg_type=8.")
+    body = _message_fields(scene, msg_type=msg_type, card=card, **values)
+    resource = "groups" if scene == "group" else "users"
+    return _message_request(
+        environment, f"/v2/{resource}/{segment(target)}/messages", body, extra_body
+    )
+
+
+def _message_request(
+    environment: str,
+    path: str,
+    body: dict,
+    extra_body: dict[str, object] | None,
+) -> RequestSpec:
+    if extra_body is not None:
+        body.update(copy.deepcopy(merge_extra({}, extra_body, _MESSAGE_FIELDS)))
+    return RequestSpec(environment, "POST", path, json_body=source_fields(body))
+
+
+def build_group_message_request(
+    group_openid: str,
+    msg_type: int = 0,
+    content: str | None = None,
+    embed: dict | Embed | None = None,
+    ark: dict | Ark | None = None,
+    message_reference: dict | None = None,
+    media: dict | None = None,
+    msg_id: str | None = None,
+    msg_seq: int | None = None,
+    event_id: str | None = None,
+    markdown: dict | Markdown | None = None,
+    keyboard: dict | KeyboardBuilder | None = None,
+    *,
+    card: dict | TuwenCard | None = None,
+    extra_body: dict[str, object] | None = None,
+    environment: str = "production",
+) -> RequestSpec:
+    """Build a group message without sending it or reserving a reply sequence."""
+    if type(msg_type) is not int or msg_type not in (0, 2, 7, 8):
+        raise ValidationError("invalid_message", "Group msg_type must be 0, 2, 7 or 8.")
+    return _chat_request(
+        "group",
+        group_openid,
+        environment,
+        extra_body,
+        msg_type=msg_type,
+        content=content,
+        embed=embed,
+        ark=ark,
+        message_reference=message_reference,
+        media=media,
+        msg_id=msg_id,
+        msg_seq=msg_seq,
+        event_id=event_id,
+        markdown=markdown,
+        keyboard=keyboard,
+        card=card,
+    )
+
+
+def build_c2c_message_request(
+    openid: str,
+    msg_type: int = 0,
+    content: str | None = None,
+    embed: dict | Embed | None = None,
+    ark: dict | Ark | None = None,
+    message_reference: dict | None = None,
+    media: dict | None = None,
+    msg_id: str | None = None,
+    msg_seq: int | None = None,
+    event_id: str | None = None,
+    markdown: dict | Markdown | None = None,
+    keyboard: dict | KeyboardBuilder | None = None,
+    *,
+    is_wakeup: bool | None = None,
+    input_notify: dict | None = None,
+    card: dict | TuwenCard | None = None,
+    extra_body: dict[str, object] | None = None,
+    environment: str = "production",
+) -> RequestSpec:
+    """Build a C2C message without sending it or reserving a reply sequence."""
+    if type(msg_type) is not int or msg_type not in (0, 2, 6, 7, 8):
+        raise ValidationError(
+            "invalid_message", "C2C msg_type must be 0, 2, 6, 7 or 8."
+        )
+    return _chat_request(
+        "c2c",
+        openid,
+        environment,
+        extra_body,
+        msg_type=msg_type,
+        content=content,
+        embed=embed,
+        ark=ark,
+        message_reference=message_reference,
+        media=media,
+        msg_id=msg_id,
+        msg_seq=msg_seq,
+        event_id=event_id,
+        markdown=markdown,
+        keyboard=keyboard,
+        is_wakeup=is_wakeup,
+        input_notify=input_notify,
+        card=card,
+    )
+
+
 def validate_response(kind: str, result: object) -> None:
     """Treat malformed write receipts as unknown outcomes."""
     if kind == "create_dms":
@@ -234,7 +364,6 @@ class _NativeWrites:
         before_send=None,
     ) -> Any:
         """Validate the response for the caller's write kind, including empty replies."""
-        operation_id = self._operation_id(operation_id)
         spec = RequestSpec(
             self.identity.robot.environment,
             method,
@@ -243,6 +372,25 @@ class _NativeWrites:
             json_body=body,
             multipart=multipart,
         )
+        return await self._execute_write(
+            spec,
+            kind=kind,
+            operation_id=operation_id,
+            response_check=response_check,
+            before_send=before_send,
+        )
+
+    async def _execute_write(
+        self,
+        spec: RequestSpec,
+        *,
+        kind: str,
+        operation_id: str | None = None,
+        response_check=None,
+        before_send=None,
+    ) -> Any:
+        """Apply transport guards and receipt checks to a prepared write."""
+        operation_id = self._operation_id(operation_id)
         try:
             options = {"before_send": before_send} if before_send is not None else {}
             result = (await self.http.request(spec, **options)).data
@@ -260,17 +408,6 @@ class NativeMessageMixin(_NativeWrites):
 
     A write with an unknown outcome is never retried automatically.
     """
-
-    async def _send_chat(
-        self, scene, target, body, *, operation_id=None, before_send=None
-    ) -> MessageResponse:
-        resource = "groups" if scene == "group" else "users"
-        return await self._native_send(
-            f"/v2/{resource}/{segment(target)}/messages",
-            body,
-            operation_id=operation_id,
-            before_send=before_send,
-        )
 
     async def _native_send(
         self, path, body, *, operation_id=None, file_image=None, before_send=None
@@ -330,27 +467,8 @@ class NativeMessageMixin(_NativeWrites):
         Args:
             msg_type: Use 0 for text, 2 for Markdown, 7 for media or 8 for a tuwen card.
         """
-        if type(msg_type) is not int or msg_type not in (0, 2, 7, 8):
-            raise ValidationError(
-                "invalid_message", "Group msg_type must be 0, 2, 7 or 8."
-            )
-        if msg_type == 8:
-            if any(item is not None for item in (content, embed, ark, media, markdown)):
-                raise ValidationError(
-                    "invalid_message",
-                    "Image-text cards cannot mix content, Markdown or media.",
-                )
-            card = (
-                card.to_dict()
-                if isinstance(card, TuwenCard)
-                else official_tuwen_card(card)
-            )
-        elif card is not None:
-            raise ValidationError(
-                "invalid_message", "card is only valid for msg_type=8."
-            )
-        body = _message_fields(
-            "group",
+        spec = build_group_message_request(
+            group_openid=group_openid,
             msg_type=msg_type,
             content=content,
             embed=embed,
@@ -363,10 +481,11 @@ class NativeMessageMixin(_NativeWrites):
             markdown=markdown,
             keyboard=keyboard,
             card=card,
+            extra_body=extra_body,
+            environment=self.identity.robot.environment,
         )
-        body = merge_extra(body, extra_body, _MESSAGE_FIELDS)
-        return await self._send_chat(
-            "group", group_openid, body, operation_id=operation_id
+        return await self._execute_write(
+            spec, kind="message", operation_id=operation_id
         )
 
     async def post_c2c_message(
@@ -399,30 +518,8 @@ class NativeMessageMixin(_NativeWrites):
             msg_type: Use 6 for typing notifications, 7 for media or 8 for a tuwen card.
             is_wakeup: Omit both `msg_id` and `event_id` for wakeup messages.
         """
-        if type(msg_type) is not int or msg_type not in (0, 2, 6, 7, 8):
-            raise ValidationError(
-                "invalid_message", "C2C msg_type must be 0, 2, 6, 7 or 8."
-            )
-        if msg_type == 8:
-            if any(
-                item is not None
-                for item in (content, embed, ark, media, markdown, input_notify)
-            ):
-                raise ValidationError(
-                    "invalid_message",
-                    "Image-text cards cannot mix content, Markdown or media.",
-                )
-            card = (
-                card.to_dict()
-                if isinstance(card, TuwenCard)
-                else official_tuwen_card(card)
-            )
-        elif card is not None:
-            raise ValidationError(
-                "invalid_message", "card is only valid for msg_type=8."
-            )
-        body = _message_fields(
-            "c2c",
+        spec = build_c2c_message_request(
+            openid=openid,
             msg_type=msg_type,
             content=content,
             embed=embed,
@@ -437,9 +534,12 @@ class NativeMessageMixin(_NativeWrites):
             is_wakeup=is_wakeup,
             input_notify=input_notify,
             card=card,
+            extra_body=extra_body,
+            environment=self.identity.robot.environment,
         )
-        body = merge_extra(body, extra_body, _MESSAGE_FIELDS)
-        return await self._send_chat("c2c", openid, body, operation_id=operation_id)
+        return await self._execute_write(
+            spec, kind="message", operation_id=operation_id
+        )
 
     async def post_c2c_stream_message(
         self,

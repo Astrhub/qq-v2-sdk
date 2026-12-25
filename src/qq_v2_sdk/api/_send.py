@@ -17,7 +17,11 @@ from ..media_types import MAX_DIRECT_FILE_BYTES, MediaInput
 from ..replies import MAX_SEQUENCE
 from ..responses import MediaUpload, Scene, SentMessage
 from .media import FILE_TYPES, _prepare_source
-from .messages import fields, source_fields
+from .messages import (
+    build_c2c_message_request,
+    build_group_message_request,
+    source_fields,
+)
 
 if TYPE_CHECKING:
     from . import QQAPI
@@ -197,11 +201,22 @@ async def send_media(
                 api, msg_id, msg_seq, parent, {"msg_type": 7, "media": media}
             )
             check_receipt()
-        body = fields(
-            msg_type=7, media=media, msg_id=msg_id, event_id=event_id, msg_seq=msg_seq
+        build = (
+            build_group_message_request
+            if scene == "group"
+            else build_c2c_message_request
         )
-        sent = await api._send_chat(
-            scene, target, body, operation_id=parent, before_send=before_send
+        spec = build(
+            target,
+            msg_type=7,
+            media=media,
+            msg_id=msg_id,
+            event_id=event_id,
+            msg_seq=msg_seq,
+            environment=api.identity.robot.environment,
+        )
+        sent = await api._execute_write(
+            spec, kind="message", operation_id=parent, before_send=before_send
         )
         return _receipt(api, scene, target, sent, msg_seq, parent, upload=upload)
     except asyncio.CancelledError as exc:
