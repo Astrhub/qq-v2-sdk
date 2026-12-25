@@ -60,9 +60,19 @@ async def test_message_builders_use_scene_fields():
                 await api.post_group_message(
                     "g", 2, markdown=Markdown("hi"), keyboard=picker
                 )
+            for send in (api.post_message, api.post_keyboard_message, api.post_dms):
+                with pytest.raises(ValidationError, match="anchor"):
+                    await send("id", markdown=Markdown("hi"), keyboard=picker)
             await api.post_c2c_message("u", 2, markdown=Markdown("hi"), keyboard=picker)
 
-    group, c2c, channel, dm, extended, photo = received
+            # Raw dictionaries deliberately skip scene validation.
+            raw_picker = picker.to_dict()
+            await api.post_group_message(
+                "g", 2, markdown=Markdown("hi"), keyboard=raw_picker
+            )
+
+    group, c2c, channel, dm, extended, photo, raw_group = received
+    assert raw_group["keyboard"] == raw_picker
     assert (
         photo["keyboard"]["content"]["rows"][0]["buttons"][0]["action"]["anchor"] == 1
     )
