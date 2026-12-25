@@ -100,12 +100,12 @@ async with await api.begin_upload("group", group_openid, file) as upload:
 
 ## Message builders
 
-Pass any builder directly to the corresponding message parameter or call `.to_dict()` to obtain a plain dictionary; raw dictionary payloads remain supported. Invalid inputs raise `ValidationError("invalid_message", ...)`.
+Pass a builder directly to the corresponding message parameter or call `.to_dict()` to obtain a plain dictionary. Invalid builder options raise `ValidationError("invalid_message", ...)`.
 
 - `Markdown(content=None, *, template_id=None, custom_template_id=None, params=None, force_verify_image_resource=None)`: Requires `msg_type=2` in group and C2C messages. Prefer native Markdown there because QQ has deprecated templates for those scenes. Do not combine `content` with `template_id`, `custom_template_id`, or `params`. In template mode, specify exactly one of `template_id` and `custom_template_id`; only templates accept `params`, which maps each key to a non-empty sequence of strings.
 - `TuwenCard(title, description, url, pic_url)`: Builds a `msg_type=8` image-text card validated by `official_tuwen_card()`.
 - `Embed(title, *, prompt=None, thumbnail=None, fields=None)` and `Ark(template_id, kv)`: Valid in guild channels and guild direct messages. `fields` accepts a sequence of strings; `kv` maps keys to strings or sequences of string mappings. Wherever a sequence is required, pass a collection such as a list or tuple rather than a bare string or byte buffer.
-- `Button(label, data, *, type, id=None, style=0, visited_label=None, enter=None, reply=None, permission=None, unsupport_tips=None)`: Types `0`, `1`, and `2` represent link, callback, and command buttons. `enter=True` is allowed only in C2C chats. Set `unsupport_tips` to a non-empty string for clients that do not support the action, or omit it to exclude the field.
+- `Button(label, data, *, type, id=None, style=0, visited_label=None, enter=None, reply=None, permission=None, unsupport_tips=None, group_id=None, anchor=None, modal=None)`: Types `0`, `1`, and `2` represent link, callback, and command buttons. `enter=True` is allowed only in C2C chats. Set `unsupport_tips` to a non-empty string for clients that do not support the action, or omit it to exclude the field.
 - `KeyboardBuilder(*, id=None).row(*buttons)`: Chains up to 5 rows of up to 5 buttons each. Default permission type is `2`, and custom permission dictionaries are accepted. Role-based permissions (`type=3`) apply only to guild channels.
 
 ```python
@@ -116,6 +116,54 @@ await api.post_group_message(
     msg_type=2,
     markdown=Markdown("..."),
     keyboard=KeyboardBuilder().row(Button("Next", "/next", type=2)),
+)
+```
+
+### Confirmation, callback groups and image selection
+
+Pass a `KeyboardBuilder` directly to a send method to validate the keyboard for the target chat. Calling `.to_dict()` checks the builder’s own fields only. Raw dictionaries pass through unchanged, so callers must check chat restrictions themselves.
+
+#### Confirmation
+
+Supply 1 to 40 characters in `modal.content`, including at least one letter, number, punctuation mark or symbol. Keep URLs out of the prompt. The SDK checks for `://`, `www.`, and `mailto:`, `tel:` or `sms:` links. Both `confirm_text` and `cancel_text` allow up to four characters. Omit them or pass empty strings for the default labels.
+
+```python
+from qq_v2_sdk import Button, KeyboardBuilder
+
+confirm = KeyboardBuilder().row(
+    Button(
+        "Delete",
+        "delete",
+        type=1,
+        id="delete",
+        modal={"content": "Delete this record?"},
+    )
+)
+```
+
+#### Mutually exclusive callbacks
+
+Assign the same `group_id` to callback buttons (`type=1`). QQ clients may leave the other buttons active after a click. Enforce a single choice per message and group in your callback handler. By default, `Button` sends the original label as `visited_label` to keep the button readable after a click. Set `visited_label` to override it. The SDK accepts 1 to 512 characters and requires visible text without control characters. Prompts and group IDs made up entirely of whitespace or formatting characters are rejected. Joiners in emoji sequences are preserved.
+
+```python
+from qq_v2_sdk import Button, KeyboardBuilder
+
+choices = KeyboardBuilder().row(
+    Button("Accept", "accept", type=1, id="accept", group_id="invite"),
+    Button("Decline", "decline", type=1, id="decline", group_id="invite"),
+)
+```
+
+#### C2C image selection
+
+Use `anchor=1` on a C2C command button (`type=2`) to open the image picker in supported mobile QQ clients. The SDK does not read or upload images. The [QQ button reference](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/trans/msg-btn.html) says the client ignores `enter` when `anchor` is set. The SDK rejects `anchor=1` with `enter=True` to make this conflict explicit.
+
+```python
+from qq_v2_sdk import Button, KeyboardBuilder, Markdown
+
+picker = KeyboardBuilder().row(Button("Photo", "/photo", type=2, id="photo", anchor=1))
+await api.post_c2c_message(
+    openid, msg_type=2, markdown=Markdown("Choose a photo"), keyboard=picker
 )
 ```
 

@@ -122,12 +122,12 @@ async with await api.begin_upload("group", group_openid, file) as upload:
 
 ## 消息构造器
 
-所有消息构造器既可以直接传给消息发送方法的对应字段，也可以调用 `.to_dict()` 生成普通字典；原有字典输入继续有效。参数不合法时会抛出 `ValidationError("invalid_message", ...)`。
+可以将消息构造器直接传给发送方法的对应参数，也可以调用 `.to_dict()` 生成普通字典。构造器校验失败时会抛出 `ValidationError("invalid_message", ...)`。
 
 - `Markdown(content=None, *, template_id=None, custom_template_id=None, params=None, force_verify_image_resource=None)`：群聊和单聊发送时必须设置 `msg_type=2`。QQ 已废弃这两种场景下的模板，建议优先使用原生 Markdown。`content` 不能与 `template_id`、`custom_template_id` 或 `params` 同时使用；模板模式下必须在 `template_id` 和 `custom_template_id` 中二选一，且只有模板模式接受 `params`（将参数名映射到非空字符串序列）。
 - `TuwenCard(title, description, url, pic_url)`：构造 `msg_type=8` 图文卡片，并复用 `official_tuwen_card()` 完成校验。
 - `Embed(title, *, prompt=None, thumbnail=None, fields=None)` 和 `Ark(template_id, kv)`：用于频道和频道私信。`fields` 接受字符串序列，`kv` 的值可以是字符串，也可以是由字符串键值映射组成的序列。需要序列参数时，可以传入列表、元组等集合，不能直接传入字符串或字节缓冲区。
-- `Button(label, data, *, type, id=None, style=0, visited_label=None, enter=None, reply=None, permission=None, unsupport_tips=None)`：类型 `0`、`1`、`2` 分别对应跳转、回调和指令按钮。`enter=True` 仅适用于单聊。可通过非空字符串 `unsupport_tips` 为旧版客户端提供提示文案，省略时不发送该字段。
+- `Button(label, data, *, type, id=None, style=0, visited_label=None, enter=None, reply=None, permission=None, unsupport_tips=None, group_id=None, anchor=None, modal=None)`：类型 `0`、`1`、`2` 分别对应跳转、回调和指令按钮。`enter=True` 仅适用于单聊。可通过非空字符串 `unsupport_tips` 为旧版客户端提供提示文案，省略时不发送该字段。
 - `KeyboardBuilder(*, id=None).row(*buttons)`：支持链式添加按钮行，最多 5 行、每行最多 5 个按钮。默认权限类型为 `2`，也接受自定义权限字典。身份组权限（`type=3`）仅适用于子频道。
 
 ```python
@@ -138,6 +138,52 @@ await api.post_group_message(
     msg_type=2,
     markdown=Markdown("..."),
     keyboard=KeyboardBuilder().row(Button("Next", "/next", type=2)),
+)
+```
+
+### 二次确认、互斥分组与选图
+
+直接传入 `KeyboardBuilder` 时，发送方法会按会话类型检查键盘。调用 `.to_dict()` 只校验构造器自身的字段。传入原生字典时，SDK 保留原始字段，调用方需要自行检查会话限制。
+
+#### 二次确认
+
+`modal.content` 需要 1 至 40 个字符，至少包含一个字母、汉字、数字、标点或符号，不能包含网址。SDK 会检查带 `://` 或 `www.` 的文本，以及 `mailto:`、`tel:` 和 `sms:` 链接。`confirm_text` 和 `cancel_text` 各最多 4 个字符，省略或留空可使用默认文案。
+
+```python
+from qq_v2_sdk import Button, KeyboardBuilder
+
+confirm = KeyboardBuilder().row(
+    Button(
+        "删除", "delete", type=1, id="delete", modal={"content": "确认删除这条记录？"}
+    )
+)
+```
+
+#### 回调互斥分组
+
+为同组回调按钮（`type=1`）设置相同的 `group_id`。部分 QQ 客户端仍允许点击同组的其他按钮。请在回调处理端按消息和分组限制为只能选择一次。`Button` 默认将原标签作为 `visited_label` 发送，避免点击后文字消失。也可以显式传入 `visited_label` 自定义点击后的文字。SDK 限制分组标识为 1 至 512 个字符，至少需要一个可见字符，不能包含控制字符。只含空白、零宽空格或格式字符的提示和标识会被拒绝，组合表情中的连接符会保留。
+
+```python
+from qq_v2_sdk import Button, KeyboardBuilder
+
+choices = KeyboardBuilder().row(
+    Button("接受", "accept", type=1, id="accept", group_id="invite"),
+    Button("拒绝", "decline", type=1, id="decline", group_id="invite"),
+)
+```
+
+#### 单聊选图
+
+在单聊指令按钮（`type=2`）上设置 `anchor=1`，点击后会在支持此功能的手机 QQ 上打开选图器。SDK 不会读取或上传图片。[QQ 按钮文档](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/trans/msg-btn.html)说明设置 `anchor` 后客户端会忽略 `enter`。为避免误以为指令会自动发送，SDK 拒绝同时设置 `anchor=1` 和 `enter=True`。
+
+```python
+from qq_v2_sdk import Button, KeyboardBuilder, Markdown
+
+picker = KeyboardBuilder().row(
+    Button("选择图片", "/photo", type=2, id="photo", anchor=1)
+)
+await api.post_c2c_message(
+    openid, msg_type=2, markdown=Markdown("请选择图片"), keyboard=picker
 )
 ```
 

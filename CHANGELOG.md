@@ -2,6 +2,16 @@
 
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- `Button` supports confirmation dialogs, mutually exclusive callback groups and the C2C image picker. The builder rejects prompts with no visible text and common links. Group IDs must contain 1 to 512 characters, with no control characters or invisible-only values. Enforce mutual exclusion in the callback handler as client support varies.
+
+### Fixed
+
+- `Button` now sends the original label as `visited_label` by default to prevent blank buttons after a click. Explicit labels and raw dictionaries are preserved.
+
 ## 1.0.1 - 2026-12-23
 
 ### Fixed
