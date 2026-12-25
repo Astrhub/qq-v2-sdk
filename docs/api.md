@@ -142,7 +142,7 @@ confirm = KeyboardBuilder().row(
 
 #### Mutually exclusive callbacks
 
-Assign the same `group_id` to callback buttons (`type=1`). Selecting one disables the others in that group. The SDK accepts 1 to 512 characters and requires visible text without control characters. Prompts and group IDs made up entirely of whitespace or formatting characters are rejected. Joiners in emoji sequences are preserved.
+Assign the same `group_id` to callback buttons (`type=1`). QQ clients may leave the other buttons active after a click. Enforce a single choice per message and group in your callback handler. By default, `Button` sends the original label as `visited_label` to keep the button readable after a click. Set `visited_label` to override it. The SDK accepts 1 to 512 characters and requires visible text without control characters. Prompts and group IDs made up entirely of whitespace or formatting characters are rejected. Joiners in emoji sequences are preserved.
 
 ```python
 from qq_v2_sdk import Button, KeyboardBuilder

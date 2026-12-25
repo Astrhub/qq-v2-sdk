@@ -125,9 +125,14 @@ class Button:
             if flag is not None and (self.type != 2 or not isinstance(flag, bool)):
                 raise _invalid(f"Button {name} must be a bool on command buttons.")
         permission = _validate_permission(self.permission) or {"type": 2}
-        render_data = {"label": self.label, "style": self.style}
-        if self.visited_label is not None:
-            render_data["visited_label"] = self.visited_label
+        # Some QQ clients clear the label after a click when this field is absent.
+        render_data = {
+            "label": self.label,
+            "visited_label": self.visited_label
+            if self.visited_label is not None
+            else self.label,
+            "style": self.style,
+        }
         action = {"type": self.type, "data": self.data, "permission": permission}
         if self.anchor is not None:
             if (

@@ -91,6 +91,9 @@ def test_callback_group_and_confirmation_payload():
     button = Button("Allow", "yes", type=1, group_id="choice", modal=modal)
     payload = button.to_dict()
     assert payload["group_id"] == "choice"
+    assert payload["render_data"]["visited_label"] == "Allow"
+    custom = Button("Allow", "yes", type=1, visited_label="Allowed").to_dict()
+    assert custom["render_data"]["visited_label"] == "Allowed"
     assert payload["action"]["modal"] == modal
     modal["content"] = "Changed"
     assert payload["action"]["modal"]["content"] == "Continue?"
