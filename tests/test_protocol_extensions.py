@@ -53,6 +53,24 @@ async def test_message_writes_respect_host_policy(config):
         await http.close()
 
 
+async def test_invalid_message_extensions_preserve_operation_id(config):
+    http, api = forbidden_api(config)
+    try:
+        view = api.with_options(operation_id="default")
+        for explicit in (None, "override"):
+            with pytest.raises(V2Error) as exc:
+                await view.post_group_message(
+                    "g",
+                    content="hi",
+                    extra_body={"future": memoryview(b"data")},
+                    operation_id=explicit,
+                )
+            assert_not_sent(exc)
+            assert exc.value.operation_id == (explicit or "default")
+    finally:
+        await http.close()
+
+
 async def test_raw_request_unknown_post_and_business_error(config):
     body = {"echo": {"nested": [1, {"drop": None}], "extra": "kept"}, "big": 2**64 + 7}
     api_calls = 0

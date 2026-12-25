@@ -175,7 +175,14 @@ def _message_request(
     file_image: bytes | FilePart | None = None,
 ) -> RequestSpec:
     if extra_body is not None:
-        body.update(copy.deepcopy(merge_extra({}, extra_body, _MESSAGE_FIELDS)))
+        extensions = merge_extra({}, extra_body, _MESSAGE_FIELDS)
+        # Snapshot the JSON representation without relying on Python copy hooks.
+        try:
+            body.update(json.loads(json.dumps(extensions, allow_nan=False)))
+        except (TypeError, ValueError, OverflowError, RecursionError):
+            raise ValidationError(
+                "invalid_request", "Message extensions must contain finite JSON values."
+            ) from None
     source_fields(body)
     if file_image is None:
         return RequestSpec(environment, "POST", path, json_body=body)
@@ -556,7 +563,12 @@ class NativeMessageMixin(_NativeWrites):
         **fields: Any,
     ) -> Any:
         """Route prepared messages through the host's native write policy."""
-        spec = build(target, environment=self.identity.robot.environment, **fields)
+        try:
+            spec = build(target, environment=self.identity.robot.environment, **fields)
+        except ValidationError as exc:
+            if exc.code == "invalid_request":
+                exc.operation_id = self._operation_id(operation_id)
+            raise
         options = (
             {"multipart": spec.multipart}
             if spec.multipart is not None

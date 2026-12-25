@@ -63,6 +63,15 @@ def test_chat_requests_reject_conflicting_sources_and_extensions():
         build_c2c_message_request("u", extra_body={"MSG_SEQ": 0})
 
 
+def test_message_request_rejects_unserializable_extensions():
+    with pytest.raises(ValidationError) as exc:
+        build_c2c_message_request(
+            "u", extra_body={"future": MappingProxyType({"k": "v"})}
+        )
+    assert exc.value.code == "invalid_request"
+    assert exc.value.phase == "not_sent"
+
+
 def test_stream_requests_distinguish_initial_and_final_fragments():
     first = build_c2c_stream_message_request("u", "start", 0, msg_id="m", msg_seq=1)
     assert first == RequestSpec(
