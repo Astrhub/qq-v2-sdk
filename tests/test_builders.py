@@ -103,6 +103,16 @@ def test_confirmation_accepts_inclusive_limits():
     assert Button("Go", "go", type=1, modal=modal).to_dict()["action"]["modal"] == modal
 
 
+def test_callback_group_id_limits():
+    for group_id in ("", "  ", "a\tb", "a\x7fb", "x" * 513):
+        with pytest.raises(ValidationError, match="group_id"):
+            Button("Go", "go", type=1, group_id=group_id).to_dict()
+    group_id = "x" * 512
+    assert (
+        Button("Go", "go", type=1, group_id=group_id).to_dict()["group_id"] == group_id
+    )
+
+
 def test_invalid_button_options():
     for options in (
         {"group_id": "choice"},

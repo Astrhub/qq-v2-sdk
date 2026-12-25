@@ -143,12 +143,18 @@ class Button:
                 action[name] = value
         result: dict[str, object] = {"render_data": render_data, "action": action}
         if self.group_id is not None:
+            if self.type != 1:
+                raise _invalid("Use group_id on callback buttons only.")
             if (
-                self.type != 1
-                or not isinstance(self.group_id, str)
-                or not self.group_id
+                not isinstance(self.group_id, str)
+                or not self.group_id.strip()
+                or len(self.group_id) > 512
+                or re.search(r"[\x00-\x1f\x7f-\x9f]", self.group_id)
             ):
-                raise _invalid("Use a non-empty group_id on callback buttons only.")
+                raise _invalid(
+                    "Callback group_id must be nonblank, with at most 512 characters "
+                    "and no control characters."
+                )
             result["group_id"] = self.group_id
         if self.id is not None:
             result["id"] = self.id
