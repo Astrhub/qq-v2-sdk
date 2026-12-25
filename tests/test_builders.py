@@ -171,6 +171,17 @@ def test_channel_multipart_rejects_non_json_fields():
         assert exc.value.phase == "not_sent"
 
 
+def test_non_multipart_keyboard_rejects_non_json_permission_fields():
+    for value in (float("nan"), b"binary"):
+        keyboard = KeyboardBuilder().row(
+            Button("Go", "/go", type=2, permission={"type": 2, "future": value})
+        )
+        with pytest.raises(ValidationError) as exc:
+            build_channel_message_request("c", keyboard=keyboard)
+        assert exc.value.code == "invalid_request"
+        assert exc.value.phase == "not_sent"
+
+
 def test_channel_markdown_rejects_file_image_for_dict_and_builder():
     for markdown in ({"content": "hi"}, Markdown("hi")):
         with pytest.raises(ValidationError, match="Markdown on its own") as exc:

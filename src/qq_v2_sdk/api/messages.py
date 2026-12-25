@@ -103,7 +103,7 @@ def _message_fields(scene: str, *, multipart: bool = False, **values: Any) -> di
         payload = value.to_dict()
         if isinstance(value, KeyboardBuilder):
             _check_keyboard(scene, payload)
-        body[key] = payload
+        body[key] = payload if multipart else _json_snapshot(payload)
     return body
 
 
