@@ -26,7 +26,9 @@ from ..errors import (
 )
 from ..media_types import MAX_DIRECT_FILE_BYTES, FilePart, _DirectFileBody
 from ..protocol import (
-    ONCE_RETRY_CODES,
+    ACCESS_TOKEN_INVALID,
+    SERVER_ERROR_CODE_MAX,
+    SERVER_ERROR_CODE_MIN,
     RequestSpec,
     TransportIdentity,
     decode_response,
@@ -463,7 +465,7 @@ class HTTPTransport:
     ) -> HTTPResult:
         """Send a request without automatically replaying an uncertain write.
 
-        An explicit HTTP 401 allows one Access Token refresh and retry, even for writes.
+        Only an explicit `40011027` business rejection allows one Access Token refresh and retry, even for writes.
 
         Args:
             before_send: Check caller state immediately before each API attempt.
@@ -550,15 +552,6 @@ class HTTPTransport:
                             multipart=multipart,
                         )
                         safe = self._safe_headers(headers)
-                        # Retrying on error text alone could duplicate a successful write.
-                        if status == 401 and not refreshed:
-                            request_phase = "rejected"
-                            refreshed = True
-                            try:
-                                token = await self.token(rejected=token)
-                            except V2Error as exc:
-                                raise _token_error(exc, refresh=True) from None
-                            continue
                         phase = (
                             "result_unknown"
                             if status >= 500 or status == 408 or 200 <= status < 300
@@ -582,16 +575,25 @@ class HTTPTransport:
                     except V2Error as exc:
                         self.last_outcome = exc.phase
                         request_phase = exc.phase
-                        once_retry = (
-                            exc.business_code in ONCE_RETRY_CODES and attempts == 0
+                        if exc.business_code == ACCESS_TOKEN_INVALID and not refreshed:
+                            request_phase = "rejected"
+                            refreshed = True
+                            try:
+                                token = await self.token(rejected=token)
+                            except V2Error as token_exc:
+                                raise _token_error(token_exc, refresh=True) from None
+                            continue
+                        server_retry = (
+                            exc.business_code is not None
+                            and SERVER_ERROR_CODE_MIN
+                            <= exc.business_code
+                            < SERVER_ERROR_CODE_MAX
                         )
-                        retryable = once_retry or (
-                            exc.business_code is None
-                            and (
-                                exc.code in {"network_failure", "connect_failed"}
-                                or exc.status in {429, 500, 502, 503, 504}
-                            )
+                        transport_retry = exc.business_code is None and (
+                            exc.code in {"network_failure", "connect_failed"}
+                            or exc.status in {500, 502, 503, 504}
                         )
+                        retryable = server_retry or transport_retry
                         attempts += 1
                         if (
                             spec.method not in READ_METHODS

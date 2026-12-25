@@ -30,6 +30,7 @@ from .message import (
 _NOTIFICATION_TARGETS = {
     "GROUP_ADD_ROBOT": "group_openid",
     "GROUP_MSG_RECEIVE": "group_openid",
+    "GROUP_BOT_RECV_SCOPE_CHANGE": "group_openid",
     "FRIEND_ADD": "openid",
     "C2C_MSG_RECEIVE": "openid",
 }

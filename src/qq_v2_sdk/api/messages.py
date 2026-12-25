@@ -14,8 +14,30 @@ from ..media_types import FilePart, media_url
 from ..protocol import RequestSpec, TransportIdentity
 from ..responses import MessageResponse
 from ..transport.http import HTTPTransport
-from ..types import CallOptions
+from ..types import CallOptions, SuggestPrompt
 from ._extensions import merge_extra
+
+
+def _validate_suggest_prompt(
+    value: object, *, error_code: str = "invalid_message"
+) -> None:
+    """Validate QQ's automatic suggestion limits."""
+    if not isinstance(value, list) or not value or len(value) > 3:
+        raise ValidationError(
+            error_code,
+            "suggest_prompt must contain between 1 and 3 suggestions.",
+        )
+    for prompt in value:
+        if (
+            not isinstance(prompt, dict)
+            or not isinstance(prompt.get("text"), str)
+            or not prompt["text"]
+            or len(prompt["text"]) > 20
+        ):
+            raise ValidationError(
+                error_code,
+                "Each suggest_prompt text must be nonempty and at most 20 characters.",
+            )
 
 
 def segment(value: str) -> str:
@@ -89,6 +111,10 @@ def _check_keyboard(scene: str, keyboard: dict) -> None:
     for row in keyboard.get("content", {}).get("rows", ()):
         for button in row["buttons"]:
             action = button["action"]
+            if scene != "c2c" and "anchor" in action:
+                raise ValidationError(
+                    "invalid_message", "Use anchor only in C2C chats."
+                )
             if scene != "c2c" and action.get("enter"):
                 raise ValidationError("invalid_message", "Use enter only in C2C chats.")
             if scene != "channel" and action["permission"]["type"] == 3:
@@ -128,6 +154,7 @@ _MESSAGE_FIELDS = frozenset(
         "guild_id",
         "msg_type",
         "content",
+        "suggest_prompt",
         "embed",
         "ark",
         "message_reference",
@@ -279,6 +306,7 @@ def build_c2c_message_request(
     *,
     is_wakeup: bool | None = None,
     input_notify: dict | None = None,
+    suggest_prompt: list[SuggestPrompt] | None = None,
     card: dict | TuwenCard | None = None,
     extra_body: dict[str, object] | None = None,
     environment: str = "production",
@@ -288,6 +316,13 @@ def build_c2c_message_request(
         raise ValidationError(
             "invalid_message", "C2C msg_type must be 0, 2, 6, 7 or 8."
         )
+    if suggest_prompt is not None:
+        _validate_suggest_prompt(suggest_prompt)
+        if msg_type not in (0, 2):
+            raise ValidationError(
+                "invalid_message",
+                "suggest_prompt is only valid for text or Markdown messages.",
+            )
     return _chat_request(
         "c2c",
         openid,
@@ -306,6 +341,7 @@ def build_c2c_message_request(
         keyboard=keyboard,
         is_wakeup=is_wakeup,
         input_notify=input_notify,
+        suggest_prompt=suggest_prompt,
         card=card,
     )
 
@@ -323,6 +359,7 @@ def build_c2c_stream_message_request(
     msg_seq: int | None = None,
     stream_msg_id: str | None = None,
     is_wakeup: bool | None = None,
+    suggest_prompt: list[SuggestPrompt] | None = None,
     extra_body: dict[str, object] | None = None,
     environment: str = "production",
 ) -> RequestSpec:
@@ -331,9 +368,16 @@ def build_c2c_stream_message_request(
         type(index) is not int
         or index < 0
         or type(input_state) is not int
-        or input_state not in (1, 10)
+        or input_state not in (1, 10, 11, 20)
     ):
         raise ValidationError("invalid_stream", "Stream index or state is invalid.")
+    if suggest_prompt is not None:
+        _validate_suggest_prompt(suggest_prompt, error_code="invalid_stream")
+        if input_state != 20:
+            raise ValidationError(
+                "invalid_stream",
+                "suggest_prompt is only valid when input_state is 20.",
+            )
     if (
         input_mode not in ("append", "replace")
         or content_type not in ("text", "markdown")
@@ -359,6 +403,7 @@ def build_c2c_stream_message_request(
         msg_seq=msg_seq,
         stream_msg_id=stream_msg_id,
         is_wakeup=is_wakeup,
+        suggest_prompt=suggest_prompt,
     )
     return _message_request(
         environment, f"/v2/users/{segment(openid)}/stream_messages", body, extra_body
@@ -671,6 +716,7 @@ class NativeMessageMixin(_NativeWrites):
         *,
         is_wakeup: bool | None = None,
         input_notify: dict | None = None,
+        suggest_prompt: list[SuggestPrompt] | None = None,
         card: dict | TuwenCard | None = None,
         operation_id: str | None = None,
         extra_body: dict[str, object] | None = None,
@@ -700,6 +746,7 @@ class NativeMessageMixin(_NativeWrites):
             keyboard=keyboard,
             is_wakeup=is_wakeup,
             input_notify=input_notify,
+            suggest_prompt=suggest_prompt,
             card=card,
             extra_body=extra_body,
             operation_id=operation_id,
@@ -720,6 +767,7 @@ class NativeMessageMixin(_NativeWrites):
         stream_msg_id: str | None = None,
         is_wakeup: bool | None = None,
         operation_id: str | None = None,
+        suggest_prompt: list[SuggestPrompt] | None = None,
         extra_body: dict[str, object] | None = None,
     ) -> dict:
         """Send one fragment of a C2C stream.
@@ -739,6 +787,7 @@ class NativeMessageMixin(_NativeWrites):
             msg_seq=msg_seq,
             stream_msg_id=stream_msg_id,
             is_wakeup=is_wakeup,
+            suggest_prompt=suggest_prompt,
             extra_body=extra_body,
             operation_id=operation_id,
         )

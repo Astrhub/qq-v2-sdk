@@ -12,6 +12,12 @@ class CallOptions:
     owner: object | None = None
 
 
+class SuggestPrompt(TypedDict):
+    """Describe one automatic suggestion for a C2C message."""
+
+    text: str
+
+
 class _ProfileFields(TypedDict):
     robot: str
     scene: str

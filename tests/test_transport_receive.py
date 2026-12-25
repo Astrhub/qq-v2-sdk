@@ -684,3 +684,68 @@ async def test_gateway_prioritizes_only_fatal_closes_over_callback_errors(config
     else:
         with pytest.raises(RuntimeError, match="primary failed"):
             await gateway.run()
+
+
+@pytest.mark.parametrize("resumable", [True, False])
+async def test_op9_resume_or_identify(config, resumable):
+    class Receiver:
+        async def accept(self, envelope):
+            pass
+
+    cursor = ShardIngress(Receiver())
+    first = FakeWS([HELLO, READY])
+    second = FakeWS([HELLO, READY, 4014])
+    http = FakeGatewayHTTP(config["identity"], [first, second])
+    gateway = Gateway(
+        http,
+        cursor,
+        attempts=2,
+        sleep=reconnect_sleep,
+        jitter=lambda: 0,
+    )
+    task = asyncio.create_task(gateway.run())
+    try:
+        for _ in range(200):
+            if gateway.online and cursor.last_sequence == 1:
+                break
+            await asyncio.sleep(0.01)
+        assert gateway.online and cursor.last_sequence == 1
+        first.frames.put_nowait({"op": 9, "d": resumable})
+        for _ in range(200):
+            if second.sent:
+                break
+            await asyncio.sleep(0.01)
+        assert second.sent[0]["op"] == (6 if resumable else 2)
+        if resumable:
+            assert second.sent[0]["d"]["session_id"] == READY["d"]["session_id"]
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await gateway.close()
+
+
+async def test_unsigned_challenge_is_not_a_dispatch_signing_oracle(receiver):
+    hook = Webhook("app", "fixture-secret", receiver, clock=lambda: 1000)
+    nonce = json.dumps(event(), separators=(",", ":"))
+    try:
+        request = Callback(
+            {"op": 13, "d": {"plain_token": nonce, "event_ts": "1000"}},
+            {"X-Bot-Appid": "app"},
+        )
+        body, status = await hook.handle(request)
+        assert status == 400 and "signature" not in body
+        assert not hook.online and len(receiver.events) == 0
+    finally:
+        await hook.aclose()
+
+
+async def test_webhook_stream_limit_and_deep_json_rejected(receiver):
+    hook = Webhook("app", "fixture-secret", receiver, clock=lambda: 1000)
+    try:
+        too_large = Callback({}, {"X-Bot-Appid": "app"}, raw=b"x" * (1024 * 1024 + 1))
+        assert (await hook.handle(too_large))[1] == 413
+        deep = Callback({}, {"X-Bot-Appid": "app"}, raw=b"[" * 2000 + b"]" * 2000)
+        assert (await hook.handle(deep))[1] == 400
+        assert not hook.online and len(receiver.events) == 0
+    finally:
+        await hook.aclose()

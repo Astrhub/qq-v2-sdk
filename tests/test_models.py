@@ -45,6 +45,7 @@ def test_model_selection_and_round_trip(api):
         "RESUMED": ConnectionEvent,
         "GROUP_ADD_ROBOT": GroupNotification,
         "GROUP_MSG_RECEIVE": GroupNotification,
+        "GROUP_BOT_RECV_SCOPE_CHANGE": GroupNotification,
         "FRIEND_ADD": C2CNotification,
         "C2C_MSG_RECEIVE": C2CNotification,
     }
@@ -53,6 +54,56 @@ def test_model_selection_and_round_trip(api):
         event = parse_event(source, api)
         assert type(event) is classes.get(name, Notification), name
         assert event.envelope == source and event.event_id == "outer"
+
+
+def test_scope_notification_and_nudge_payloads_are_typed_and_read_only(api):
+    scope = parse_event(
+        envelope("GROUP_BOT_RECV_SCOPE_CHANGE", SAMPLES["GROUP_BOT_RECV_SCOPE_CHANGE"]),
+        api,
+    )
+    assert isinstance(scope, GroupNotification)
+    assert scope.group_openid == "g" and scope.event_id == "outer"
+    assert scope.data["recv_msg_setting"] == "all"
+
+    c2c_body = {
+        "id": "nudge-c2c",
+        "author": {"user_openid": "u", "username": "sender", "union_openid": "u-union"},
+        "content": "sender戳了戳你",
+        "message_type": 104,
+        "nudge": {
+            "from": {"id": "u", "user_openid": "u", "username": "sender"},
+            "to": {"id": "bot", "user_openid": "bot", "username": "bot"},
+            "action": "戳一戳",
+            "future_field": {"kept": True},
+        },
+    }
+    c2c = parse_event(envelope("C2C_MESSAGE_CREATE", c2c_body), api)
+    assert c2c.nudge["action"] == "戳一戳"
+    assert c2c.author.raw["union_openid"] == "u-union"
+    with pytest.raises(TypeError):
+        c2c.nudge["action"] = "changed"
+    assert c2c.to_dict()["d"]["nudge"]["future_field"] == {"kept": True}
+
+    group_body = {
+        "id": "nudge-group",
+        "author": {
+            "member_openid": "member",
+            "member_role": "admin",
+            "member_nickname": "群昵称",
+            "union_openid": "member-union",
+        },
+        "group_openid": "group",
+        "message_type": 104,
+        "nudge": {
+            "from": {"member_openid": "member", "member_nickname": "群昵称"},
+            "to": {"member_openid": "bot", "is_you": True},
+            "action": "戳一戳",
+        },
+    }
+    group = parse_event(envelope("GROUP_MESSAGE_CREATE", group_body), api)
+    assert group.author.member_openid == "member"
+    assert group.author.raw["member_role"] == "admin"
+    assert group.nudge["to"]["is_you"] is True
 
 
 def test_sender_uses_the_scene_specific_id(api):

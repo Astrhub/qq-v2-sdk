@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from ..media_types import MediaInput
+from ..types import SuggestPrompt
 from .base import Event
 from .sent import SentMessage, send_text
 from .stream import ContentType, InputMode, StreamReply
@@ -44,6 +45,12 @@ class Message(Event):
     author: User
     content: str | None
     message_type: int | None
+
+    @property
+    def nudge(self) -> Mapping[str, Any] | None:
+        """Return the read-only nudge payload when this is a nudge message."""
+        value = self.data.get("nudge")
+        return value if isinstance(value, Mapping) else None
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -105,6 +112,7 @@ class C2CMessage(Message):
         file: MediaInput | None = None,
         msg_seq: int | None = None,
         operation_id: str | None = None,
+        suggest_prompt: list[SuggestPrompt] | None = None,
     ) -> SentMessage:
         """Reply to this message in the direct conversation."""
         return await send_text(
@@ -115,6 +123,7 @@ class C2CMessage(Message):
             msg_id=self.id,
             msg_seq=msg_seq,
             operation_id=operation_id,
+            suggest_prompt=suggest_prompt,
             file=file,
         )
 

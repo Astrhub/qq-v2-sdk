@@ -12,7 +12,7 @@
 
 ## Event parsing
 
-`parse_event(envelope, client.api)` decodes an `op=0` dispatch into a typed event model. The sender's `author.id` is normalized from `author.member_openid` in groups, `author.user_openid` in C2C chats, and `author.id` in guild channels and direct messages. Every nested mapping and sequence under `event.raw` is read-only; call `event.to_dict()` or read `event.envelope.payload` when you need a detached mutable copy.
+`parse_event(envelope, client.api)` decodes an `op=0` dispatch into a typed event model. The sender's `author.id` is normalized from `author.member_openid` in groups, `author.user_openid` in C2C chats, and `author.id` in guild channels and direct messages. Every nested mapping and sequence under `event.raw` is read-only; call `event.to_dict()` or read `event.envelope.payload` when you need a detached mutable copy. `GROUP_BOT_RECV_SCOPE_CHANGE` becomes a reply-capable `GroupNotification` with `group_openid` and the outer `event_id`. Messages with `message_type=104` expose the read-only `message.nudge` mapping while retaining unknown fields in `event.raw`.
 
 Unknown event types and known events with missing or invalid fields return `GenericEvent` with `schema_missing` and `schema_invalid` diagnostics. Calling `parse_event()` directly still raises `ValidationError` when a payload contains non-finite numbers or exceeds structural limits. Inside typed client dispatch, an `on_unknown_event` handler receives a `GenericEvent` with `payload_omitted=True` exposing only the valid envelope header fields through `raw`, `to_dict()`, and `envelope.payload`, while ordinary field errors keep their original payload.
 
@@ -27,6 +27,7 @@ if isinstance(event, GroupMessage):
 ## Replying
 
 Call `await message.reply(text)` to reply in the originating conversation, or `await message.reply_private(user_openid, text)` on a `GroupMessage` to message the sender privately (the sender must be a friend of the bot). Guild channels reply via `channel_id` and guild direct messages via `guild_id`; neither uses `msg_seq`.
+For C2C text or Markdown replies, pass `suggest_prompt=[{"text": "..."}]` to `C2CMessage.reply()`; group replies do not accept this parameter.
 
 Group and C2C replies share one sequence counter per bot, environment, and source `msg_id` across the same `QQAPI` instance and its `with_options()` views. Sequences start at 1, explicit numbers must strictly increase (otherwise `sequence_conflict` is raised), and failed sends do not release their reserved numbers. QQ enforces passive reply quotas separately.
 
@@ -42,9 +43,9 @@ if isinstance(event, GroupMessage):
 
 ## C2C streams
 
-Call `await message.reply_stream(content)` to send the opening C2C stream fragment at index 0. The returned `StreamReply` reuses the assigned stream ID and `msg_seq` for subsequent fragments. The default `input_mode="append"` appends text, whereas `input_mode="replace"` expects the full text including the prefix QQ has already delivered. Set `content_type="markdown"` for Markdown fragments.
+Call `await message.reply_stream(content)` to send the opening C2C stream fragment at index 0. The returned `StreamReply` reuses the assigned stream ID and `msg_seq` for subsequent fragments. The default `input_mode="append"` appends text, whereas `input_mode="replace"` expects the full text including the prefix QQ has already delivered. Set `content_type="markdown"` for Markdown fragments. The low-level C2C stream request also accepts `input_state=11` while suggestions are being generated.
 
-Await each `stream.send(content)` before sending the next fragment; overlapping calls fail with `stream_busy`. Only a successful receipt increments `stream.index`. If a send is cancelled before dispatch or explicitly rejected, you can retry the same fragment manually. Sending the final fragment (`final=True`) or encountering an uncertain outcome closes the stream (`stream_closed`).
+Await each `stream.send(content)` before sending the next fragment; overlapping calls fail with `stream_busy`. Only a successful receipt increments `stream.index`. If a send is cancelled before dispatch or explicitly rejected, you can retry the same fragment manually. Sending the final fragment (`final=True`) or encountering an uncertain outcome closes the stream (`stream_closed`). To finish with automatic suggestions, pass `suggest_prompt=[{"text": "..."}]`; the SDK sends `input_state=20` and closes the stream without repeating the completed body. QQ accepts one to three nonempty suggestions of up to 20 characters each.
 
 ```python
 stream = await message.reply_stream("Hello")
@@ -99,12 +100,12 @@ async with await api.begin_upload("group", group_openid, file) as upload:
 
 ## Message builders
 
-Pass any builder directly to the corresponding message parameter or call `.to_dict()` to obtain a plain dictionary; raw dictionary payloads remain supported. Invalid inputs raise `ValidationError("invalid_message", ...)`.
+Pass a builder directly to the corresponding message parameter or call `.to_dict()` to obtain a plain dictionary. Invalid builder options raise `ValidationError("invalid_message", ...)`.
 
 - `Markdown(content=None, *, template_id=None, custom_template_id=None, params=None, force_verify_image_resource=None)`: Requires `msg_type=2` in group and C2C messages. Prefer native Markdown there because QQ has deprecated templates for those scenes. Do not combine `content` with `template_id`, `custom_template_id`, or `params`. In template mode, specify exactly one of `template_id` and `custom_template_id`; only templates accept `params`, which maps each key to a non-empty sequence of strings.
 - `TuwenCard(title, description, url, pic_url)`: Builds a `msg_type=8` image-text card validated by `official_tuwen_card()`.
 - `Embed(title, *, prompt=None, thumbnail=None, fields=None)` and `Ark(template_id, kv)`: Valid in guild channels and guild direct messages. `fields` accepts a sequence of strings; `kv` maps keys to strings or sequences of string mappings. Wherever a sequence is required, pass a collection such as a list or tuple rather than a bare string or byte buffer.
-- `Button(label, data, *, type, id=None, style=0, visited_label=None, enter=None, reply=None, permission=None, unsupport_tips=None)`: Types `0`, `1`, and `2` represent link, callback, and command buttons. `enter=True` is allowed only in C2C chats. Set `unsupport_tips` to a non-empty string for clients that do not support the action, or omit it to exclude the field.
+- `Button(label, data, *, type, id=None, style=0, visited_label=None, enter=None, reply=None, permission=None, unsupport_tips=None, group_id=None, anchor=None, modal=None)`: Types `0`, `1`, and `2` represent link, callback, and command buttons. `enter=True` is allowed only in C2C chats. Set `unsupport_tips` to a non-empty string for clients that do not support the action, or omit it to exclude the field.
 - `KeyboardBuilder(*, id=None).row(*buttons)`: Chains up to 5 rows of up to 5 buttons each. Default permission type is `2`, and custom permission dictionaries are accepted. Role-based permissions (`type=3`) apply only to guild channels.
 
 ```python
@@ -118,6 +119,54 @@ await api.post_group_message(
 )
 ```
 
+### Confirmation, callback groups and image selection
+
+Pass a `KeyboardBuilder` directly to a send method to validate the keyboard for the target chat. Calling `.to_dict()` checks the builder’s own fields only. Raw dictionaries pass through unchanged, so callers must check chat restrictions themselves.
+
+#### Confirmation
+
+Supply 1 to 40 characters in `modal.content`, including at least one letter, number, punctuation mark or symbol. Keep URLs out of the prompt. The SDK checks for `://`, `www.`, and `mailto:`, `tel:` or `sms:` links. Both `confirm_text` and `cancel_text` allow up to four characters. Omit them or pass empty strings for the default labels.
+
+```python
+from qq_v2_sdk import Button, KeyboardBuilder
+
+confirm = KeyboardBuilder().row(
+    Button(
+        "Delete",
+        "delete",
+        type=1,
+        id="delete",
+        modal={"content": "Delete this record?"},
+    )
+)
+```
+
+#### Mutually exclusive callbacks
+
+Assign the same `group_id` to callback buttons (`type=1`). QQ clients may leave the other buttons active after a click. Enforce a single choice per message and group in your callback handler. By default, `Button` sends the original label as `visited_label` to keep the button readable after a click. Set `visited_label` to override it. The SDK accepts 1 to 512 characters and requires visible text without control characters. Prompts and group IDs made up entirely of whitespace or formatting characters are rejected. Joiners in emoji sequences are preserved.
+
+```python
+from qq_v2_sdk import Button, KeyboardBuilder
+
+choices = KeyboardBuilder().row(
+    Button("Accept", "accept", type=1, id="accept", group_id="invite"),
+    Button("Decline", "decline", type=1, id="decline", group_id="invite"),
+)
+```
+
+#### C2C image selection
+
+Use `anchor=1` on a C2C command button (`type=2`) to open the image picker in supported mobile QQ clients. The SDK does not read or upload images. The [QQ button reference](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/trans/msg-btn.html) says the client ignores `enter` when `anchor` is set. The SDK rejects `anchor=1` with `enter=True` to make this conflict explicit.
+
+```python
+from qq_v2_sdk import Button, KeyboardBuilder, Markdown
+
+picker = KeyboardBuilder().row(Button("Photo", "/photo", type=2, id="photo", anchor=1))
+await api.post_c2c_message(
+    openid, msg_type=2, markdown=Markdown("Choose a photo"), keyboard=picker
+)
+```
+
 ## Webhook server
 
 ```python
@@ -128,7 +177,7 @@ host, port = await client.start_webhook()
 
 ## Interaction acknowledgement
 
-Group and C2C interactions, along with `GROUP_ADD_ROBOT`, `GROUP_MSG_RECEIVE`, `FRIEND_ADD`, and `C2C_MSG_RECEIVE`, support passive `reply()`. These replies use the outer envelope `id` as `event_id` and do not allocate a `msg_seq`. If an interaction lacks an outer `id`, `Interaction.reply()` raises `invalid_source`, while `ack()` continues to work using `d.id`.
+Group and C2C interactions, along with `GROUP_ADD_ROBOT`, `GROUP_BOT_RECV_SCOPE_CHANGE`, `FRIEND_ADD`, and `C2C_MSG_RECEIVE`, support passive `reply()`. `GROUP_MSG_RECEIVE` and `GROUP_MSG_REJECT` are retained only for compatibility with historical payloads. These replies use the outer envelope `id` as `event_id` and do not allocate a `msg_seq`. If an interaction lacks an outer `id`, `Interaction.reply()` raises `invalid_source`, while `ack()` continues to work using `d.id`.
 
 Webhook HTTP `op=12` responses confirm delivery only. For interaction types 11 and 12, call `await event.ack(code)` separately with a result code from `0` to `5` (using `d.id`). Acknowledge command callbacks within three seconds, before running slow work.
 
@@ -145,6 +194,13 @@ async def on_interaction_create(event: Interaction) -> None:
 ```
 
 Each `QQAPI` instance and its `with_options()` views remember interaction outcomes for 300 seconds. Repeating an acknowledgement with the same successful code returns without sending a duplicate request; a different code raises `interaction_conflict`, an overlapping call raises `interaction_in_progress`, and a prior uncertain outcome blocks further calls with `interaction_ack_unknown`. After cancellation, retry manually only when the request was never sent or was explicitly rejected.
+
+
+## Official v2 compatibility
+
+The five channel schedule methods remain import-compatible but raise `V2Error(code="unsupported", status=501)` locally because QQ has retired those endpoints. `GROUP_MSG_RECEIVE` and `GROUP_MSG_REJECT` remain recognized for historical payloads and are marked as replaced by `GROUP_BOT_RECV_SCOPE_CHANGE`; all three events use `GROUP_AND_C2C_EVENT`.
+
+`HTTPTransport` refreshes an Access Token once only after the response contains business code `40011027`. It retries business codes `50000000` through `59999999` only for reads, using the existing backoff and attempt limit. Network connection failures and HTTP 5xx responses without a business code retain the existing safe read retry path; writes are not retried. Other ordinary business errors, legacy one-time retry codes, passive reply errors, and business rate-limit errors are not automatically retried, and uncertain writes are never replayed.
 
 ## Intents
 

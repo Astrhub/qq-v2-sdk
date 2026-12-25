@@ -28,6 +28,28 @@ class GroupMentionsUser(User, total=False):
     scope: str
 
 
+class C2CNudgeUser(User, total=False):
+    """Describe a participant in a direct nudge."""
+
+
+class GroupNudgeUser(User, total=False):
+    """Describe a participant in a group nudge."""
+
+    is_you: bool
+
+
+NudgeParticipant = C2CNudgeUser | GroupNudgeUser
+Nudge = TypedDict(
+    "Nudge",
+    {
+        "from": NudgeParticipant,
+        "to": NudgeParticipant,
+        "action": str,
+    },
+    total=False,
+)
+
+
 class Guild(TypedDict, total=False):
     """Describe a guild and its membership limits."""
 
@@ -88,6 +110,7 @@ class _GroupMentions(TypedDict, total=False):
 
 class _MessageDetails(TypedDict, total=False):
     message_type: int
+    nudge: Nudge
     message_scene: dict[str, object]
     msg_elements: list[dict[str, object]]
     seq: int

@@ -6,10 +6,12 @@ from typing import Any, Literal
 
 from ..api import QQAPI
 from ..api._send import reserve_reply
+from ..api.messages import _validate_suggest_prompt
 from ..errors import APIError, V2Error, ValidationError
 from ..events import freeze
 from ..identifiers import text_id
 from ..replies import _write_not_applied
+from ..types import SuggestPrompt
 
 InputMode = Literal["append", "replace"]
 ContentType = Literal["text", "markdown"]
@@ -113,7 +115,13 @@ class StreamReply:
             raw,
         )
 
-    async def send(self, content: str, *, final: bool = False) -> Mapping[str, Any]:
+    async def send(
+        self,
+        content: str,
+        *,
+        final: bool = False,
+        suggest_prompt: list[SuggestPrompt] | None = None,
+    ) -> Mapping[str, Any]:
         """Send the next fragment, or the final one when `final` is set."""
         if self._busy:
             raise V2Error(
@@ -132,10 +140,13 @@ class StreamReply:
         _check_content(content)
         if type(final) is not bool:
             raise ValidationError("invalid_stream", "Expected a boolean final flag.")
+        if suggest_prompt is not None:
+            _validate_suggest_prompt(suggest_prompt, error_code="invalid_stream")
         self._busy = True
+
         try:
             index = self._index + 1
-            state = 10 if final else 1
+            state = 20 if suggest_prompt is not None else 10 if final else 1
             result = await self._api.post_c2c_stream_message(
                 self._target_id,
                 content,
@@ -147,11 +158,12 @@ class StreamReply:
                 msg_seq=self._msg_seq,
                 stream_msg_id=self._id,
                 operation_id=self._operation_id,
+                suggest_prompt=suggest_prompt,
             )
             raw, _ = _check_result(result, self._id, self._operation_id)
             self._raw = raw
             self._index = index
-            self._closed = final
+            self._closed = final or suggest_prompt is not None
             return raw
         except BaseException as exc:
             if not _write_not_applied(exc):
