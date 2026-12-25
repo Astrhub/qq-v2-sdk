@@ -72,6 +72,15 @@ def test_message_request_rejects_unserializable_extensions():
     assert exc.value.phase == "not_sent"
 
 
+def test_markdown_messages_require_markdown_even_with_keyboard():
+    keys = KeyboardBuilder().row(Button("Go", "/go", type=2))
+    for build in (build_group_message_request, build_c2c_message_request):
+        with pytest.raises(ValidationError, match="requires markdown") as exc:
+            build("target", msg_type=2, keyboard=keys)
+        assert exc.value.code == "invalid_message"
+        assert exc.value.phase == "not_sent"
+
+
 def test_message_targets_reject_dot_segments():
     for target in (".", ".."):
         with pytest.raises(ValidationError) as exc:

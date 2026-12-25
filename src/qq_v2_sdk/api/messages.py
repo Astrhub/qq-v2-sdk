@@ -163,6 +163,8 @@ def _chat_request(
     card: dict | TuwenCard | None,
     **values: Any,
 ) -> RequestSpec:
+    if msg_type == 2 and values.get("markdown") is None:
+        raise ValidationError("invalid_message", "msg_type=2 requires markdown.")
     if msg_type == 8:
         if any(
             values.get(name) is not None
