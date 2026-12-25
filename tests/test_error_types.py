@@ -36,6 +36,9 @@ def _decode_error(status, code, path="/v2/groups/g/messages"):
         (400, None, "/v2/groups/g/messages", BadRequestError),
         (429, None, "/v2/groups/g/messages", RateLimitError),
         (503, None, "/v2/groups/g/messages", ServerError),
+        (200, 40011027, "/v2/groups/g/messages", AuthError),
+        (200, 50000000, "/v2/groups/g/messages", ServerError),
+        (200, 59999999, "/v2/groups/g/messages", ServerError),
         (200, 999999, "/v2/groups/g/messages", APIError),
         (200, 40034128, "/v2/groups/g/messages", PassiveReplyError),
         (200, 40034005, "/v2/groups/g/messages", PassiveReplyError),
@@ -83,7 +86,9 @@ async def test_token_failure_categories(
                 headers={"Retry-After": "7"},
             )
         state["api"] += 1
-        return web.json_response({"err_code": 999999}, status=401)
+        return web.json_response(
+            {"err_code": 40011027 if refresh else 999999}, status=401
+        )
 
     async with upstream(handler) as base:
         http = HTTPTransport(
@@ -201,5 +206,105 @@ async def test_invalid_upload_and_pagination_responses_are_api_errors(config):
                 with pytest.raises(APIError) as exc:
                     await anext(pages)
                 assert (exc.value.code, exc.value.phase) == (code, "response_received")
+        finally:
+            await http.close()
+
+
+async def test_access_token_business_rejection_refreshes_once(config):
+    state = {"token": 0, "api": 0}
+
+    async def handler(request):
+        if request.path == "/app/getAppAccessToken":
+            state["token"] += 1
+            return web.json_response(
+                {"access_token": f"token-{state['token']}", "expires_in": 7200}
+            )
+        state["api"] += 1
+        if state["api"] == 1:
+            return web.json_response({"err_code": 40011027}, status=401)
+        return web.json_response({"ok": True})
+
+    async with upstream(handler) as base:
+        http = HTTPTransport(
+            config["identity"],
+            config["secret"],
+            session_factory=lambda: MappedSession(base),
+        )
+        try:
+            result = await QQAPI(http).request("POST", "/v2/items")
+            assert result.data == {"ok": True}
+            assert state == {"token": 2, "api": 2}
+        finally:
+            await http.close()
+
+
+async def test_server_business_errors_retry_reads_not_writes(config):
+    state = {"token": 0, "get": 0, "post": 0}
+    delays = []
+
+    async def sleep(delay):
+        delays.append(delay)
+
+    async def handler(request):
+        if request.path == "/app/getAppAccessToken":
+            state["token"] += 1
+            return web.json_response({"access_token": "token", "expires_in": 7200})
+        if request.method == "GET":
+            state["get"] += 1
+            if state["get"] == 1:
+                return web.json_response(
+                    {"err_code": 50000000, "trace_id": "server-retry"}, status=500
+                )
+            return web.json_response({"ok": "read"})
+        state["post"] += 1
+        return web.json_response(
+            {"err_code": 50000000, "trace_id": "write-no-replay"}, status=500
+        )
+
+    async with upstream(handler) as base:
+        http = HTTPTransport(
+            config["identity"],
+            config["secret"],
+            session_factory=lambda: MappedSession(base),
+            sleep=sleep,
+        )
+        try:
+            read = await http.request(spec(config, "GET", "/items"))
+            assert read.data == {"ok": "read"}
+            with pytest.raises(V2Error) as exc:
+                await http.request(spec(config, "POST", "/items"))
+            assert exc.value.business_code == 50000000
+            assert exc.value.trace_id == "write-no-replay"
+            assert exc.value.phase == "rejected"
+            assert state == {"token": 1, "get": 2, "post": 1}
+            assert delays == [0.25]
+        finally:
+            await http.close()
+
+
+@pytest.mark.parametrize("response", [{}, {"err_code": 11242}])
+async def test_read_429_and_legacy_business_errors_are_not_retried(config, response):
+    calls = 0
+
+    async def handler(request):
+        nonlocal calls
+        if request.path == "/app/getAppAccessToken":
+            return web.json_response({"access_token": "token", "expires_in": 7200})
+        calls += 1
+        if response:
+            return web.json_response(response, status=200)
+        return web.Response(status=429)
+
+    async with upstream(handler) as base:
+        http = HTTPTransport(
+            config["identity"],
+            config["secret"],
+            session_factory=lambda: MappedSession(base),
+        )
+        try:
+            with pytest.raises(V2Error) as exc:
+                await http.request(spec(config, "GET", "/items"))
+            assert calls == 1
+            assert exc.value.business_code == response.get("err_code")
         finally:
             await http.close()

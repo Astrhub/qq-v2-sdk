@@ -245,7 +245,9 @@ RATE_LIMIT_CODES = {
     1100308,
     40034100,
 }
-ONCE_RETRY_CODES = {11242, 11252, 11263, 11281}
+ACCESS_TOKEN_INVALID = 40011027
+SERVER_ERROR_CODE_MIN = 50_000_000
+SERVER_ERROR_CODE_MAX = 60_000_000
 PASSIVE_REPLY_CODES = {
     304027,
     304103,
@@ -295,6 +297,10 @@ def _error_class(
     """Pick the exception type for an HTTP or QQ business rejection."""
     if code in PASSIVE_REPLY_CODES:
         return PassiveReplyError
+    if code == ACCESS_TOKEN_INVALID:
+        return AuthError
+    if code is not None and SERVER_ERROR_CODE_MIN <= code < SERVER_ERROR_CODE_MAX:
+        return ServerError
     token_path = path == "/app/getAppAccessToken"
     if legacy_rate or (token_path and code == 100001):
         return RateLimitError

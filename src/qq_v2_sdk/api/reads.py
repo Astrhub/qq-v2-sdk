@@ -5,7 +5,7 @@ from collections.abc import AsyncIterator
 from typing import Any
 from urllib.parse import quote
 
-from ..errors import APIError, V2Error, ValidationError
+from ..errors import APIError, V2Error, ValidationError, unsupported
 from ..identifiers import text_id
 from ..pagination import page_deadline
 from ..protocol import RequestSpec, TransportIdentity
@@ -353,27 +353,12 @@ class NativeReadMixin:
         return await self._native_read(path, params=params)
 
     async def get_schedules(self, channel_id: str, since: str | None = None) -> list:
-        """List channel schedules from the optional `since` timestamp in milliseconds."""
-        if since is not None and (
-            isinstance(since, bool)
-            or not isinstance(since, (int, str))
-            or not str(since).isdecimal()
-            or not 0 <= int(since) <= 2**64 - 1
-        ):
-            raise ValidationError(
-                "invalid_since",
-                "Schedule since must be a uint64 millisecond timestamp.",
-            )
-        body = {"since": int(since)} if since is not None else None
-        return await self._native_read(
-            f"/channels/{segment(channel_id)}/schedules", json_body=body
-        )
+        """Reject the retired channel schedule endpoint locally."""
+        raise unsupported("QQ has retired channel schedules.")
 
     async def get_schedule(self, channel_id: str, schedule_id: str) -> dict:
-        """Fetch a scheduled event by channel and schedule ID."""
-        return await self._native_read(
-            f"/channels/{segment(channel_id)}/schedules/{segment(schedule_id)}"
-        )
+        """Reject the retired channel schedule endpoint locally."""
+        raise unsupported("QQ has retired channel schedules.")
 
     async def get_threads(self, channel_id: str) -> dict:
         """List channel threads and check `is_finish` for completeness."""

@@ -107,11 +107,11 @@ A083 DELETE /channels/{channel_id}/pins/{message_id} M6 server-inter/channel/con
 A084 PUT /channels/{channel_id}/messages/{message_id}/reactions/{type}/{id} M6 server-inter/message/trans/emoji 0.1.0
 A085 DELETE /channels/{channel_id}/messages/{message_id}/reactions/{type}/{id} M6 server-inter/message/trans/emoji 0.1.0
 A086 GET /channels/{channel_id}/messages/{message_id}/reactions/{type}/{id} M4 server-inter/message/trans/emoji 0.1.0
-A087 GET /channels/{channel_id}/schedules M4 server-inter/channel/content/schedule/get_schedules 0.1.0
-A088 GET /channels/{channel_id}/schedules/{schedule_id} M4 server-inter/channel/content/schedule/get_schedule 0.1.0
-A089 POST /channels/{channel_id}/schedules M6 server-inter/channel/content/schedule/post_schedule 0.1.0
-A090 PATCH /channels/{channel_id}/schedules/{schedule_id} M6 server-inter/channel/content/schedule/patch_schedule 0.1.0
-A091 DELETE /channels/{channel_id}/schedules/{schedule_id} M6 server-inter/channel/content/schedule/delete_schedule 0.1.0
+A087 GET /channels/{channel_id}/schedules X server-inter/channel/content/schedule/get_schedules 0.1.0
+A088 GET /channels/{channel_id}/schedules/{schedule_id} X server-inter/channel/content/schedule/get_schedule 0.1.0
+A089 POST /channels/{channel_id}/schedules X server-inter/channel/content/schedule/post_schedule 0.1.0
+A090 PATCH /channels/{channel_id}/schedules/{schedule_id} X server-inter/channel/content/schedule/patch_schedule 0.1.0
+A091 DELETE /channels/{channel_id}/schedules/{schedule_id} X server-inter/channel/content/schedule/delete_schedule 0.1.0
 A092 POST /channels/{channel_id}/audio M6 server-inter/channel/content/audio/audio_control 0.1.0
 A093 PUT /channels/{channel_id}/mic M6 server-inter/channel/content/audio/put_mic 0.1.0
 A094 DELETE /channels/{channel_id}/mic M6 server-inter/channel/content/audio/delete_mic 0.1.0
@@ -163,7 +163,7 @@ _INVITED = frozenset(
 _WIKI_PREFIX = "https://bot.q.qq.com/wiki/develop/api-v2/"
 _BOTPY_API = "https://github.com/tencent-connect/botpy/blob/e25f3e84bad7217357d8200a9d12939b58285b84/botpy/api.py"
 
-_DEPRECATED = frozenset(["A079", "A080"])
+_DEPRECATED = frozenset(["A079", "A080", "A087", "A088", "A089", "A090", "A091"])
 
 
 def _build():

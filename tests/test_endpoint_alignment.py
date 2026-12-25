@@ -14,7 +14,7 @@ from test_transport_receive import (
     gateway_document,
 )
 
-from qq_v2_sdk import RobotKey, ShardIngress, TransportIdentity
+from qq_v2_sdk import QQAPI, RobotKey, ShardIngress, TransportIdentity
 from qq_v2_sdk.errors import V2Error
 from qq_v2_sdk.protocol import RequestSpec, avatar_url
 from qq_v2_sdk.transport.http import HTTPTransport
@@ -273,3 +273,30 @@ def test_avatar_uses_official_origin():
         avatar_url(RobotKey("fixture-app", "production"), "observed-openid")
         == "https://q.qlogo.cn/qqapp/fixture-app/observed-openid/100"
     )
+
+
+@pytest.mark.parametrize(
+    ("method", "args"),
+    [
+        ("get_schedules", ("g",)),
+        ("get_schedule", ("g", "s")),
+        ("create_schedule", ("g", "name", "1", "2", "c", 0)),
+        ("update_schedule", ("g", "s", "name", "1", "2", "c", 0)),
+        ("delete_schedule", ("g", "s")),
+    ],
+)
+async def test_retired_channel_schedules_fail_before_network(config, method, args):
+    def forbidden_session():
+        pytest.fail("retired schedule endpoints must not create a network session")
+
+    http = HTTPTransport(
+        config["identity"], config["secret"], session_factory=forbidden_session
+    )
+    try:
+        with pytest.raises(V2Error) as exc:
+            await getattr(QQAPI(http), method)(*args)
+        assert exc.value.code == "unsupported"
+        assert exc.value.status == 501 and exc.value.phase == "not_sent"
+        assert http.session is None and not http._active
+    finally:
+        await http.close()

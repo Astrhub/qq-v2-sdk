@@ -259,7 +259,11 @@ async def test_raw_request_snapshots_fields_before_token_and_retry(config, multi
         else:
             value = await request.json()
         sent.append((request.query.getall("key"), value))
-        return web.Response(status=401 if len(sent) == 1 else 204)
+        return (
+            web.json_response({"err_code": 40011027}, status=401)
+            if len(sent) == 1
+            else web.Response(status=204)
+        )
 
     async with upstream(handler) as base:
         http, api = build_api(config, base)

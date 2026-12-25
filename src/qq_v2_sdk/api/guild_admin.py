@@ -1,6 +1,6 @@
 """Manage guild members, channels, permissions and content."""
 
-from ..errors import APIError, ValidationError
+from ..errors import APIError, ValidationError, unsupported
 from ..identifiers import text_id
 from .group_admin import ids
 from .messages import _NativeWrites, segment
@@ -607,18 +607,8 @@ class NativeGuildAdminMixin(_NativeWrites):
         *,
         operation_id: str | None = None,
     ) -> dict:
-        """Schedule a channel event using millisecond timestamps and reminder code 0 to 7."""
-        return await self._native_write(
-            "POST",
-            f"/channels/{segment(channel_id)}/schedules",
-            {
-                "schedule": self._schedule(
-                    name, start_timestamp, end_timestamp, jump_channel_id, remind_type
-                )
-            },
-            kind="create_schedule",
-            operation_id=operation_id,
-        )
+        """Reject the retired channel schedule endpoint locally."""
+        raise unsupported("QQ has retired channel schedules.")
 
     async def update_schedule(
         self,
@@ -632,18 +622,8 @@ class NativeGuildAdminMixin(_NativeWrites):
         *,
         operation_id: str | None = None,
     ) -> dict:
-        """Reschedule a channel event using millisecond timestamps and reminder code 0 to 7."""
-        return await self._native_write(
-            "PATCH",
-            f"/channels/{segment(channel_id)}/schedules/{segment(schedule_id)}",
-            {
-                "schedule": self._schedule(
-                    name, start_timestamp, end_timestamp, jump_channel_id, remind_type
-                )
-            },
-            kind="update_schedule",
-            operation_id=operation_id,
-        )
+        """Reject the retired channel schedule endpoint locally."""
+        raise unsupported("QQ has retired channel schedules.")
 
     @staticmethod
     def _schedule(name, start, end, jump, remind):
@@ -676,14 +656,8 @@ class NativeGuildAdminMixin(_NativeWrites):
     async def delete_schedule(
         self, channel_id: str, schedule_id: str, *, operation_id: str | None = None
     ) -> dict | None:
-        """Remove a scheduled event from a channel."""
-        return await self._native_write(
-            "DELETE",
-            f"/channels/{segment(channel_id)}/schedules/{segment(schedule_id)}",
-            None,
-            kind="delete_schedule",
-            operation_id=operation_id,
-        )
+        """Reject the retired channel schedule endpoint locally."""
+        raise unsupported("QQ has retired channel schedules.")
 
     async def update_audio(
         self, channel_id: str, audio_control: dict, *, operation_id: str | None = None
