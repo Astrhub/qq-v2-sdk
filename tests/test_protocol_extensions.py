@@ -71,6 +71,24 @@ async def test_invalid_message_extensions_preserve_operation_id(config):
         await http.close()
 
 
+async def test_invalid_guild_patch_preserves_operation_id(config):
+    http, api = forbidden_api(config)
+    try:
+        view = api.with_options(operation_id="default")
+        for explicit in (None, "override"):
+            with pytest.raises(ValidationError) as exc:
+                await view.patch_guild_message(
+                    "c",
+                    "m",
+                    markdown={"future": memoryview(b"data")},
+                    operation_id=explicit,
+                )
+            assert_not_sent(exc)
+            assert exc.value.operation_id == (explicit or "default")
+    finally:
+        await http.close()
+
+
 async def test_invalid_message_reference_fails_before_send(config):
     http, api = forbidden_api(config)
     try:

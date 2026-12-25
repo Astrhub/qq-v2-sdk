@@ -117,6 +117,20 @@ def test_stream_requests_distinguish_initial_and_final_fragments():
     assert final.json_body["input_state"] == 10
 
 
+def test_stream_suggest_prompts_reject_non_json_values():
+    for value in (float("nan"), b"binary"):
+        with pytest.raises(ValidationError) as exc:
+            build_c2c_stream_message_request(
+                "u",
+                "",
+                0,
+                input_state=20,
+                suggest_prompt=[{"text": "ok", "future": value}],
+            )
+        assert exc.value.code == "invalid_request"
+        assert exc.value.phase == "not_sent"
+
+
 def test_channel_and_dm_requests_keep_distinct_image_formats():
     channel = build_channel_message_request(
         "c",
@@ -155,6 +169,13 @@ def test_channel_multipart_rejects_non_json_fields():
             )
         assert exc.value.code == "invalid_request"
         assert exc.value.phase == "not_sent"
+
+
+def test_channel_markdown_rejects_file_image_for_dict_and_builder():
+    for markdown in ({"content": "hi"}, Markdown("hi")):
+        with pytest.raises(ValidationError, match="Markdown on its own") as exc:
+            build_channel_message_request("c", markdown=markdown, file_image=b"image")
+        assert exc.value.code == "invalid_message"
 
 
 async def test_message_builders_use_scene_fields():

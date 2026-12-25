@@ -405,6 +405,7 @@ def build_c2c_stream_message_request(
         is_wakeup=is_wakeup,
         suggest_prompt=suggest_prompt,
     )
+    body = _json_snapshot(body)
     return _message_request(
         environment, f"/v2/users/{segment(openid)}/stream_messages", body, extra_body
     )
@@ -429,7 +430,7 @@ def build_channel_message_request(
     """Build a channel message using either JSON or a multipart image."""
     if image is not None:
         media_url(image)
-    if isinstance(markdown, Markdown) and file_image is not None:
+    if markdown is not None and file_image is not None:
         raise ValidationError("invalid_message", "Use Markdown on its own.")
     body = _message_fields(
         "channel",
@@ -994,15 +995,20 @@ class NativeMessageMixin(_NativeWrites):
         operation_id: str | None = None,
     ) -> dict | None:
         """Update the Markdown or keyboard of a channel message."""
-        body = source_fields(
-            _message_fields(
-                "channel",
-                msg_id=msg_id,
-                event_id=event_id,
-                markdown=markdown,
-                keyboard=keyboard,
+        try:
+            body = source_fields(
+                _message_fields(
+                    "channel",
+                    msg_id=msg_id,
+                    event_id=event_id,
+                    markdown=markdown,
+                    keyboard=keyboard,
+                )
             )
-        )
+        except ValidationError as exc:
+            if exc.code == "invalid_request":
+                exc.operation_id = self._operation_id(operation_id)
+            raise
         return await self._native_write(
             "PATCH",
             f"/channels/{segment(channel_id)}/messages/{segment(patch_msg_id)}",
