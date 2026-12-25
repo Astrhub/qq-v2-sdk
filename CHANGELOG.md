@@ -2,6 +2,12 @@
 
 This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Added
+
+- Build group, C2C, C2C stream, channel and guild direct message requests as `RequestSpec` objects without a client or network access.
+
 ## 1.0.1 - 2026-12-23
 
 ### Fixed

@@ -2,6 +2,12 @@
 
 本项目采用 [Keep a Changelog](https://keepachangelog.com/zh-CN/1.1.0/) 格式和[语义化版本](https://semver.org/lang/zh-CN/)。
 
+## 未发布
+
+### 新增
+
+- 支持独立构造群聊、单聊、单聊流式消息、频道消息和频道私信的 `RequestSpec`，无需创建客户端或访问网络。
+
 ## 1.0.1 - 2026-12-23
 
 ### 修复

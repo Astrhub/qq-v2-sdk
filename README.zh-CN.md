@@ -64,6 +64,8 @@ HTTP 响应仅确认事件投递成功。收到类型 11 或 12 的互动事件�
 
 ## 底层传输直连（适合框架适配器）
 
+如果框架自行调度消息发送，可以用 `build_group_message_request` 等[消息请求构造函数](https://github.com/Astrhub/qq-v2-sdk/blob/main/docs/api.zh.md#独立构造消息请求)生成 `RequestSpec`。构造时无需凭据，也不会访问网络。
+
 如果框架自行管理连接与生命周期，可以把 `HTTPTransport` 实例传给 `QQAPI` 直接调用接口。如果还需要脱离 `Client` 接收 WebSocket 事件，可以把同一个传输实例、异步事件接收器和 `IdentifyBudget` 传给 `GatewayGroup`。
 
 ```python

@@ -64,6 +64,8 @@ An HTTP response acknowledges callback delivery only. For interaction events of 
 
 ## Low-level transports for framework adapters
 
+If your framework schedules its own writes, use `build_group_message_request` or another [message request builder](https://github.com/Astrhub/qq-v2-sdk/blob/main/docs/api.md#building-message-requests) to prepare a `RequestSpec` without credentials or network access.
+
 If your framework manages its own lifecycle and connections, pass an `HTTPTransport` to `QQAPI` to call endpoints directly. To receive WebSocket events without `Client`, pass the same transport, an async event receiver, and an `IdentifyBudget` to `GatewayGroup`.
 
 ```python
