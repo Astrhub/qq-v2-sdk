@@ -8,7 +8,12 @@ from unittest.mock import create_autospec
 
 import pytest
 
-from qq_v2_sdk.catalog import CONNECTION_EVENTS, EVENT_INTENTS
+from qq_v2_sdk.catalog import (
+    CONNECTION_EVENTS,
+    DEPRECATED_EVENT_NAMES,
+    EVENT_INTENTS,
+    EVENT_REPLACEMENTS,
+)
 from qq_v2_sdk.errors import V2Error
 from qq_v2_sdk.events import EventBus, EventContext, NativeEvent
 from qq_v2_sdk.http_catalog import HTTP_TARGETS
@@ -60,7 +65,7 @@ for module in pkgutil.walk_packages(qq_v2_sdk.__path__, qq_v2_sdk.__name__ + "."
 
 def test_catalog_excludes_only_documented_deprecated_announces():
     assert len(HTTP_TARGETS) == 104
-    assert sum(entry.support != "excluded" for entry in HTTP_TARGETS.values()) == 102
+    assert sum(entry.support != "excluded" for entry in HTTP_TARGETS.values()) == 97
     assert (
         HTTP_TARGETS["A026"].path == "/v2/groups/{group_openid}/members/{member_openid}"
     )
@@ -83,11 +88,26 @@ def test_catalog_excludes_only_documented_deprecated_announces():
     assert HTTP_TARGETS["A104"].permission == "invitation_only_unverified"
     assert {
         item.identifier for item in HTTP_TARGETS.values() if item.support == "excluded"
-    } == {"A079", "A080"}
+    } == {"A079", "A080", "A087", "A088", "A089", "A090", "A091"}
     assert all(
         item.support == "native"
         for item in HTTP_TARGETS.values()
-        if item.identifier not in {"A079", "A080"}
+        if item.identifier
+        not in {"A079", "A080", "A087", "A088", "A089", "A090", "A091"}
+    )
+
+
+def test_retired_group_events_keep_compatibility_markers():
+    assert DEPRECATED_EVENT_NAMES == {"GROUP_MSG_RECEIVE", "GROUP_MSG_REJECT"}
+    assert EVENT_REPLACEMENTS == {
+        "GROUP_MSG_RECEIVE": "GROUP_BOT_RECV_SCOPE_CHANGE",
+        "GROUP_MSG_REJECT": "GROUP_BOT_RECV_SCOPE_CHANGE",
+    }
+    assert (
+        EVENT_INTENTS["GROUP_MSG_RECEIVE"]
+        == EVENT_INTENTS["GROUP_MSG_REJECT"]
+        == EVENT_INTENTS["GROUP_BOT_RECV_SCOPE_CHANGE"]
+        == 1 << 25
     )
 
 

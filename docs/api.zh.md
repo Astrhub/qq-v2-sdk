@@ -150,7 +150,7 @@ host, port = await client.start_webhook()
 
 ## 互动应答
 
-群聊和单聊互动，以及 `GROUP_ADD_ROBOT`、`GROUP_MSG_RECEIVE`、`FRIEND_ADD`、`C2C_MSG_RECEIVE` 事件均支持被动 `reply()`。这类回复使用外层信封 `id` 作为 `event_id`，不占用回复序号。如果互动事件缺少外层 `id`，`Interaction.reply()` 会抛出 `invalid_source`，而 `ack()` 仍使用 `d.id` 正常应答。
+群聊和单聊互动，以及 `GROUP_ADD_ROBOT`、`GROUP_BOT_RECV_SCOPE_CHANGE`、`FRIEND_ADD`、`C2C_MSG_RECEIVE` 事件均支持被动 `reply()`。`GROUP_MSG_RECEIVE` 和 `GROUP_MSG_REJECT` 仅为兼容历史 payload 保留。这类回复使用外层信封 `id` 作为 `event_id`，不占用回复序号。如果互动事件缺少外层 `id`，`Interaction.reply()` 会抛出 `invalid_source`，而 `ack()` 仍使用 `d.id` 正常应答。
 
 Webhook 返回 `op=12` 仅确认回调投递。对于类型为 11 或 12 的互动事件，还需要单独调用 `await event.ack(code)`（结果码 `0` 到 `5`，使用 `d.id`）。收到指令回调后请在 3 秒内先应答，再执行耗时操作。
 
@@ -167,6 +167,13 @@ async def on_interaction_create(event: Interaction) -> None:
 ```
 
 同一个 `QQAPI` 实例及其 `with_options()` 视图会缓存互动应答结果 300 秒。用相同的成功结果码重复应答会直接返回而不再发请求；改用不同结果码会报 `interaction_conflict`，并发重叠调用会报 `interaction_in_progress`，前一次应答结果未知时后续调用会报 `interaction_ack_unknown`。任务取消后，只有在确认请求尚未发出或被明确拒绝时才可手动重试。
+
+
+## 官方 v2 适配
+
+五个频道日程方法仍保留以兼容导入，但 QQ 已下线这些接口，调用时会在本地抛出 `V2Error(code="unsupported", status=501)`。`GROUP_MSG_RECEIVE` 和 `GROUP_MSG_REJECT` 仍会识别历史载荷，并标记为由 `GROUP_BOT_RECV_SCOPE_CHANGE` 替代；三个事件都使用 `GROUP_AND_C2C_EVENT`。
+
+`HTTPTransport` 只有在响应明确包含业务错误码 `40011027` 时才会刷新一次 Access Token。业务错误码 `50000000` 至 `59999999` 只对读取请求按现有退避和重试上限重试。现有网络连接失败和无业务码 HTTP 5xx 仍保留读取请求的安全重试，写请求不会重试。其他普通业务错误、旧版一次性重试错误码、被动回复错误和业务限流错误不会自动重试，结果未知的写请求也不会自动重放。
 
 ## 事件订阅
 

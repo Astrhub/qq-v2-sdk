@@ -128,7 +128,7 @@ host, port = await client.start_webhook()
 
 ## Interaction acknowledgement
 
-Group and C2C interactions, along with `GROUP_ADD_ROBOT`, `GROUP_MSG_RECEIVE`, `FRIEND_ADD`, and `C2C_MSG_RECEIVE`, support passive `reply()`. These replies use the outer envelope `id` as `event_id` and do not allocate a `msg_seq`. If an interaction lacks an outer `id`, `Interaction.reply()` raises `invalid_source`, while `ack()` continues to work using `d.id`.
+Group and C2C interactions, along with `GROUP_ADD_ROBOT`, `GROUP_BOT_RECV_SCOPE_CHANGE`, `FRIEND_ADD`, and `C2C_MSG_RECEIVE`, support passive `reply()`. `GROUP_MSG_RECEIVE` and `GROUP_MSG_REJECT` are retained only for compatibility with historical payloads. These replies use the outer envelope `id` as `event_id` and do not allocate a `msg_seq`. If an interaction lacks an outer `id`, `Interaction.reply()` raises `invalid_source`, while `ack()` continues to work using `d.id`.
 
 Webhook HTTP `op=12` responses confirm delivery only. For interaction types 11 and 12, call `await event.ack(code)` separately with a result code from `0` to `5` (using `d.id`). Acknowledge command callbacks within three seconds, before running slow work.
 
@@ -145,6 +145,13 @@ async def on_interaction_create(event: Interaction) -> None:
 ```
 
 Each `QQAPI` instance and its `with_options()` views remember interaction outcomes for 300 seconds. Repeating an acknowledgement with the same successful code returns without sending a duplicate request; a different code raises `interaction_conflict`, an overlapping call raises `interaction_in_progress`, and a prior uncertain outcome blocks further calls with `interaction_ack_unknown`. After cancellation, retry manually only when the request was never sent or was explicitly rejected.
+
+
+## Official v2 compatibility
+
+The five channel schedule methods remain import-compatible but raise `V2Error(code="unsupported", status=501)` locally because QQ has retired those endpoints. `GROUP_MSG_RECEIVE` and `GROUP_MSG_REJECT` remain recognized for historical payloads and are marked as replaced by `GROUP_BOT_RECV_SCOPE_CHANGE`; all three events use `GROUP_AND_C2C_EVENT`.
+
+`HTTPTransport` refreshes an Access Token once only after the response contains business code `40011027`. It retries business codes `50000000` through `59999999` only for reads, using the existing backoff and attempt limit. Network connection failures and HTTP 5xx responses without a business code retain the existing safe read retry path; writes are not retried. Other ordinary business errors, legacy one-time retry codes, passive reply errors, and business rate-limit errors are not automatically retried, and uncertain writes are never replayed.
 
 ## Intents
 

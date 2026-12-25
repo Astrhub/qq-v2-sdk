@@ -144,7 +144,7 @@ async def test_real_http_query_multipart_empty_array_and_errors(config):
     "status,method,expected,phase",
     [
         (401, "POST", 2, "rejected"),
-        (429, "GET", 3, "rejected"),
+        (429, "GET", 1, "rejected"),
         (503, "GET", 3, "result_unknown"),
         (503, "POST", 1, "result_unknown"),
         (429, "POST", 1, "rejected"),
@@ -167,6 +167,12 @@ async def test_retry_limits_and_write_disposition(
                 {"access_token": f"token-{counts['token']}", "expires_in": 7200}
             )
         counts["api"] += 1
+        if status == 401:
+            return web.json_response(
+                {"err_code": 40011027},
+                status=401,
+                headers={"Retry-After": "1", "Location": "https://evil.invalid/"},
+            )
         return web.Response(
             status=status,
             headers={"Retry-After": "1", "Location": "https://evil.invalid/"},
@@ -186,8 +192,6 @@ async def test_retry_limits_and_write_disposition(
             assert counts["api"] == expected and counts["token"] == (
                 2 if status == 401 else 1
             )
-            if status == 429 and method == "GET":
-                assert delays == [1, 1]
         finally:
             await http.close()
 
@@ -299,7 +303,7 @@ async def test_stop_cancels_pending_refresh_and_closes_session(config):
         assert not http._token
 
 
-async def test_body_trace_id_err_code_public_rate_limit_and_once_retry(
+async def test_body_trace_id_err_code_public_rate_limit_and_legacy_no_retry(
     config, monkeypatch
 ):
     import qq_v2_sdk.transport.http as http_mod
@@ -320,15 +324,7 @@ async def test_body_trace_id_err_code_public_rate_limit_and_once_retry(
             return web.json_response({"id": "ok-1", "trace_id": "body-trace-ok"})
         if step[0] == 2:
             return web.json_response(
-                {"err_code": 11252, "trace_id": "once-retry-1"}, status=400
-            )
-        if step[0] == 3:
-            return web.json_response(
-                {"id": "ok-after-once-retry", "trace_id": "once-retry-2"}
-            )
-        if step[0] in (4, 5):
-            return web.json_response(
-                {"code": 11281, "trace_id": f"twice-fail-{step[0]}"}, status=400
+                {"err_code": 11252, "trace_id": "legacy-no-retry"}, status=400
             )
         return web.json_response(
             {"err_code": 20028, "trace_id": "rate-trace-1"}, status=200
@@ -345,20 +341,13 @@ async def test_body_trace_id_err_code_public_rate_limit_and_once_retry(
             res1 = await http.request(spec(config, "GET"))
             assert res1.trace_id == "body-trace-ok"
 
-            res2 = await http.request(spec(config, "GET"))
-            assert (
-                res2.data["id"] == "ok-after-once-retry"
-                and res2.trace_id == "once-retry-2"
-            )
-            assert step[0] == 3
-
-            with pytest.raises(V2Error) as once_exhausted:
+            with pytest.raises(V2Error) as legacy_error:
                 await http.request(spec(config, "GET"))
-            assert once_exhausted.value.business_code == 11281
-            assert once_exhausted.value.trace_id == "twice-fail-5"
-            assert step[0] == 5
+            assert legacy_error.value.business_code == 11252
+            assert legacy_error.value.trace_id == "legacy-no-retry"
+            assert step[0] == 2
             assert any(
-                "trace_id=twice-fail-5" in m and "business_code=11281" in m
+                "trace_id=legacy-no-retry" in m and "business_code=11252" in m
                 for m in warnings
             )
 
@@ -469,7 +458,7 @@ async def test_direct_upload_encodes_once_within_slot_and_pending_limit(
             return web.json_response({"ok": True})
         bodies.append(await request.read())
         if len(bodies) == 1:
-            return web.json_response({"message": "unauthorized"}, status=401)
+            return web.json_response({"err_code": 40011027}, status=401)
         return web.json_response({"file_info": "fixture-file", "ttl": 0})
 
     async with upstream(handler) as base:
