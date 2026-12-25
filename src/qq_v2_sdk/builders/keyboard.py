@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 from copy import deepcopy
 from dataclasses import KW_ONLY, dataclass, field
 from typing import Literal
@@ -51,6 +52,11 @@ def _validate_permission(permission: object) -> dict | None:
     return deepcopy(permission)
 
 
+def _has_visible_text(value: str) -> bool:
+    """Look for a letter, number, punctuation or symbol without stripping emoji joiners."""
+    return any(unicodedata.category(char)[0] in "LNPS" for char in value)
+
+
 def _validate_modal(modal: object) -> dict[str, str]:
     """Validate a confirmation dialog and detach it from the caller's dictionary."""
     if not isinstance(modal, dict) or modal.keys() - {
@@ -60,9 +66,9 @@ def _validate_modal(modal: object) -> dict[str, str]:
     }:
         raise _invalid("Invalid confirmation dialog fields.")
     prompt = modal.get("content")
-    if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 40:
+    if not isinstance(prompt, str) or len(prompt) > 40 or not _has_visible_text(prompt):
         raise _invalid(
-            "Confirmation content must be nonblank and at most 40 characters."
+            "Confirmation content must include visible text and be at most 40 characters."
         )
     if re.search(
         r"[a-z][a-z0-9+.-]*://|www\.|(?<![a-z0-9_])(?:mailto|tel|sms):\S",
@@ -147,12 +153,12 @@ class Button:
                 raise _invalid("Use group_id on callback buttons only.")
             if (
                 not isinstance(self.group_id, str)
-                or not self.group_id.strip()
                 or len(self.group_id) > 512
+                or not _has_visible_text(self.group_id)
                 or re.search(r"[\x00-\x1f\x7f-\x9f]", self.group_id)
             ):
                 raise _invalid(
-                    "Callback group_id must be nonblank, with at most 512 characters "
+                    "Callback group_id must include visible text, with at most 512 characters "
                     "and no control characters."
                 )
             result["group_id"] = self.group_id

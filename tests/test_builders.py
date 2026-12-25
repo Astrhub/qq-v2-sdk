@@ -104,6 +104,20 @@ def test_confirmation_rejects_blank_prompts_and_links(content):
         Button("Go", "go", type=1, modal={"content": content}).to_dict()
 
 
+def test_button_text_rejects_invisible_only_values_and_preserves_emoji():
+    for invisible in ("\u200b", "\x00", " \ufeff\u2060 ", "\ufe0f"):
+        with pytest.raises(ValidationError, match="Confirmation content"):
+            Button("Go", "go", type=1, modal={"content": invisible}).to_dict()
+        with pytest.raises(ValidationError, match="group_id"):
+            Button("Go", "go", type=1, group_id=invisible).to_dict()
+
+    emoji = "👩\u200d💻"
+    payload = Button(
+        "Go", "go", type=1, group_id=emoji, modal={"content": emoji}
+    ).to_dict()
+    assert payload["group_id"] == payload["action"]["modal"]["content"] == emoji
+
+
 def test_confirmation_accepts_inclusive_limits():
     modal = {
         "content": "确" * 40,
