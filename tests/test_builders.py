@@ -86,6 +86,23 @@ def test_callback_group_and_confirmation_payload():
     assert payload["action"]["modal"]["content"] == "Continue?"
 
 
+@pytest.mark.parametrize(
+    "content", ["   ", "\n", "联系 MailTo:help@example.org", "tel:123", "sms:123"]
+)
+def test_confirmation_rejects_blank_prompts_and_links(content):
+    with pytest.raises(ValidationError, match="Confirmation content"):
+        Button("Go", "go", type=1, modal={"content": content}).to_dict()
+
+
+def test_confirmation_accepts_inclusive_limits():
+    modal = {
+        "content": "确" * 40,
+        "confirm_text": "继续执行",
+        "cancel_text": "取消执行",
+    }
+    assert Button("Go", "go", type=1, modal=modal).to_dict()["action"]["modal"] == modal
+
+
 def test_invalid_button_options():
     for options in (
         {"group_id": "choice"},

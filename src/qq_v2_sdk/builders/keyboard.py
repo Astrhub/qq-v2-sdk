@@ -60,9 +60,15 @@ def _validate_modal(modal: object) -> dict[str, str]:
     }:
         raise _invalid("Invalid confirmation dialog fields.")
     prompt = modal.get("content")
-    if not isinstance(prompt, str) or not 1 <= len(prompt) <= 40:
-        raise _invalid("Confirmation content must be 1..40 characters.")
-    if re.search(r"[a-z][a-z0-9+.-]*://|www\.", prompt, re.IGNORECASE):
+    if not isinstance(prompt, str) or not prompt.strip() or len(prompt) > 40:
+        raise _invalid(
+            "Confirmation content must be nonblank and at most 40 characters."
+        )
+    if re.search(
+        r"[a-z][a-z0-9+.-]*://|www\.|(?<![a-z0-9_])(?:mailto|tel|sms):\S",
+        prompt,
+        re.IGNORECASE,
+    ):
         raise _invalid("Confirmation content cannot contain URLs.")
     for name in ("confirm_text", "cancel_text"):
         label = modal.get(name, "")
