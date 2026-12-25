@@ -16,6 +16,7 @@ from qq_v2_sdk import (
     TuwenCard,
     ValidationError,
     build_c2c_message_request,
+    build_c2c_stream_message_request,
     build_group_message_request,
 )
 
@@ -57,6 +58,32 @@ def test_chat_requests_reject_conflicting_sources_and_extensions():
         build_group_message_request("g", msg_id="m", event_id="e")
     with pytest.raises(ValidationError, match="conflicts"):
         build_c2c_message_request("u", extra_body={"MSG_SEQ": 0})
+
+
+def test_stream_requests_distinguish_initial_and_final_fragments():
+    first = build_c2c_stream_message_request("u", "start", 0, msg_id="m", msg_seq=1)
+    assert first == RequestSpec(
+        "production",
+        "POST",
+        "/v2/users/u/stream_messages",
+        json_body={
+            "input_mode": "append",
+            "input_state": 1,
+            "content_type": "text",
+            "index": 0,
+            "content_raw": "start",
+            "msg_id": "m",
+            "msg_seq": 1,
+        },
+    )
+    with pytest.raises(ValidationError, match="stream_msg_id"):
+        build_c2c_stream_message_request("u", "end", 1)
+    final = build_c2c_stream_message_request(
+        "u", "end", 1, stream_msg_id="s", input_state=10
+    )
+    assert isinstance(final.json_body, dict)
+    assert final.json_body["stream_msg_id"] == "s"
+    assert final.json_body["input_state"] == 10
 
 
 async def test_message_builders_use_scene_fields():

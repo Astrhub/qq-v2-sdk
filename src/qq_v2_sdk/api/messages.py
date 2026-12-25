@@ -264,6 +264,61 @@ def build_c2c_message_request(
     )
 
 
+def build_c2c_stream_message_request(
+    openid: str,
+    content_raw: str,
+    index: int,
+    *,
+    input_mode: str = "append",
+    input_state: int = 1,
+    content_type: str = "text",
+    msg_id: str | None = None,
+    event_id: str | None = None,
+    msg_seq: int | None = None,
+    stream_msg_id: str | None = None,
+    is_wakeup: bool | None = None,
+    extra_body: dict[str, object] | None = None,
+    environment: str = "production",
+) -> RequestSpec:
+    """Build a C2C stream fragment with an explicit index and continuation ID."""
+    if (
+        type(index) is not int
+        or index < 0
+        or type(input_state) is not int
+        or input_state not in (1, 10)
+    ):
+        raise ValidationError("invalid_stream", "Stream index or state is invalid.")
+    if (
+        input_mode not in ("append", "replace")
+        or content_type not in ("text", "markdown")
+        or not isinstance(content_raw, str)
+    ):
+        raise ValidationError(
+            "invalid_stream", "Native stream mode, format or content is invalid."
+        )
+    if index > 0 and stream_msg_id is None or index == 0 and stream_msg_id is not None:
+        raise ValidationError(
+            "invalid_stream", "Only continuation fragments carry a stream_msg_id."
+        )
+    if stream_msg_id is not None:
+        text_id(stream_msg_id)
+    body = fields(
+        input_mode=input_mode,
+        input_state=input_state,
+        index=index,
+        content_type=content_type,
+        content_raw=content_raw,
+        msg_id=msg_id,
+        event_id=event_id,
+        msg_seq=msg_seq,
+        stream_msg_id=stream_msg_id,
+        is_wakeup=is_wakeup,
+    )
+    return _message_request(
+        environment, f"/v2/users/{segment(openid)}/stream_messages", body, extra_body
+    )
+
+
 def validate_response(kind: str, result: object) -> None:
     """Treat malformed write receipts as unknown outcomes."""
     if kind == "create_dms":
@@ -562,49 +617,23 @@ class NativeMessageMixin(_NativeWrites):
 
         Start at index 0 without `stream_msg_id` and supply it on every continuation.
         """
-        if (
-            type(index) is not int
-            or index < 0
-            or type(input_state) is not int
-            or input_state not in (1, 10)
-        ):
-            raise ValidationError("invalid_stream", "Stream index or state is invalid.")
-        if (
-            input_mode not in ("append", "replace")
-            or content_type not in ("text", "markdown")
-            or not isinstance(content_raw, str)
-        ):
-            raise ValidationError(
-                "invalid_stream", "Native stream mode, format or content is invalid."
-            )
-        if (
-            index > 0
-            and stream_msg_id is None
-            or index == 0
-            and stream_msg_id is not None
-        ):
-            raise ValidationError(
-                "invalid_stream", "Only continuation fragments carry a stream_msg_id."
-            )
-        if stream_msg_id is not None:
-            text_id(stream_msg_id)
-        body = fields(
+        spec = build_c2c_stream_message_request(
+            openid=openid,
+            content_raw=content_raw,
+            index=index,
             input_mode=input_mode,
             input_state=input_state,
-            index=index,
             content_type=content_type,
-            content_raw=content_raw,
             msg_id=msg_id,
             event_id=event_id,
             msg_seq=msg_seq,
             stream_msg_id=stream_msg_id,
             is_wakeup=is_wakeup,
+            extra_body=extra_body,
+            environment=self.identity.robot.environment,
         )
-        body = merge_extra(body, extra_body, _MESSAGE_FIELDS)
-        return await self._native_send(
-            f"/v2/users/{segment(openid)}/stream_messages",
-            body,
-            operation_id=operation_id,
+        return await self._execute_write(
+            spec, kind="message", operation_id=operation_id
         )
 
     async def post_message(
