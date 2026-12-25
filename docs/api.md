@@ -124,7 +124,7 @@ Pass a `KeyboardBuilder` directly to a send method to validate the keyboard for 
 
 #### Confirmation
 
-Supply 1 to 40 characters of nonblank text in `modal.content`. Keep URLs out of the prompt. The SDK checks for `://`, `www.`, and `mailto:`, `tel:` or `sms:` links. Both `confirm_text` and `cancel_text` allow up to four characters. Omit them or pass empty strings for the default labels.
+Supply 1 to 40 characters in `modal.content`, including at least one letter, number, punctuation mark or symbol. Keep URLs out of the prompt. The SDK checks for `://`, `www.`, and `mailto:`, `tel:` or `sms:` links. Both `confirm_text` and `cancel_text` allow up to four characters. Omit them or pass empty strings for the default labels.
 
 ```python
 from qq_v2_sdk import Button, KeyboardBuilder
@@ -142,7 +142,7 @@ confirm = KeyboardBuilder().row(
 
 #### Mutually exclusive callbacks
 
-Assign the same `group_id` to callback buttons (`type=1`). Selecting one disables the others in that group. The SDK accepts 1 to 512 characters and rejects whitespace-only IDs and control characters.
+Assign the same `group_id` to callback buttons (`type=1`). Selecting one disables the others in that group. The SDK accepts 1 to 512 characters and requires visible text without control characters. Prompts and group IDs made up entirely of whitespace or formatting characters are rejected. Joiners in emoji sequences are preserved.
 
 ```python
 from qq_v2_sdk import Button, KeyboardBuilder

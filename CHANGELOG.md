@@ -6,7 +6,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ### Added
 
-- `Button` supports confirmation dialogs, mutually exclusive callback groups and the C2C image picker. The builder rejects blank prompts and common links. Group IDs must contain 1 to 512 characters, with no control characters or whitespace-only values. Omitting the new options preserves the existing payload.
+- `Button` supports confirmation dialogs, mutually exclusive callback groups and the C2C image picker. The builder rejects prompts with no visible text and common links. Group IDs must contain 1 to 512 characters, with no control characters or invisible-only values. Omitting the new options preserves the existing payload.
 
 ## 1.0.1 - 2026-12-23
 

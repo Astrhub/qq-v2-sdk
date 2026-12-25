@@ -146,7 +146,7 @@ await api.post_group_message(
 
 #### 二次确认
 
-`modal.content` 需要 1 至 40 个字符，不能全为空白，也不能包含网址。SDK 会检查带 `://` 或 `www.` 的文本，以及 `mailto:`、`tel:` 和 `sms:` 链接。`confirm_text` 和 `cancel_text` 各最多 4 个字符，省略或留空可使用默认文案。
+`modal.content` 需要 1 至 40 个字符，至少包含一个字母、汉字、数字、标点或符号，不能包含网址。SDK 会检查带 `://` 或 `www.` 的文本，以及 `mailto:`、`tel:` 和 `sms:` 链接。`confirm_text` 和 `cancel_text` 各最多 4 个字符，省略或留空可使用默认文案。
 
 ```python
 from qq_v2_sdk import Button, KeyboardBuilder
@@ -160,7 +160,7 @@ confirm = KeyboardBuilder().row(
 
 #### 回调互斥分组
 
-为同组回调按钮（`type=1`）设置相同的 `group_id`。点击一个按钮后，同组的其他按钮会变灰。SDK 限制分组标识为 1 至 512 个字符，不能全为空白或含控制字符。
+为同组回调按钮（`type=1`）设置相同的 `group_id`。点击一个按钮后，同组的其他按钮会变灰。SDK 限制分组标识为 1 至 512 个字符，至少需要一个可见字符，不能包含控制字符。只含空白、零宽空格或格式字符的提示和标识会被拒绝，组合表情中的连接符会保留。
 
 ```python
 from qq_v2_sdk import Button, KeyboardBuilder
