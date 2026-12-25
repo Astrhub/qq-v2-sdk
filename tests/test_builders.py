@@ -128,6 +128,16 @@ def test_channel_and_dm_requests_keep_distinct_image_formats():
     )
 
 
+def test_channel_multipart_rejects_non_json_fields():
+    for value in (float("nan"), b"binary", memoryview(b"data")):
+        with pytest.raises(ValidationError) as exc:
+            build_channel_message_request(
+                "c", file_image=b"img", message_reference={"future": value}
+            )
+        assert exc.value.code == "invalid_request"
+        assert exc.value.phase == "not_sent"
+
+
 async def test_message_builders_use_scene_fields():
     received = []
 

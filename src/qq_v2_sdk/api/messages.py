@@ -38,14 +38,15 @@ _BUILDERS = {
 }
 
 
-def _message_fields(scene: str, **values: Any) -> dict:
+def _message_fields(scene: str, *, multipart: bool = False, **values: Any) -> dict:
     body = {}
     for key, value in values.items():
         if value is None:
             continue
         builder = _BUILDERS.get(key)
         if builder is None or isinstance(value, dict):
-            body[key] = copy.deepcopy(value)
+            # Multipart fields are serialized immediately, before any await.
+            body[key] = value if multipart else copy.deepcopy(value)
             continue
         if not isinstance(value, builder):
             raise ValidationError("invalid_message", f"Unexpected builder for {key}.")
@@ -174,7 +175,9 @@ def _message_request(
     *,
     file_image: bytes | FilePart | None = None,
 ) -> RequestSpec:
-    if extra_body is not None:
+    if file_image is not None:
+        merge_extra(body, extra_body, _MESSAGE_FIELDS)
+    elif extra_body is not None:
         extensions = merge_extra({}, extra_body, _MESSAGE_FIELDS)
         # Snapshot the JSON representation without relying on Python copy hooks.
         try:
@@ -190,10 +193,18 @@ def _message_request(
         raise ValidationError(
             "invalid_media_input", "file_image requires bytes or a FilePart."
         )
-    form: dict[str, str | bytes | FilePart] = {
-        k: v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
-        for k, v in body.items()
-    }
+    try:
+        form: dict[str, str | bytes | FilePart] = {
+            k: v
+            if isinstance(v, str)
+            else json.dumps(v, ensure_ascii=False, allow_nan=False)
+            for k, v in body.items()
+        }
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        raise ValidationError(
+            "invalid_request",
+            "Multipart message fields must contain finite JSON values.",
+        ) from None
     form["file_image"] = file_image
     return RequestSpec(environment, "POST", path, multipart=form)
 
@@ -364,6 +375,7 @@ def build_channel_message_request(
         raise ValidationError("invalid_message", "Use Markdown on its own.")
     body = _message_fields(
         "channel",
+        multipart=file_image is not None,
         content=content,
         embed=embed,
         ark=ark,
