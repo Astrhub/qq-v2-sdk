@@ -121,7 +121,7 @@ async with await api.begin_upload("group", group_openid, file) as upload:
 
 ## 消息构造器
 
-所有消息构造器既可以直接传给消息发送方法的对应字段，也可以调用 `.to_dict()` 生成普通字典；原有字典输入继续有效。参数不合法时会抛出 `ValidationError("invalid_message", ...)`。
+可以将消息构造器直接传给发送方法的对应参数，也可以调用 `.to_dict()` 生成普通字典。构造器校验失败时会抛出 `ValidationError("invalid_message", ...)`。
 
 - `Markdown(content=None, *, template_id=None, custom_template_id=None, params=None, force_verify_image_resource=None)`：群聊和单聊发送时必须设置 `msg_type=2`。QQ 已废弃这两种场景下的模板，建议优先使用原生 Markdown。`content` 不能与 `template_id`、`custom_template_id` 或 `params` 同时使用；模板模式下必须在 `template_id` 和 `custom_template_id` 中二选一，且只有模板模式接受 `params`（将参数名映射到非空字符串序列）。
 - `TuwenCard(title, description, url, pic_url)`：构造 `msg_type=8` 图文卡片，并复用 `official_tuwen_card()` 完成校验。
@@ -142,31 +142,47 @@ await api.post_group_message(
 
 ### 二次确认、互斥分组与选图
 
-- `modal` 在点击后显示确认弹窗。`content` 需要 1 至 40 个字符，不能包含网址。`confirm_text` 和 `cancel_text` 各最多 4 个字符，省略或留空可使用默认文案。
-- 回调按钮（`type=1`）可设置非空的 `group_id`。点击一个按钮后，同组的其他按钮会变灰。
-- 仅单聊指令按钮（`type=2`）支持 `anchor=1`。它会在支持此功能的手机 QQ 上打开选图器，不能与 `enter=True` 同用。
+直接传入 `KeyboardBuilder` 时，发送方法会按会话类型检查键盘。调用 `.to_dict()` 只校验构造器自身的字段。传入原生字典时，SDK 保留原始字段，调用方需要自行检查会话限制。
+
+#### 二次确认
+
+`modal.content` 需要 1 至 40 个字符，不能全为空白，也不能包含网址。SDK 会检查带 `://` 或 `www.` 的文本，以及 `mailto:`、`tel:` 和 `sms:` 链接。`confirm_text` 和 `cancel_text` 各最多 4 个字符，省略或留空可使用默认文案。
+
+```python
+from qq_v2_sdk import Button, KeyboardBuilder
+
+confirm = KeyboardBuilder().row(
+    Button(
+        "删除", "delete", type=1, id="delete", modal={"content": "确认删除这条记录？"}
+    )
+)
+```
+
+#### 回调互斥分组
+
+为同组回调按钮（`type=1`）设置相同的 `group_id`。点击一个按钮后，同组的其他按钮会变灰。SDK 限制分组标识为 1 至 512 个字符，不能全为空白或含控制字符。
+
+```python
+from qq_v2_sdk import Button, KeyboardBuilder
+
+choices = KeyboardBuilder().row(
+    Button("接受", "accept", type=1, id="accept", group_id="invite"),
+    Button("拒绝", "decline", type=1, id="decline", group_id="invite"),
+)
+```
+
+#### 单聊选图
+
+在单聊指令按钮（`type=2`）上设置 `anchor=1`，点击后会在支持此功能的手机 QQ 上打开选图器。SDK 不会读取或上传图片。[QQ 按钮文档](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/trans/msg-btn.html)说明设置 `anchor` 后客户端会忽略 `enter`。为避免误以为指令会自动发送，SDK 拒绝同时设置 `anchor=1` 和 `enter=True`。
 
 ```python
 from qq_v2_sdk import Button, KeyboardBuilder, Markdown
 
-keys = (
-    KeyboardBuilder()
-    .row(
-        Button(
-            "接受",
-            "accept",
-            type=1,
-            id="accept",
-            group_id="invite",
-            modal={"content": "确认接受邀请？", "confirm_text": "接受"},
-        ),
-        Button("拒绝", "decline", type=1, id="decline", group_id="invite"),
-    )
-    .row(Button("选择图片", "/photo", type=2, id="photo", anchor=1))
+picker = KeyboardBuilder().row(
+    Button("选择图片", "/photo", type=2, id="photo", anchor=1)
 )
-
 await api.post_c2c_message(
-    openid, msg_type=2, markdown=Markdown("请选择操作"), keyboard=keys
+    openid, msg_type=2, markdown=Markdown("请选择图片"), keyboard=picker
 )
 ```
 

@@ -99,7 +99,7 @@ async with await api.begin_upload("group", group_openid, file) as upload:
 
 ## Message builders
 
-Pass any builder directly to the corresponding message parameter or call `.to_dict()` to obtain a plain dictionary; raw dictionary payloads remain supported. Invalid inputs raise `ValidationError("invalid_message", ...)`.
+Pass a builder directly to the corresponding message parameter or call `.to_dict()` to obtain a plain dictionary. Invalid builder options raise `ValidationError("invalid_message", ...)`.
 
 - `Markdown(content=None, *, template_id=None, custom_template_id=None, params=None, force_verify_image_resource=None)`: Requires `msg_type=2` in group and C2C messages. Prefer native Markdown there because QQ has deprecated templates for those scenes. Do not combine `content` with `template_id`, `custom_template_id`, or `params`. In template mode, specify exactly one of `template_id` and `custom_template_id`; only templates accept `params`, which maps each key to a non-empty sequence of strings.
 - `TuwenCard(title, description, url, pic_url)`: Builds a `msg_type=8` image-text card validated by `official_tuwen_card()`.
@@ -120,31 +120,49 @@ await api.post_group_message(
 
 ### Confirmation, callback groups and image selection
 
-- `modal` asks for confirmation after a click. Supply 1 to 40 characters of `content` without URLs. Both `confirm_text` and `cancel_text` allow up to four characters. Omit them or pass empty strings for the default labels.
-- Assign the same nonempty `group_id` to callback buttons (`type=1`). Selecting one disables the others in that group.
-- Use `anchor=1` on a C2C command button (`type=2`) to open the image picker in supported mobile QQ clients. Do not combine it with `enter=True`.
+Pass a `KeyboardBuilder` directly to a send method to validate the keyboard for the target chat. Calling `.to_dict()` checks the builder’s own fields only. Raw dictionaries pass through unchanged, so callers must check chat restrictions themselves.
+
+#### Confirmation
+
+Supply 1 to 40 characters of nonblank text in `modal.content`. Keep URLs out of the prompt. The SDK checks for `://`, `www.`, and `mailto:`, `tel:` or `sms:` links. Both `confirm_text` and `cancel_text` allow up to four characters. Omit them or pass empty strings for the default labels.
+
+```python
+from qq_v2_sdk import Button, KeyboardBuilder
+
+confirm = KeyboardBuilder().row(
+    Button(
+        "Delete",
+        "delete",
+        type=1,
+        id="delete",
+        modal={"content": "Delete this record?"},
+    )
+)
+```
+
+#### Mutually exclusive callbacks
+
+Assign the same `group_id` to callback buttons (`type=1`). Selecting one disables the others in that group. The SDK accepts 1 to 512 characters and rejects whitespace-only IDs and control characters.
+
+```python
+from qq_v2_sdk import Button, KeyboardBuilder
+
+choices = KeyboardBuilder().row(
+    Button("Accept", "accept", type=1, id="accept", group_id="invite"),
+    Button("Decline", "decline", type=1, id="decline", group_id="invite"),
+)
+```
+
+#### C2C image selection
+
+Use `anchor=1` on a C2C command button (`type=2`) to open the image picker in supported mobile QQ clients. The SDK does not read or upload images. The [QQ button reference](https://bot.q.qq.com/wiki/develop/api-v2/server-inter/message/trans/msg-btn.html) says the client ignores `enter` when `anchor` is set. The SDK rejects `anchor=1` with `enter=True` to make this conflict explicit.
 
 ```python
 from qq_v2_sdk import Button, KeyboardBuilder, Markdown
 
-keys = (
-    KeyboardBuilder()
-    .row(
-        Button(
-            "Accept",
-            "accept",
-            type=1,
-            id="accept",
-            group_id="invite",
-            modal={"content": "Accept this invitation?", "confirm_text": "Yes"},
-        ),
-        Button("Decline", "decline", type=1, id="decline", group_id="invite"),
-    )
-    .row(Button("Photo", "/photo", type=2, id="photo", anchor=1))
-)
-
+picker = KeyboardBuilder().row(Button("Photo", "/photo", type=2, id="photo", anchor=1))
 await api.post_c2c_message(
-    openid, msg_type=2, markdown=Markdown("Choose an action"), keyboard=keys
+    openid, msg_type=2, markdown=Markdown("Choose a photo"), keyboard=picker
 )
 ```
 

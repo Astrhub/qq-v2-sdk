@@ -9,7 +9,7 @@
 - **Layered architecture**: Offers a high-level `Client` for bot applications alongside direct access to `QQAPI` and `HTTPTransport` for framework adapters.
 - **Typed events and non-blocking listeners**: Decodes immutable event models via `event_mode="typed"` or `parse_event()`, exposes `on_raw_event` and `on_unknown_event` hooks, and supports independent `client.listen()` and `client.wait_for()` subscriptions ([listeners.py](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/listeners.py)).
 - **Replies, builders, and rich media**: Supports passive replies with automatic `msg_seq` tracking, streamed C2C replies (`reply_stream()`), typed message builders (`Markdown`, `TuwenCard`, `Embed`, `Ark`, `Button`, `KeyboardBuilder`), and two-step media sends from URLs, byte buffers, or local files with bounded chunk uploads and optional receipt caching.
-- **Interactive buttons** let users confirm an action (`modal`), choose one callback from a group (`group_id`), or open the mobile QQ image picker in a C2C chat (`anchor=1`).
+- **[Interactive buttons](https://github.com/Astrhub/qq-v2-sdk/blob/main/docs/api.md#confirmation-callback-groups-and-image-selection)** let users confirm an action (`modal`), choose one callback from a group (`group_id`), or open the mobile QQ image picker in a C2C chat (`anchor=1`).
 - **Static typing, structured errors, and tuning**: Ships inline type annotations (`py.typed`), `V2Error` subclasses with write-phase tracking, and an immutable `TransportConfig` for connection pools, concurrency limits, timeouts, and HTTP(S) proxies.
 
 ## Installation
