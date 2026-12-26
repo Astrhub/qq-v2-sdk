@@ -4,6 +4,8 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 ## Unreleased
 
+## 1.1.0 - 2026-12-26
+
 ### Added
 
 - Build group, C2C, C2C stream, channel and guild direct message requests as `RequestSpec` objects without a client or network access.

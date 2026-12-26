@@ -95,7 +95,7 @@ from .types import CallOptions, ProfileResult, SuggestPrompt
 try:
     __version__ = version("qq-v2-sdk")
 except PackageNotFoundError:
-    __version__ = "1.0.1"
+    __version__ = "1.1.0"
 
 __all__ = (
     "CONNECTION_EVENTS",
