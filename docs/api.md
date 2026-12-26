@@ -283,6 +283,10 @@ In `HTTP_TARGETS`, each `Endpoint.source` stores the official QQ documentation o
 - `GatewayGroup` manages a set of WebSocket shards. `IdentifyBudget` enforces QQ's `IDENTIFY` rate limit across shards, and `ShardIngress` tracks the last accepted dispatch sequence per shard.
 - `Webhook.handle(request)` verifies Ed25519 signatures against the raw request body, dispatches the event, and returns `(body, status)`. Pass the original `aiohttp.web.BaseRequest` (including `web.Request`) or a `StreamingRequest` without reading or modifying the body first.
 
+### Runtime diagnostics
+
+`client.diagnostics()` returns a frozen, synchronous snapshot containing the client lifecycle, `HTTPTransport` counters and state, and the `GatewayGroup` state with one snapshot per shard. `HTTPTransport.diagnostics()`, `Gateway.diagnostics()`, and `GatewayGroup.diagnostics()` are also synchronous and never make network calls. Snapshots expose only bounded counters, state flags, shard assignments, session-ID presence, heartbeat ACK age, and sanitized error metadata; they omit secrets, tokens, OpenIDs, messages, request bodies, and upload content.
+
 ### Transport configuration
 
 `Client`, `HTTPTransport`, and `Webhook` accept an immutable `TransportConfig` via `transport_config` and validate all fields on construction. A `Client` passes its configuration to both the `HTTPTransport` and `Webhook` instances it creates. Outbound HTTP pools and inbound Webhook concurrency are bounded independently.

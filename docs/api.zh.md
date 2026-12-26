@@ -341,6 +341,10 @@ print(result.data, result.status, result.trace_id)
 - `GatewayGroup` 管理一组 WebSocket 分片。`IdentifyBudget` 协调跨分片的 `IDENTIFY` 建连频控，`ShardIngress` 记录各分片最近一次确认处理的事件序号。
 - `Webhook.handle(request)` 对原始请求体做 Ed25519 验签，分发事件后返回 `(body, status)`。可以直接传入 `aiohttp.web.BaseRequest`（包括 `web.Request`）或 `StreamingRequest`，不要预先读取或修改请求体。
 
+### 运行诊断
+
+`client.diagnostics()` 返回冻结的同步快照，包含客户端生命周期、`HTTPTransport` 的计数与状态、`GatewayGroup` 的状态以及每个分片的快照。`HTTPTransport.diagnostics()`、`Gateway.diagnostics()` 和 `GatewayGroup.diagnostics()` 同样同步执行，绝不会发起网络请求。快照只保留有界计数、状态标志、分片分配、会话 ID 是否存在、心跳 ACK 年龄和脱敏错误元数据，不包含 secret、Token、OpenID、消息原文、请求正文或上传内容。
+
 ### 传输配置
 
 `Client`、`HTTPTransport` 和 `Webhook` 均可通过 `transport_config` 参数接收不可变的 `TransportConfig`，并在构造配置时立即校验全部字段。`Client` 会把同一份配置传给它创建的 `HTTPTransport` 和 `Webhook`。出站 HTTP 连接池与入站 Webhook 并发上限彼此独立。

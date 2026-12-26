@@ -15,6 +15,7 @@ from ._listeners import _Listeners
 from ._webhook_server import _WebhookServer
 from .api import QQAPI
 from .catalog import EVENT_NAMES
+from .diagnostics import ClientDiagnostics
 from .errors import V2Error
 from .events import Subscription, _is_async_callback, _UnsafeEventPayload
 from .intents import Intents
@@ -139,6 +140,16 @@ class Client:
     def api(self) -> QQAPI:
         """Call QQ endpoints through the shared HTTP connection pool."""
         return self._api
+
+    def diagnostics(self) -> ClientDiagnostics:
+        """Return a synchronous snapshot without contacting QQ."""
+        return ClientDiagnostics(
+            closed=self._closed,
+            ready=self._ready,
+            setup_in_progress=self._setup_owner is not None,
+            http=self._http.diagnostics(),
+            gateway=self._gateway.diagnostics(),
+        )
 
     def event(self, handler: _EventHandler) -> _EventHandler:
         """Register an async handler for a QQ dispatch.

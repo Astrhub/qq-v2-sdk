@@ -10,6 +10,7 @@
 - `Button` 支持二次确认弹窗、回调按钮互斥分组和单聊指令选图。弹窗提示和分组标识都需要可见内容。构造器会拒绝含常见链接的提示，以及超长或含控制字符的分组标识。不同客户端对分组的支持有差异，请在回调处理端保证互斥。
 - 单聊消息和流式回复支持通过 `suggest_prompt` 提供建议。`message_type=104` 的消息通过只读属性 `message.nudge` 提供戳一戳数据。
 - 支持回复 `GROUP_BOT_RECV_SCOPE_CHANGE` 通知。该事件替代了 `GROUP_MSG_RECEIVE` 和 `GROUP_MSG_REJECT`，SDK 仍能识别这两个旧事件。
+- 新增 `Client`、HTTP 传输和 WebSocket 分片组的同步冻结诊断快照；快照不暴露敏感数据，也不会访问网络。
 
 ### 修复
 

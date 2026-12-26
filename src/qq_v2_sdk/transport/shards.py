@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager
 
 import aiohttp
 
+from ..diagnostics import GatewayGroupDiagnostics, snapshot_failure
 from ..errors import V2Error
 from ..ports import EventReceiver
 from ..protocol import RawEnvelope, RequestSpec, openapi_base
@@ -297,6 +298,26 @@ class GatewayGroup:
         """Return the code of the reported failure, if any."""
         failure = self.last_failure
         return failure["code"] if failure else None
+
+    def diagnostics(self) -> GatewayGroupDiagnostics:
+        """Return a synchronous snapshot without contacting QQ."""
+        shards = tuple(gateway.diagnostics() for gateway in self.gateways)
+        ages = tuple(
+            shard.heartbeat_ack_age
+            for shard in shards
+            if shard.heartbeat_ack_age is not None
+        )
+        return GatewayGroupDiagnostics(
+            state=self.state,
+            online=self.online,
+            connected=sum(gateway.connected for gateway in self.gateways),
+            shard=shards[0].shard if len(shards) == 1 else None,
+            session_id_present=any(shard.session_id_present for shard in shards),
+            attempts=sum(shard.attempts for shard in shards),
+            heartbeat_ack_age=max(ages) if ages else None,
+            shards=shards,
+            last_failure=snapshot_failure(self.last_failure),
+        )
 
     def status(self) -> dict:
         """Summarize discovery, connection counts and per-shard failures."""
