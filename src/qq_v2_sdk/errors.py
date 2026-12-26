@@ -111,6 +111,10 @@ class PassiveReplyError(APIError):
     """Report a rejected passive reply."""
 
 
+class WakeupError(APIError):
+    """Report a rejected QQ wakeup message."""
+
+
 class ServerError(APIError):
     """Report a QQ server failure."""
 

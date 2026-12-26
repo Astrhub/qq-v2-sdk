@@ -34,6 +34,7 @@ from .errors import (
     ServerError,
     V2Error,
     ValidationError,
+    WakeupError,
     not_ready,
     unsupported,
 )
@@ -160,6 +161,7 @@ __all__ = (
     "User",
     "V2Error",
     "ValidationError",
+    "WakeupError",
     "Webhook",
     "__version__",
     "avatar_url",

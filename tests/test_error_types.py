@@ -17,6 +17,7 @@ from qq_v2_sdk import (
     ServerError,
     V2Error,
     ValidationError,
+    WakeupError,
     decode_response,
 )
 
@@ -42,6 +43,8 @@ def _decode_error(status, code, path="/v2/groups/g/messages"):
         (200, 999999, "/v2/groups/g/messages", APIError),
         (200, 40034128, "/v2/groups/g/messages", PassiveReplyError),
         (200, 40034005, "/v2/groups/g/messages", PassiveReplyError),
+        (200, 40034024, "/v2/groups/g/messages", PassiveReplyError),
+        (200, 40034105, "/v2/groups/g/messages", ForbiddenError),
         (400, 40034128, "/v2/groups/g/messages", PassiveReplyError),
         (200, 50002, "/v2/users/u/stream_messages", RateLimitError),
         (200, 50002, "/v2/users/u/messages", APIError),
@@ -51,11 +54,47 @@ def test_decode_response_error_categories(status, code, path, expected):
     error = _decode_error(status, code, path)
     assert type(error) is expected
     assert error.business_code == code and error.http_status == status
+    if code is not None:
+        assert error.phase == "rejected"
     assert isinstance(error, V2Error)
     if code == 40034005:
         assert error.code == "qq_api_error" and error.status == 502
     if code == 40034128:
         assert error.code == "passive_quota_exhausted" and error.status == 429
+
+
+@pytest.mark.parametrize(
+    "business_code,error_code,message",
+    [
+        (
+            40034122,
+            "wakeup_quota_exhausted",
+            "QQ rejected the wakeup message because its quota is exhausted.",
+        ),
+        (40034123, "wakeup_unsupported", "QQ does not support wakeup messages."),
+    ],
+)
+def test_decode_response_wakeup_errors_are_stable(business_code, error_code, message):
+    with pytest.raises(WakeupError) as exc:
+        decode_response(
+            200,
+            json.dumps(
+                {"err_code": business_code, "message": "never-echo-this-body"}
+            ).encode(),
+            {},
+            path="/v2/groups/g/messages",
+        )
+
+    error = exc.value
+    assert type(error) is WakeupError
+    assert (error.code, error.business_code, error.phase, error.http_status) == (
+        error_code,
+        business_code,
+        "rejected",
+        200,
+    )
+    assert str(error) == message
+    assert "never-echo-this-body" not in str(error.as_dict())
 
 
 @pytest.mark.parametrize(
