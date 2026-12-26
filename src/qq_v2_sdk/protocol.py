@@ -17,6 +17,7 @@ from .errors import (
     ServerError,
     V2Error,
     ValidationError,
+    WakeupError,
 )
 from .identifiers import text_id
 
@@ -258,6 +259,7 @@ PASSIVE_REPLY_CODES = {
     40034027,
     40034128,
 }
+WAKEUP_CODES = {40034122, 40034123}
 AUTH_CODES = {11241, 11243, 11251, 11261, 11275}
 PERMISSION_CODES = {
     11253,
@@ -297,6 +299,8 @@ def _error_class(
     """Pick the exception type for an HTTP or QQ business rejection."""
     if code in PASSIVE_REPLY_CODES:
         return PassiveReplyError
+    if code in WAKEUP_CODES:
+        return WakeupError
     if code == ACCESS_TOKEN_INVALID:
         return AuthError
     if code is not None and SERVER_ERROR_CODE_MIN <= code < SERVER_ERROR_CODE_MAX:
@@ -386,7 +390,17 @@ def decode_response(
         error_class = _error_class(
             status, code, path, is_stream=is_stream, legacy_rate=legacy_rate
         )
-        if code == 40034128:
+        if code == 40034122:
+            error_code, message = (
+                "wakeup_quota_exhausted",
+                "QQ rejected the wakeup message because its quota is exhausted.",
+            )
+        elif code == 40034123:
+            error_code, message = (
+                "wakeup_unsupported",
+                "QQ does not support wakeup messages.",
+            )
+        elif code == 40034128:
             error_code, message = (
                 "passive_quota_exhausted",
                 "QQ rejected the passive reply time or count.",

@@ -18,6 +18,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 - `Button` now sends the original label as `visited_label` by default to prevent blank buttons after a click. Explicit labels and raw dictionaries are preserved.
 - Keep the five retired channel schedule methods, but raise `V2Error(code="unsupported", status=501)` locally instead of sending a request.
 - For OpenAPI requests, refresh the Access Token and retry once only on business code `40011027`. Retry business codes `50000000`–`59999999` only for reads. HTTP 429 responses without a business code and legacy one-time retry codes no longer trigger retries.
+- Classify QQ business codes `40034122` and `40034123` as public `WakeupError` exceptions with stable error codes `wakeup_quota_exhausted` and `wakeup_unsupported`.
 
 ## 1.0.1 - 2026-12-23
 

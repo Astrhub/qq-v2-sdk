@@ -215,7 +215,8 @@ Use `Intents.from_raw(mask)` to build a subscription from an explicit integer in
 
 ## Errors
 
-`V2Error` and its subclasses are exported from `qq_v2_sdk`: `APIError`, `AuthError`, `ForbiddenError`, `NotFoundError`, `BadRequestError`, `RateLimitError`, `PassiveReplyError`, `ServerError`, `NetworkError`, and `ValidationError`. Existing handlers catching `V2Error` continue to catch every subclass, and Access Token error subclasses preserve legacy `code` and `status` values. See [Concepts](concepts.md) for the full category table.
+`V2Error` and its subclasses are exported from `qq_v2_sdk`: `APIError`, `AuthError`, `ForbiddenError`, `NotFoundError`, `BadRequestError`, `RateLimitError`, `PassiveReplyError`, `WakeupError`, `ServerError`, `NetworkError`, and `ValidationError`. Existing handlers catching `V2Error` continue to catch every subclass, and Access Token error subclasses preserve legacy `code` and `status` values. See [Concepts](concepts.md) for the full category table.
+QQ business codes `40034122` and `40034123` raise `WakeupError` with stable codes `wakeup_quota_exhausted` and `wakeup_unsupported`; the original response body is not included in the error message.
 
 The read-only `retry_after_seconds` property converts `Retry-After` delays or HTTP dates into nonnegative seconds (or `None` when absent or unparseable), while `retry_after` preserves the raw header string.
 

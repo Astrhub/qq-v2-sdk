@@ -255,7 +255,8 @@ SDK 自行获取 Access Token 时采用不同的重试规则。如果 HTTP 429 �
 
 ## 异常
 
-`V2Error` 及其全部子类均从 `qq_v2_sdk` 导出：`APIError`、`AuthError`、`ForbiddenError`、`NotFoundError`、`BadRequestError`、`RateLimitError`、`PassiveReplyError`、`ServerError`、`NetworkError` 和 `ValidationError`。原有捕获 `V2Error` 的代码会自动覆盖所有子类，且 Access Token 错误子类保持原有的 `code` 和 `status` 字段。完整分类表见[核心概念](concepts.md)。
+`V2Error` 及其全部子类均从 `qq_v2_sdk` 导出：`APIError`、`AuthError`、`ForbiddenError`、`NotFoundError`、`BadRequestError`、`RateLimitError`、`PassiveReplyError`、`WakeupError`、`ServerError`、`NetworkError` 和 `ValidationError`。原有捕获 `V2Error` 的代码会自动覆盖所有子类，且 Access Token 错误子类保持原有的 `code` 和 `status` 字段。完整分类表见[核心概念](concepts.md)。
+业务码 `40034122` 和 `40034123` 会抛出 `WakeupError`，错误码分别为 `wakeup_quota_exhausted` 和 `wakeup_unsupported`；错误信息不包含 QQ 原始响应正文。
 
 只读属性 `retry_after_seconds` 会把 `Retry-After` 响应头中的秒数或 HTTP 日期解析为非负秒数（缺失或无法解析时返回 `None`），`retry_after` 保留原始响应头字符串。
 
