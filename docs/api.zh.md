@@ -91,7 +91,7 @@ reply = await message.reply(file=MediaInput.from_bytes(data, name="photo.png"))
 
 这两个发送方法都返回 `SentMessage`，该类可从 `qq_v2_sdk`、`qq_v2_sdk.models`、`qq_v2_sdk.models.sent` 或 `qq_v2_sdk.responses` 导入。`SentMessage.upload` 保存上传回执（`MediaUpload`），`SentMessage.raw` 保存消息发送回执。如果第二步发送消息失败，请检查 `V2Error.upload` 和 `phase`，不要重放结果未知的写请求。底层 `post_*` 方法仍返回原始字典，对应类型标注见 `qq_v2_sdk.responses` 中的 `MessageResponse` 和 `FileResponse`。
 
-如果上传回执在等待回复序号、HTTP 并发名额或 Access Token 期间过期，发送会失败并抛出 `code="media_expired"`（首次尝试前 `phase` 为 `not_sent`，收到 HTTP 401 后为 `rejected`）。SDK 会把上传回执保留在异常上，不会自动重新上传，也不会复用已预留的序号。
+如果上传回执在等待回复序号、HTTP 并发名额或 Access Token 期间过期，发送会失败并抛出 `code="media_expired"`（首次尝试前 `phase` 为 `not_sent`，如果 QQ 已经以业务码 `40011027` 拒绝首次请求，则为 `rejected`）。SDK 会把上传回执保留在异常上，不会自动重新上传，也不会复用已预留的序号。
 
 ### 复用已上传的媒体
 
@@ -220,7 +220,12 @@ async def on_interaction_create(event: Interaction) -> None:
 
 五个频道日程方法仍保留以兼容导入，但 QQ 已下线这些接口，调用时会在本地抛出 `V2Error(code="unsupported", status=501)`。`GROUP_MSG_RECEIVE` 和 `GROUP_MSG_REJECT` 仍会识别历史载荷，并标记为由 `GROUP_BOT_RECV_SCOPE_CHANGE` 替代；三个事件都使用 `GROUP_AND_C2C_EVENT`。
 
-`HTTPTransport` 只有在响应明确包含业务错误码 `40011027` 时才会刷新一次 Access Token。业务错误码 `50000000` 至 `59999999` 只对读取请求按现有退避和重试上限重试。现有网络连接失败和无业务码 HTTP 5xx 仍保留读取请求的安全重试，写请求不会重试。其他普通业务错误、旧版一次性重试错误码、被动回复错误和业务限流错误不会自动重试，结果未知的写请求也不会自动重放。
+对于业务请求，SDK 优先根据业务码判断是否重试，不会仅因 HTTP 429 而重试。限流码、被动回复错误和旧版一次性重试码也不会触发重试。
+
+- 只有收到业务码 `40011027` 时，SDK 才会刷新 Access Token 并重试一次原请求，写请求也不例外。SDK 不会自动重放结果未知的写请求。
+- 对于 `GET` 和 `HEAD` 请求，只要业务码在 `50000000` 至 `59999999` 之间，即使收到 HTTP 429，`HTTPTransport` 也会按退避策略和次数上限重试。连接失败或收到不含业务码的 HTTP 500、502、503、504 响应时，同样适用这一规则。
+
+SDK 自行获取 Access Token 时采用不同的重试规则。如果 HTTP 429 响应不含业务码，或 QQ 返回业务码 `100001`，SDK 可以按退避策略和次数上限重试。
 
 ## 事件订阅
 
@@ -304,7 +309,7 @@ assert spec.json_body == {"msg_type": 0, "content": "OK", "msg_id": "m1", "msg_s
 
 对于尚未封装成类型化方法的 QQ OpenAPI 接口，可调用 `QQAPI.request(method, path, *, params=None, json_body=None, multipart=None, operation_id=None)`，传入大写 HTTP 方法和以 `/` 开头的相对路径。该入口复用与类型化方法相同的鉴权、并发限制、超时与写入语义，并返回包含 `data`、`status` 和 `trace_id` 的 `HTTPResult`。
 
-传输层会在等待并发名额或 Access Token 之前对查询参数、普通 JSON 请求体和表单字段做快照，并在 HTTP 401 重试时复用该快照。使用 `FilePart` 时，请在请求完成前保持底层媒体源可读。它的 `blob` 需要提供字节数 `size`、关闭状态 `closed` 和异步返回字节块的 `chunks()` 方法。
+传输层会在等待并发名额或 Access Token 之前对查询参数、普通 JSON 请求体和表单字段做快照。如果 QQ 返回业务码 `40011027`，传输层会在刷新令牌后复用该快照重试请求。使用 `FilePart` 时，请在请求完成前保持底层媒体源可读。它的 `blob` 需要提供字节数 `size`、关闭状态 `closed` 和异步返回字节块的 `chunks()` 方法。
 
 ```python
 from urllib.parse import quote

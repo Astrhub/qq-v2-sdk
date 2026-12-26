@@ -1,6 +1,6 @@
 # qq-v2-sdk
 
-`qq-v2-sdk` brings the QQ Bot API v2 to Python 3.10 and later, with async access to 102 HTTP endpoints and 62 event types.
+`qq-v2-sdk` brings the QQ Bot API v2 to Python 3.10 and later, with async access to 97 native HTTP endpoints and 62 event types.
 
 For a standalone bot, start with `Client`: it manages HTTP, WebSocket, and Webhook lifecycles and dispatches events to your handlers. If you are integrating with a framework that manages its own connections, pair `QQAPI` with `HTTPTransport` directly.
 

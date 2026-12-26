@@ -8,12 +8,16 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 
 - Build group, C2C, C2C stream, channel and guild direct message requests as `RequestSpec` objects without a client or network access.
 - `Button` supports confirmation dialogs, mutually exclusive callback groups and the C2C image picker. The builder rejects prompts with no visible text and common links. Group IDs must contain 1 to 512 characters, with no control characters or invisible-only values. Enforce mutual exclusion in the callback handler as client support varies.
+- Support `suggest_prompt` in C2C messages and streamed replies. Expose read-only nudge data through `message.nudge` for `message_type=104`.
+- Allow replies to `GROUP_BOT_RECV_SCOPE_CHANGE` notifications. This event replaces `GROUP_MSG_RECEIVE` and `GROUP_MSG_REJECT`, which the SDK still recognizes.
 
 ### Fixed
 
 - Reject dot-segment targets in message interfaces and require `markdown` for group and C2C messages with `msg_type=2`.
 - Report invalid message fields, extensions, C2C stream suggestions and malformed channel image form fields as `ValidationError` before sending; reject channel Markdown combined with `file_image`. Preserve the operation ID on encoding failures.
 - `Button` now sends the original label as `visited_label` by default to prevent blank buttons after a click. Explicit labels and raw dictionaries are preserved.
+- Keep the five retired channel schedule methods, but raise `V2Error(code="unsupported", status=501)` locally instead of sending a request.
+- For OpenAPI requests, refresh the Access Token and retry once only on business code `40011027`. Retry business codes `50000000`–`59999999` only for reads. HTTP 429 responses without a business code and legacy one-time retry codes no longer trigger retries.
 
 ## 1.0.1 - 2026-12-23
 
