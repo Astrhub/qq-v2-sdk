@@ -78,6 +78,10 @@ async def serve():
 
 Call `client.run()` in synchronous code or `await client.start()` inside a running event loop. Override `setup_hook()` to run one-time async initialization after the HTTP pool opens and before the gateway or built-in Webhook server starts. Entering `async with` runs `setup_hook()` without starting either server; for an embedded Webhook used outside `async with`, `setup_hook()` runs before the first verified dispatch. Setup failure or exiting the context closes the client—create a new `Client` instance to start again.
 
+## Runtime diagnostics
+
+Call `client.diagnostics()` at any time, including before setup, during shutdown, or when the gateway group has no shards. The synchronous snapshot contains frozen HTTP and gateway data and does not open a session or make a network request. It includes bounded activity counters, per-shard state, connection and session-ID presence flags, heartbeat ACK age when available, and only safe failure metadata such as codes, statuses, phases, trace IDs, and operation IDs. It never includes secrets, tokens, OpenIDs, messages, request bodies, or upload content.
+
 ## Event listeners
 
 Register independent observers with `@client.listen("READY")` or `client.add_listener("READY", handler, capacity=64, timeout=5)`. `add_listener()` returns a `Subscription`; unsubscribe with `await subscription.close()` or `client.remove_listener("READY", handler)`. Each listener processes accepted events sequentially on its own queue without delaying primary acknowledgements. Raw listeners receive detached payload copies, while typed listeners share a read-only model. Pass `"*"` to observe all dispatches, including unknown or malformed events.

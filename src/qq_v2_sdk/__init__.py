@@ -22,6 +22,13 @@ from .catalog import (
     Endpoint,
 )
 from .client import Client
+from .diagnostics import (
+    ClientDiagnostics,
+    DiagnosticFailure,
+    GatewayDiagnostics,
+    GatewayGroupDiagnostics,
+    HTTPDiagnostics,
+)
 from .errors import (
     APIError,
     AuthError,
@@ -108,7 +115,9 @@ __all__ = (
     "C2CNotification",
     "CallOptions",
     "Client",
+    "ClientDiagnostics",
     "ConnectionEvent",
+    "DiagnosticFailure",
     "DirectMessage",
     "Embed",
     "Endpoint",
@@ -120,11 +129,14 @@ __all__ = (
     "ForbiddenError",
     "Gateway",
     "GatewayClosed",
+    "GatewayDiagnostics",
     "GatewayGroup",
+    "GatewayGroupDiagnostics",
     "GenericEvent",
     "GroupMessage",
     "GroupNotification",
     "GuildMessage",
+    "HTTPDiagnostics",
     "HTTPResult",
     "HTTPTransport",
     "IdentifyBudget",

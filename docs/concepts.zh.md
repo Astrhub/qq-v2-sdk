@@ -78,6 +78,10 @@ async def serve():
 
 同步入口可调用 `client.run()`，已有事件循环时请调用 `await client.start()`。在子类中覆写异步方法 `setup_hook()`，即可在 HTTP 连接池就绪后、网关或内置 Webhook 服务启动前执行一次初始化。进入 `async with client:` 只会完成初始化，不会自动启动网关或服务器；未进入上下文管理器而直接嵌入外部 Webhook 时，客户端会在首条验签通过的分发事件进入回调前执行 `setup_hook()`。初始化失败或退出上下文都会关闭客户端，如需重启请创建新的 `Client` 实例。
 
+## 运行诊断
+
+`client.diagnostics()` 可以在初始化前、关闭中或网关分片组尚未创建分片时调用。这个同步快照只读取内存中的冻结 HTTP 和网关状态，不会打开连接或访问网络；它包含有界活动计数、各分片状态、连接和会话 ID 存在标志、可计算时的心跳 ACK 年龄，以及 code、status、phase、trace ID、operation ID 等安全错误元数据。快照不会包含 secret、Token、OpenID、消息原文、请求正文或上传内容。
+
 ## 独立监听
 
 使用 `@client.listen("READY")` 或 `client.add_listener("READY", handler, capacity=64, timeout=5)` 可注册独立监听器。`add_listener()` 返回 `Subscription`，可通过 `await subscription.close()` 或 `client.remove_listener("READY", handler)` 取消订阅。每个监听器在各自的有界队列中按顺序消费已确认接收的事件，不会阻塞主回调的投递确认。原始模式下各监听器获得独立的载荷副本，类型化模式下共享只读模型；传入 `"*"` 可同时监听未知或字段异常的事件。

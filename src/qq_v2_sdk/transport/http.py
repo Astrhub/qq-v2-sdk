@@ -18,6 +18,12 @@ from .. import errors
 from .._media_cache import MediaCache
 from .._timeout import timeout
 from .._upload import UploadPreparations
+from ..diagnostics import (
+    DiagnosticFailure,
+    HTTPDiagnostics,
+    bounded_increment,
+    snapshot_failure,
+)
 from ..errors import (
     APIError,
     NetworkError,
@@ -168,6 +174,12 @@ class HTTPTransport:
         self._closing = None
         self.last_outcome = "not_sent"
 
+        self._request_count = 0
+        self._retry_count = 0
+        self._token_refresh_count = 0
+        self._provider_refreshing = False
+        self._last_error: DiagnosticFailure | None = None
+
     def _make_session(self):
         return aiohttp.ClientSession(
             timeout=aiohttp.ClientTimeout(total=self.timeout),
@@ -217,30 +229,60 @@ class HTTPTransport:
                             status=502,
                             http_status=response.status,
                         )
+        except V2Error as exc:
+            self._remember_failure(exc)
+            raise
         except (asyncio.TimeoutError, aiohttp.ClientError, OSError):
-            raise NetworkError(
+            error = NetworkError(
                 "upload_failed",
                 "Part upload was interrupted.",
                 phase="result_unknown",
                 status=502,
-            ) from None
+            )
+            self._remember_failure(error)
+            raise error from None
         finally:
             self._upload_tasks.discard(task)
 
     def check(self) -> None:
         """Reject requests after shutdown or when the environment is unsupported."""
-        if self.closed:
-            raise V2Error(
-                "stale_generation", "Transport generation is closed.", status=409
-            )
-        self.guard()
-        openapi_base(self.identity.robot.environment)
+        try:
+            if self.closed:
+                raise V2Error(
+                    "stale_generation", "Transport generation is closed.", status=409
+                )
+            self.guard()
+            openapi_base(self.identity.robot.environment)
+        except V2Error as exc:
+            self._remember_failure(exc)
+            raise
 
     def start(self) -> None:
         """Open the shared session on the running event loop if needed."""
         self.check()
         if self.session is None:
             self.session = self._factory()
+
+    def _remember_failure(self, error: V2Error) -> None:
+        self._last_error = snapshot_failure(
+            error, forbidden=(self._secret, self._token)
+        )
+
+    def diagnostics(self) -> HTTPDiagnostics:
+        """Return a synchronous snapshot without contacting QQ."""
+        refresh = self._refresh
+        return HTTPDiagnostics(
+            closed=self.closed,
+            active_requests=len(self._active),
+            upload_tasks=len(self._upload_tasks),
+            token_cached=bool(self._token),
+            token_refreshing=self._provider_refreshing
+            or (refresh is not None and not refresh.done()),
+            request_count=self._request_count,
+            retry_count=self._retry_count,
+            token_refresh_count=self._token_refresh_count,
+            last_error=self._last_error,
+        )
 
     async def _exchange(
         self,
@@ -421,9 +463,11 @@ class HTTPTransport:
                 self._expires = self.clock() + duration - min(60, duration * 0.1)
                 return self._token
             except (ValueError, TypeError):
-                raise APIError(
+                error = APIError(
                     "invalid_token_response", "QQ token expiry is invalid.", status=502
-                ) from None
+                )
+                self._remember_failure(error)
+                raise error from None
             except V2Error as exc:
                 retryable = (
                     exc.business_code == 100001
@@ -431,28 +475,39 @@ class HTTPTransport:
                     else exc.code in {"connect_failed", "network_failure"}
                     or exc.status in {429, 500, 502, 503, 504}
                 )
+                self._remember_failure(exc)
                 if not retryable or attempt + 1 >= self.max_attempts:
                     raise
                 delay = retry_delay(exc.retry_after, attempt)
                 if delay is None:
                     raise
                 await self.sleep(delay)
+                self._retry_count = bounded_increment(self._retry_count)
         raise AssertionError("unreachable")
 
     async def token(self, *, rejected: str | None = None) -> str:
         """Get an Access Token, refreshing the cached value if QQ rejected it."""
         self.check()
         if self.token_provider is not None:
-            token = await self.token_provider(rejected=rejected)
-            self.check()
-            self._token = token
-            return token
+            self._token_refresh_count = bounded_increment(self._token_refresh_count)
+            self._provider_refreshing = True
+            try:
+                token = await self.token_provider(rejected=rejected)
+                self.check()
+                self._token = token
+                return token
+            except V2Error as exc:
+                self._remember_failure(exc)
+                raise
+            finally:
+                self._provider_refreshing = False
         if rejected is not None and self._token == rejected:
             self._expires = 0
         if self._token and self.clock() < self._expires:
             return self._token
         if self._refresh is None or self._refresh.done():
             self._refresh = asyncio.create_task(self._fetch_token(), name="qq-v2-token")
+            self._token_refresh_count = bounded_increment(self._token_refresh_count)
             self._refresh.add_done_callback(
                 lambda task: task.exception() if not task.cancelled() else None
             )
@@ -514,6 +569,7 @@ class HTTPTransport:
         task = asyncio.current_task()
         self._active.add(task)
         request_phase = "not_sent"
+        self._request_count = bounded_increment(self._request_count)
         try:
             async with timeout(self.timeout * 5), self._slots:
                 if direct_upload:
@@ -573,6 +629,7 @@ class HTTPTransport:
                             extract_trace_id(safe, data, forbidden=forbidden),
                         )
                     except V2Error as exc:
+                        self._remember_failure(exc)
                         self.last_outcome = exc.phase
                         request_phase = exc.phase
                         if exc.business_code == ACCESS_TOKEN_INVALID and not refreshed:
@@ -623,16 +680,19 @@ class HTTPTransport:
                                 )
                             raise
                         await self.sleep(delay)
+                        self._retry_count = bounded_increment(self._retry_count)
         except asyncio.CancelledError as exc:
             vars(exc)["phase"] = request_phase
             raise
         except asyncio.TimeoutError:
-            raise NetworkError(
+            error = NetworkError(
                 "request_deadline",
                 "QQ request deadline exceeded.",
                 status=504,
                 phase=request_phase,
-            ) from None
+            )
+            self._remember_failure(error)
+            raise error from None
         finally:
             self._active.discard(task)
 
@@ -649,7 +709,11 @@ class HTTPTransport:
             self._closing.add_done_callback(
                 lambda task: task.exception() if not task.cancelled() else None
             )
-        await asyncio.shield(self._closing)
+        try:
+            await asyncio.shield(self._closing)
+        except V2Error as exc:
+            self._remember_failure(exc)
+            raise
 
     async def _close_owned(self, caller):
         tasks = self._active | self._upload_tasks

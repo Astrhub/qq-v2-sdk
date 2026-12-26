@@ -10,6 +10,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 - `Button` supports confirmation dialogs, mutually exclusive callback groups and the C2C image picker. The builder rejects prompts with no visible text and common links. Group IDs must contain 1 to 512 characters, with no control characters or invisible-only values. Enforce mutual exclusion in the callback handler as client support varies.
 - Support `suggest_prompt` in C2C messages and streamed replies. Expose read-only nudge data through `message.nudge` for `message_type=104`.
 - Allow replies to `GROUP_BOT_RECV_SCOPE_CHANGE` notifications. This event replaces `GROUP_MSG_RECEIVE` and `GROUP_MSG_REJECT`, which the SDK still recognizes.
+- Add synchronous, frozen diagnostics snapshots for `Client`, HTTP transports and WebSocket shard groups without exposing sensitive data or making network calls.
 
 ### Fixed
 

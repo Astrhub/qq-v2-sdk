@@ -10,6 +10,7 @@ from dataclasses import replace
 import aiohttp
 
 from .._timeout import timeout
+from ..diagnostics import GatewayDiagnostics, snapshot_failure
 from ..errors import V2Error
 from ..protocol import RawEnvelope, openapi_base
 from .http import HTTPTransport, retry_after_seconds
@@ -106,6 +107,7 @@ class Gateway:
         self.last_login = None
         self.ack_pending = False
         self.last_ack = 0
+        self._last_ack_at = None
         self.ack_sent_at = 0
         self.tasks = set()
 
@@ -116,6 +118,23 @@ class Gateway:
             self.connected
             and not self.stopped
             and self.clock() - self.last_ack <= self.interval * 2
+        )
+
+    def diagnostics(self) -> GatewayDiagnostics:
+        """Return a synchronous snapshot without contacting QQ."""
+        ack_at = self._last_ack_at
+        if ack_at is None and self.last_ack:
+            ack_at = self.last_ack
+        age = None if ack_at is None else max(0.0, self.clock() - ack_at)
+        return GatewayDiagnostics(
+            state=self.state,
+            online=self.online,
+            connected=self.connected,
+            shard=self.shard,
+            session_id_present=self.session_id is not None,
+            attempts=self.attempts,
+            heartbeat_ack_age=age,
+            last_failure=snapshot_failure(self.last_failure),
         )
 
     def _fresh(self):
@@ -401,7 +420,7 @@ class Gateway:
             op = payload["op"]
             if op == 11:
                 self.ack_pending = False
-                self.last_ack = self.clock()
+                self.last_ack = self._last_ack_at = self.clock()
                 if self.consecutive_failures:
                     log = logger.debug if self.last_login == "resume" else logger.info
                     log(
@@ -483,7 +502,7 @@ class Gateway:
         if ready or resumed:
             self.connected = True
             self.state = "online"
-            self.last_ack = self.clock()
+            self.last_ack = self._last_ack_at = self.clock()
 
     async def _send_heartbeat(self):
         self.guard()
