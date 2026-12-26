@@ -65,7 +65,7 @@ if isinstance(event, GroupMessage):
 
 ## 单聊流式回复
 
-调用 `await message.reply_stream(content)` 发送索引为 0 的单聊流式首片。返回的 `StreamReply` 会在后续分片中沿用同一个流式消息 ID 和 `msg_seq`。默认的 `input_mode="append"` 模式会向后追加文本；使用 `input_mode="replace"` 模式时，请传入完整正文并保留 QQ 已经下发的前缀。需要输出 Markdown 时，请将 `content_type` 设为 `"markdown"`。底层单聊流式请求还支持在生成建议期间使用 `input_state=11`。
+调用 `await message.reply_stream(content)` 发送索引为 0 的单聊流式首片。返回的 `StreamReply` 会在后续分片中沿用同一个流式消息 ID 和 `msg_seq`。默认的 `input_mode="append"` 模式会向后追加文本；使用 `input_mode="replace"` 模式时，请传入完整正文并保留 QQ 已经下发的前缀，后续每片也必须保留最近一次成功正文作为前缀，否则 SDK 会在本地抛出 `ValidationError`，不会发送请求。需要输出 Markdown 时，请将 `content_type` 设为 `"markdown"`。底层单聊流式请求还支持在生成建议期间使用 `input_state=11`。
 
 每次调用 `stream.send(content)` 后都应等待其返回再发下一片，并发调用会报 `stream_busy`。只有收到成功回执后，`stream.index` 才会递增。如果请求在发出前取消或被平台明确拒绝，可以手动重试同一分片。发送完结束片（`final=True`）或写入结果未知时，流会关闭，后续调用将报 `stream_closed`。正文完成后，可以传入 `suggest_prompt=[{"text": "..."}]`；SDK 会发送 `input_state=20` 并关闭流，不会再次发送已经完成的正文。QQ 接受 1 到 3 条建议，每条必须非空且不超过 20 个字符。
 

@@ -170,6 +170,90 @@ async def test_stream_waits_for_receipts_and_stops_on_mismatched_ids():
             await client.close()
 
 
+async def test_stream_replace_requires_previous_body_prefix_and_append_is_unrestricted():
+    seen = []
+
+    async def serve(request):
+        if request.path == "/app/getAppAccessToken":
+            return web.json_response({"access_token": "fixture", "expires_in": 7200})
+        assert request.path == "/v2/users/u/stream_messages"
+        seen.append(await request.json())
+        return web.json_response({"id": "stream-id"})
+
+    client = Client("app", "fixture-secret")
+    async with upstream(serve) as base:
+        client.http._factory = lambda: MappedSession(base)
+        try:
+            body = dict(DOCUMENTED)["C2C_MESSAGE_CREATE"]
+            payload = {"op": 0, "t": "C2C_MESSAGE_CREATE", "d": body}
+            event = parse_event(RawEnvelope(payload, 100), client.api)
+            replace = await event.reply_stream(
+                "a", input_mode="replace", operation_id="trace"
+            )
+            await replace.send("ab")
+
+            with pytest.raises(ValidationError) as error:
+                await replace.send("a")
+            assert (
+                error.value.code,
+                error.value.phase,
+                error.value.operation_id,
+            ) == ("invalid_stream", "not_sent", "trace")
+            assert not replace.closed and replace.index == 1
+            assert [item["content_raw"] for item in seen] == ["a", "ab"]
+
+            append = await event.reply_stream("a")
+            await append.send("z")
+            assert [item["content_raw"] for item in seen] == ["a", "ab", "a", "z"]
+        finally:
+            await client.close()
+
+
+async def test_stream_replace_keeps_successful_prefix_after_rejected_send():
+    seen = []
+
+    async def serve(request):
+        if request.path == "/app/getAppAccessToken":
+            return web.json_response({"access_token": "fixture", "expires_in": 7200})
+        assert request.path == "/v2/users/u/stream_messages"
+        data = await request.json()
+        seen.append(data)
+        if data["content_raw"] == "ab-failed":
+            return web.json_response({"code": 40093001}, status=400)
+        return web.json_response({"id": "stream-id"})
+
+    client = Client("app", "fixture-secret")
+    async with upstream(serve) as base:
+        client.http._factory = lambda: MappedSession(base)
+        try:
+            body = dict(DOCUMENTED)["C2C_MESSAGE_CREATE"]
+            payload = {"op": 0, "t": "C2C_MESSAGE_CREATE", "d": body}
+            event = parse_event(RawEnvelope(payload, 100), client.api)
+            stream = await event.reply_stream(
+                "a", input_mode="replace", operation_id="trace"
+            )
+            await stream.send("ab")
+
+            with pytest.raises(V2Error) as error:
+                await stream.send("ab-failed")
+            assert (error.value.phase, error.value.operation_id) == (
+                "rejected",
+                "trace",
+            )
+            assert not stream.closed and stream.index == 1
+
+            await stream.send("abc")
+            assert stream.index == 2
+            assert [item["content_raw"] for item in seen] == [
+                "a",
+                "ab",
+                "ab-failed",
+                "abc",
+            ]
+        finally:
+            await client.close()
+
+
 async def test_stream_suggestions_finish_without_repeating_body():
     seen = []
 
