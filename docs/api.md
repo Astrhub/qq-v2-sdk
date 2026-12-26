@@ -69,7 +69,7 @@ When replying to a group or C2C message, notification, or interaction, pass eith
 
 Both media send methods return `SentMessage`, which can be imported from `qq_v2_sdk`, `qq_v2_sdk.models`, `qq_v2_sdk.models.sent`, or `qq_v2_sdk.responses`. `SentMessage.upload` stores the `MediaUpload` receipt and `SentMessage.raw` stores the message response. If the message write fails after upload succeeds, inspect `V2Error.upload` and `phase`, and do not replay an uncertain write. Low-level `post_*` methods continue returning plain dictionaries typed as `MessageResponse` and `FileResponse` in `qq_v2_sdk.responses`.
 
-If an uploaded media reference expires while waiting for a reply sequence, an HTTP slot, or an Access Token, the call fails with `code="media_expired"` (`phase="not_sent"` before the first attempt, or `phase="rejected"` after an HTTP 401). The SDK attaches the receipt to the error and does not reupload or reuse a reserved sequence number.
+If an uploaded media reference expires while waiting for a reply sequence, an HTTP slot, or an Access Token, the call fails with `code="media_expired"` (`phase="not_sent"` before the first attempt, or `phase="rejected"` if QQ has already rejected the first attempt with business code `40011027`). The SDK attaches the receipt to the error and does not reupload or reuse a reserved sequence number.
 
 ### Reusing uploaded media
 
@@ -200,7 +200,7 @@ Each `QQAPI` instance and its `with_options()` views remember interaction outcom
 
 The five channel schedule methods remain import-compatible but raise `V2Error(code="unsupported", status=501)` locally because QQ has retired those endpoints. `GROUP_MSG_RECEIVE` and `GROUP_MSG_REJECT` remain recognized for historical payloads and are marked as replaced by `GROUP_BOT_RECV_SCOPE_CHANGE`; all three events use `GROUP_AND_C2C_EVENT`.
 
-`HTTPTransport` refreshes an Access Token once only after the response contains business code `40011027`. It retries business codes `50000000` through `59999999` only for reads, using the existing backoff and attempt limit. Network connection failures and HTTP 5xx responses without a business code retain the existing safe read retry path; writes are not retried. Other ordinary business errors, legacy one-time retry codes, passive reply errors, and business rate-limit errors are not automatically retried, and uncertain writes are never replayed.
+Only business code `40011027` triggers an Access Token refresh and one retry of the original request, including writes. For reads (`GET` and `HEAD`), `HTTPTransport` also retries business codes `50000000`–`59999999`, connection failures, and HTTP 500, 502, 503 or 504 responses without a business code, subject to backoff and the attempt limit. Rate limits, passive reply errors and legacy one-time retry codes do not trigger retries. The SDK never replays a write with an unknown outcome.
 
 ## Intents
 
@@ -251,7 +251,7 @@ For channel images, `file_image` produces `spec.multipart` instead of `spec.json
 
 For QQ OpenAPI endpoints without a typed method, call `QQAPI.request(method, path, *, params=None, json_body=None, multipart=None, operation_id=None)` with an uppercase HTTP method and a relative path starting with `/`. It shares the same authentication, concurrency limits, timeouts, and write-safety semantics as typed methods and returns an `HTTPResult` with `data`, `status`, and `trace_id`.
 
-The transport snapshots query parameters, ordinary JSON bodies, and form fields before waiting for a request slot or Access Token, and reuses that snapshot on an HTTP 401 retry. Keep every `FilePart` source readable until the request completes. Its `blob` must expose the byte count `size`, a `closed` flag, and a `chunks()` method returning an async iterator of bytes.
+The transport snapshots query parameters, ordinary JSON bodies, and form fields before waiting for a request slot or Access Token, and reuses that snapshot when retrying the request after a token refresh triggered by business code `40011027`. Keep every `FilePart` source readable until the request completes. Its `blob` must expose the byte count `size`, a `closed` flag, and a `chunks()` method returning an async iterator of bytes.
 
 ```python
 from urllib.parse import quote

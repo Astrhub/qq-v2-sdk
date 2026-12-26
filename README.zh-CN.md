@@ -4,7 +4,7 @@
 
 `qq-v2-sdk` 是面向 Python 3.10 及以上版本的 QQ 官方机器人 API v2 异步开发库。
 
-- **协议覆盖与向前兼容**：内置 QQ 官方机器人 API v2 的 102 个 HTTP 接口和 62 种事件，并提供 `QQAPI.request()`、`extra_body`、`extra_query` 和 `Intents.from_raw()`，便于在 SDK 发版前接入新开放的接口、字段和订阅位。
+- **协议覆盖与向前兼容**：内置 QQ 官方机器人 API v2 的 97 个原生 HTTP 接口和 62 种事件，并提供 `QQAPI.request()`、`extra_body`、`extra_query` 和 `Intents.from_raw()`，便于在 SDK 发版前接入新开放的接口、字段和订阅位。
 - **多种接入与传输方式**：支持异步 HTTP 连接池、WebSocket 自动或手动分片、内置 Webhook 服务（[webhook_bot.py](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/webhook_bot.py)），以及可嵌入现有 HTTP 应用的 Ed25519 验签处理器（[webhook_aiohttp.py](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/webhook_aiohttp.py)）。
 - **清晰的分层接口**：既可以用高层 `Client` 注册事件回调，也可以在宿主框架中直接组合 `QQAPI` 和 `HTTPTransport`。
 - **类型化事件与独立监听**：支持通过 `event_mode="typed"` 或 `parse_event()` 获取不可变事件模型，提供 `on_raw_event` 与 `on_unknown_event` 钩子，并支持非阻塞的 `client.listen()` 和 `client.wait_for()` 监听（[listeners.py](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/listeners.py)）。

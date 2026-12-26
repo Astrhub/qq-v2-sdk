@@ -117,11 +117,11 @@ except V2Error as exc:
     print(exc.code, exc.phase, exc.operation_id)
 ```
 
-获取 Access Token 时遇到业务码 100001 会抛出 `RateLimitError`：若首次取令牌收到 HTTP 200 携带该业务码，`http_status` 为 200，同时保留兼容字段 `code="qq_api_error"` 和 `status=502`；若业务请求收到 HTTP 401 后刷新令牌失败，则保留 `code="token_refresh_failed"`。业务码 100007 和 100016 会抛出 `AuthError`。
+获取 Access Token 时遇到业务码 100001 会抛出 `RateLimitError`：若首次取令牌收到 HTTP 200 携带该业务码，`http_status` 为 200，同时保留兼容字段 `code="qq_api_error"` 和 `status=502`；若业务请求返回业务码 `40011027` 后刷新令牌失败，则保留 `code="token_refresh_failed"`。业务码 100007 和 100016 会抛出 `AuthError`。
 
 ## 错误与幂等
 
-调用抛出 `V2Error` 时，可通过 `code` 识别 SDK 错误类型，并结合 `http_status`、`business_code` 和 `trace_id` 排查上游响应。除明确的 HTTP 401 会自动刷新一次 Access Token 并重试外，其余写操作失败后都应先检查 `phase` 再决定是否重试：
+当调用抛出 `V2Error` 时，可通过 `code` 识别 SDK 错误类型，并结合 `http_status`、`business_code` 和 `trace_id` 排查上游响应。只有 QQ 返回业务码 `40011027` 时，SDK 才会刷新一次 Access Token 并重试原请求，写请求也不例外。单独的 HTTP 401 不会触发重试。对于其他写入失败，请先检查 `phase` 再决定是否重试：
 
 - `not_sent`：请求尚未发出。修正参数或恢复网络后可以安全重试。
 - `rejected`：QQ 已明确拒绝该请求。请按 `business_code` 处理，遇到限流时遵守 `retry_after_seconds`。

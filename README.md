@@ -4,7 +4,7 @@
 
 `qq-v2-sdk` is an asyncio library for building QQ bots on Python 3.10 and later.
 
-- **Broad API v2 coverage and forward compatibility**: Covers 102 HTTP endpoints and 62 event types from the QQ Bot API v2, with `QQAPI.request()`, `extra_body`, `extra_query`, and `Intents.from_raw()` for newly opened endpoints, fields, and subscription bits.
+- **Broad API v2 coverage and forward compatibility**: Covers 97 native HTTP endpoints and 62 event types from the QQ Bot API v2, with `QQAPI.request()`, `extra_body`, `extra_query`, and `Intents.from_raw()` for newly opened endpoints, fields, and subscription bits.
 - **Flexible transports**: Provides pooled async HTTP requests, automatic or manual WebSocket sharding, a built-in Webhook server ([webhook_bot.py](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/webhook_bot.py)), and an embeddable Ed25519 Webhook handler ([webhook_aiohttp.py](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/webhook_aiohttp.py)).
 - **Layered architecture**: Offers a high-level `Client` for bot applications alongside direct access to `QQAPI` and `HTTPTransport` for framework adapters.
 - **Typed events and non-blocking listeners**: Decodes immutable event models via `event_mode="typed"` or `parse_event()`, exposes `on_raw_event` and `on_unknown_event` hooks, and supports independent `client.listen()` and `client.wait_for()` subscriptions ([listeners.py](https://github.com/Astrhub/qq-v2-sdk/blob/main/examples/listeners.py)).

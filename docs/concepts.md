@@ -117,11 +117,11 @@ except V2Error as exc:
     print(exc.code, exc.phase, exc.operation_id)
 ```
 
-Access Token error 100001 raises `RateLimitError`. When the initial token request returns HTTP 200 with code 100001, `http_status` is 200 while legacy fields stay `code="qq_api_error"` and `status=502`; a failed refresh after HTTP 401 keeps `code="token_refresh_failed"`. Codes 100007 and 100016 raise `AuthError`.
+Access Token error 100001 raises `RateLimitError`. When the initial token request returns HTTP 200 with code 100001, `http_status` is 200 while legacy fields stay `code="qq_api_error"` and `status=502`; a failed refresh after a response carrying business code `40011027` keeps `code="token_refresh_failed"`. Codes 100007 and 100016 raise `AuthError`.
 
 ## Errors and idempotency
 
-When a call raises `V2Error`, use `code` to identify the SDK error alongside `http_status`, `business_code`, and `trace_id` from QQ. An explicit HTTP 401 triggers a single Access Token refresh and retry. For all other write failures, check `phase` before retrying:
+When a call raises `V2Error`, use `code` to identify the SDK error alongside `http_status`, `business_code`, and `trace_id` from QQ. A response carrying business code `40011027` triggers a single Access Token refresh and retry, even for writes; a plain HTTP 401 without that business code is not retried. For all other write failures, check `phase` before retrying:
 
 - `not_sent`: The request never left the client. Fix invalid parameters or connectivity before retrying.
 - `rejected`: QQ explicitly refused the request. Inspect `business_code` and honor `retry_after_seconds` on rate limits.

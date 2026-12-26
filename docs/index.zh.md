@@ -1,6 +1,6 @@
 # qq-v2-sdk
 
-`qq-v2-sdk` 为 Python 3.10 及以上版本提供 QQ 官方机器人 API v2 的异步支持，覆盖 102 个 HTTP 接口和 62 种事件。
+`qq-v2-sdk` 为 Python 3.10 及以上版本提供 QQ 官方机器人 API v2 的异步支持，覆盖 97 个原生 HTTP 接口和 62 种事件。
 
 独立开发机器人时，可以从 `Client` 开始：它统一管理 HTTP、WebSocket 和 Webhook 的生命周期，并在收到事件时调用你注册的处理函数。如果要接入自行管理连接的宿主框架，可以直接组合使用 `QQAPI` 和 `HTTPTransport`。
 
