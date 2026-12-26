@@ -17,7 +17,7 @@ This project follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) an
 - Report invalid message fields, extensions, C2C stream suggestions and malformed channel image form fields as `ValidationError` before sending; reject channel Markdown combined with `file_image`. Preserve the operation ID on encoding failures.
 - `Button` now sends the original label as `visited_label` by default to prevent blank buttons after a click. Explicit labels and raw dictionaries are preserved.
 - Keep the five retired channel schedule methods, but raise `V2Error(code="unsupported", status=501)` locally instead of sending a request.
-- Refresh the Access Token and retry once only on business code `40011027`. Retry business codes `50000000`–`59999999` only for reads. Plain HTTP 429 responses and legacy one-time retry codes no longer trigger retries.
+- For OpenAPI requests, refresh the Access Token and retry once only on business code `40011027`. Retry business codes `50000000`–`59999999` only for reads. HTTP 429 responses without a business code and legacy one-time retry codes no longer trigger retries.
 
 ## 1.0.1 - 2026-12-23
 

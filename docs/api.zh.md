@@ -220,7 +220,12 @@ async def on_interaction_create(event: Interaction) -> None:
 
 五个频道日程方法仍保留以兼容导入，但 QQ 已下线这些接口，调用时会在本地抛出 `V2Error(code="unsupported", status=501)`。`GROUP_MSG_RECEIVE` 和 `GROUP_MSG_REJECT` 仍会识别历史载荷，并标记为由 `GROUP_BOT_RECV_SCOPE_CHANGE` 替代；三个事件都使用 `GROUP_AND_C2C_EVENT`。
 
-只有收到业务码 `40011027` 时，`HTTPTransport` 才会刷新 Access Token 并重试一次原请求，写请求也不例外。对于读取请求（`GET` 和 `HEAD`），如果收到业务码 `50000000` 至 `59999999`、连接失败，或收到不含业务码的 HTTP 500、502、503、504 响应，SDK 也会按退避策略和次数上限重试。限流、被动回复错误和旧版一次性重试码不会触发重试。SDK 不会自动重放结果未知的写请求。
+对于业务请求，SDK 优先根据业务码判断是否重试，不会仅因 HTTP 429 而重试。限流码、被动回复错误和旧版一次性重试码也不会触发重试。
+
+- 只有收到业务码 `40011027` 时，SDK 才会刷新 Access Token 并重试一次原请求，写请求也不例外。SDK 不会自动重放结果未知的写请求。
+- 对于 `GET` 和 `HEAD` 请求，只要业务码在 `50000000` 至 `59999999` 之间，即使收到 HTTP 429，`HTTPTransport` 也会按退避策略和次数上限重试。连接失败或收到不含业务码的 HTTP 500、502、503、504 响应时，同样适用这一规则。
+
+SDK 自行获取 Access Token 时采用不同的重试规则。如果 HTTP 429 响应不含业务码，或 QQ 返回业务码 `100001`，SDK 可以按退避策略和次数上限重试。
 
 ## 事件订阅
 

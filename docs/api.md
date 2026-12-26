@@ -200,7 +200,12 @@ Each `QQAPI` instance and its `with_options()` views remember interaction outcom
 
 The five channel schedule methods remain import-compatible but raise `V2Error(code="unsupported", status=501)` locally because QQ has retired those endpoints. `GROUP_MSG_RECEIVE` and `GROUP_MSG_REJECT` remain recognized for historical payloads and are marked as replaced by `GROUP_BOT_RECV_SCOPE_CHANGE`; all three events use `GROUP_AND_C2C_EVENT`.
 
-Only business code `40011027` triggers an Access Token refresh and one retry of the original request, including writes. For reads (`GET` and `HEAD`), `HTTPTransport` also retries business codes `50000000`–`59999999`, connection failures, and HTTP 500, 502, 503 or 504 responses without a business code, subject to backoff and the attempt limit. Rate limits, passive reply errors and legacy one-time retry codes do not trigger retries. The SDK never replays a write with an unknown outcome.
+For OpenAPI requests, `HTTPTransport` checks the business code before the HTTP status when deciding whether to retry. HTTP 429 alone, rate-limit codes, passive reply errors and legacy one-time retry codes do not trigger retries.
+
+- Only business code `40011027` triggers an Access Token refresh and one retry of the original request, including writes. The SDK never replays a write with an unknown outcome.
+- For `GET` and `HEAD`, `HTTPTransport` retries business codes `50000000`–`59999999` even on HTTP 429. It also retries connection failures and HTTP 500, 502, 503 or 504 responses without a business code. These retries are subject to backoff and the attempt limit.
+
+Built-in Access Token requests follow a separate rule: the SDK can retry on HTTP 429 without a business code or on business code `100001`, subject to backoff and the attempt limit.
 
 ## Intents
 
