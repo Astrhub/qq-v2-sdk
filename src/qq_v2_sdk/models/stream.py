@@ -33,6 +33,7 @@ class StreamReply:
     _index: int = 0
     _busy: bool = False
     _closed: bool = False
+    _last_content: str = ""
 
     @property
     def id(self) -> str:
@@ -113,6 +114,7 @@ class StreamReply:
             content_type,
             stream_id,
             raw,
+            _last_content=content,
         )
 
     async def send(
@@ -142,6 +144,13 @@ class StreamReply:
             raise ValidationError("invalid_stream", "Expected a boolean final flag.")
         if suggest_prompt is not None:
             _validate_suggest_prompt(suggest_prompt, error_code="invalid_stream")
+        if self._input_mode == "replace" and not content.startswith(self._last_content):
+            raise ValidationError(
+                "invalid_stream",
+                "Replace-mode stream content must preserve the previous body prefix.",
+                phase="not_sent",
+                operation_id=self._operation_id,
+            )
         self._busy = True
 
         try:
@@ -162,6 +171,7 @@ class StreamReply:
             )
             raw, _ = _check_result(result, self._id, self._operation_id)
             self._raw = raw
+            self._last_content = content
             self._index = index
             self._closed = final or suggest_prompt is not None
             return raw
